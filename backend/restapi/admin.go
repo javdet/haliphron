@@ -142,6 +142,10 @@ type clusterResponse struct {
 	K8sVersion    string   `json:"k8s_version,omitempty"`
 	DockerVersion string   `json:"docker_version,omitempty"`
 	Runtimes      []string `json:"runtimes,omitempty"`
+	// Environments are what the cluster last reported it can mount. Always
+	// present, [] for none, so the role editor can tell "none" from "an older
+	// backend".
+	Environments  []string `json:"environments"`
 	CapacitySlots int32    `json:"capacity_slots"`
 	FreeSlots     int32    `json:"free_slots"`
 	// ActiveRuns is what the backend believes is on the cluster now, Leased
@@ -173,6 +177,7 @@ func (s *Server) listClusters(w http.ResponseWriter, r *http.Request, _ caller) 
 			AgentNamespace: c.AgentNamespace, ControllerVersion: c.ControllerVersion,
 			RuntimeKind: string(c.RuntimeKind), K8sVersion: c.K8sVersion,
 			DockerVersion: c.DockerVersion, Runtimes: runtimes,
+			Environments:  nonNilStrings(c.Environments),
 			CapacitySlots: c.CapacitySlots, FreeSlots: c.FreeSlots,
 			QuotaExhausted: c.QuotaExhausted, RegisteredAt: c.RegisteredAt,
 			LastHeartbeatAt: c.LastHeartbeatAt, RevokedReason: c.RevokedReason,
@@ -721,4 +726,12 @@ func (s *Server) removeToken(w http.ResponseWriter, r *http.Request, c caller) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// nonNilStrings is in, or an empty slice: a JSON array, never null.
+func nonNilStrings(in []string) []string {
+	if in == nil {
+		return []string{}
+	}
+	return in
 }

@@ -94,6 +94,12 @@ spec:
               value: {{ .Values.controller.startupDeadlineSeconds | quote }}
             - name: HALIPHRON_PREFLIGHT_JOB
               value: {{ .Values.controller.preflightJob | quote }}
+            {{- with .Values.agents.environments }}
+            - name: HALIPHRON_AGENT_ENVIRONMENTS
+              value: {{ .items | default list | toJson | quote }}
+            - name: HALIPHRON_IMAGE_VOLUMES
+              value: {{ .imageVolumes | default false | quote }}
+            {{- end }}
             - name: HALIPHRON_LOG_LEVEL
               value: {{ .Values.controller.logLevel | quote }}
             {{- with .Values.controller.extraEnv }}

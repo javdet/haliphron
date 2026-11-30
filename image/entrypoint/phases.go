@@ -107,9 +107,39 @@ func phaseValidate(_ context.Context, r *Run) error {
 	if err := r.checkProviderAgainstMCP(); err != nil {
 		return err
 	}
+	if err := r.checkEnvironments(); err != nil {
+		return err
+	}
 
 	r.logf("configuration validated: %d allowed tools, %d denied, permission mode %q",
 		len(r.cfg.AllowedTools), len(r.cfg.DeniedTools), r.cfg.PermissionMode)
+	return nil
+}
+
+// checkEnvironments refuses a run whose environments are not all there.
+//
+// The controller mounted them, but a mount can arrive empty: an API server
+// without the ImageVolume feature drops an image volume from the pod without an
+// error, and a claim can be bound to a volume nobody filled. An agent without
+// the toolchain its role was given does not fail — it works around the missing
+// tool, or reports a plausible failure of the task itself — so the absence is
+// a configuration failure here, before the model is called.
+func (r *Run) checkEnvironments() error {
+	for _, name := range r.cfg.Environments {
+		dir := filepath.Join(r.layout.Environments, name)
+		entries, err := os.ReadDir(dir)
+		switch {
+		case err != nil:
+			return failWrap(runv1.ExitConfig, "EnvironmentMissing", err,
+				"environment %q is not mounted at %s", name, dir)
+		case len(entries) == 0:
+			return fail(runv1.ExitConfig, "EnvironmentMissing",
+				"environment %q at %s is empty: the volume was mounted with nothing in it", name, dir)
+		}
+	}
+	if len(r.cfg.Environments) > 0 {
+		r.logf("environments mounted: %s", strings.Join(r.cfg.Environments, ", "))
+	}
 	return nil
 }
 

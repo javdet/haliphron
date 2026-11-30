@@ -384,6 +384,11 @@ func (b *Backend) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Cluster != nil {
 		c.quotaExhausted = req.Cluster.QuotaExhausted
+		// Absent is "unchanged", [] is "none": unlike runtimes, an empty
+		// list is a statement.
+		if req.Cluster.Environments != nil {
+			c.environments = append([]string{}, (*req.Cluster.Environments)...)
+		}
 		if len(req.Cluster.Runtimes) > 0 {
 			c.runtimes = req.Cluster.Runtimes
 		}

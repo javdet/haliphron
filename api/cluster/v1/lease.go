@@ -34,12 +34,25 @@ const (
 	// FeatureExtraRepos is RenderedRunSpec.ExtraRepos: the controller passes
 	// EnvExtraRepos to the pod and mounts MountRepos.
 	FeatureExtraRepos Feature = "extraRepos"
+
+	// FeatureEnvironments is RuntimeSpec.Environments: the controller mounts
+	// each named environment read-only at MountEnvironments and passes
+	// EnvEnvironments. Placement already keeps such runs on clusters that
+	// reported the environments; the feature is what stops a controller that
+	// was rolled back to a build without it, while the backend still holds the
+	// newer build's list, from running the task without its toolchain.
+	FeatureEnvironments Feature = "environments"
 )
 
-// ControllerFeatures is what this build of both controllers carries out. One
-// list, so the Kubernetes and the Docker host controllers cannot declare
-// different sets.
-var ControllerFeatures = []Feature{FeatureExtraRepos}
+// ControllerFeatures is what this build of the Kubernetes controller carries
+// out.
+var ControllerFeatures = []Feature{FeatureExtraRepos, FeatureEnvironments}
+
+// DockerHostFeatures is what this build of the Docker host controller carries
+// out. A list of its own, because the two runtimes no longer carry out the same
+// set: a Docker host mounts no environments, and declaring the feature would
+// hand it runs it can only refuse.
+var DockerHostFeatures = []Feature{FeatureExtraRepos}
 
 // HasFeature reports whether a poll declared f.
 func (r LeaseRequest) HasFeature(f Feature) bool {

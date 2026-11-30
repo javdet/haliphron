@@ -20,6 +20,7 @@ import (
 
 	clusterv1 "github.com/automagicops/haliphron/api/cluster/v1"
 	runv1 "github.com/automagicops/haliphron/api/run/v1"
+	"github.com/automagicops/haliphron/controller/environments"
 )
 
 // Environment variables the chart sets.
@@ -52,6 +53,15 @@ const (
 	EnvHealthAddr       = "HALIPHRON_HEALTH_ADDR"
 	EnvLogLevel         = "HALIPHRON_LOG_LEVEL"
 	EnvK8sVersionOnHost = "HALIPHRON_K8S_VERSION"
+
+	// EnvEnvironments is the catalogue of agent environments, a JSON list of
+	// {name, pvc: {claimName} | image: {reference, pullPolicy, pullSecrets}}.
+	EnvEnvironments = "HALIPHRON_AGENT_ENVIRONMENTS"
+	// EnvImageVolumes is the operator's statement that this cluster mounts
+	// Kubernetes image volumes. Without it an image environment is refused at
+	// startup: the API server drops an image volume it does not support
+	// without an error.
+	EnvImageVolumes = "HALIPHRON_IMAGE_VOLUMES"
 )
 
 // Config is the controller's own settings.
@@ -98,6 +108,10 @@ type Config struct {
 	MetricsAddr string
 	HealthAddr  string
 	LogLevel    string
+
+	// Environments is the catalogue of agent environments. Never nil after
+	// Load.
+	Environments *environments.Catalog
 }
 
 // Load reads the environment and applies the defaults. It fails on the four
@@ -138,6 +152,12 @@ func Load(getenv func(string) string) (Config, error) {
 			EnvCapacitySlots, capacity, clusterv1.MaxCapacitySlots)
 	}
 	c.CapacitySlots = int32(capacity)
+
+	envs, err := environments.Parse(getenv(EnvEnvironments), boolOr(getenv(EnvImageVolumes), false))
+	if err != nil {
+		return Config{}, fmt.Errorf("config: %s: %w", EnvEnvironments, err)
+	}
+	c.Environments = envs
 	c.BootstrapToken = strings.TrimSpace(getenv(EnvBootstrapToken))
 	if path := getenv(EnvBootstrapTokenFile); path != "" {
 		raw, err := os.ReadFile(path)

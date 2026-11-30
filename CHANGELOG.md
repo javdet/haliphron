@@ -3,6 +3,38 @@
 All notable changes to Haliphron are recorded here. The version is the content
 of `VERSION`, and it is the tag of the published images.
 
+## Unreleased
+
+### Added
+
+- **Agent environments.** A role's `environments` (`["go-1.24",
+  "terraform-1.9"]`) names prepared toolchains that every run under it mounts
+  read-only at `/opt/env/<name>`, each `bin` appended to the end of the agent's
+  PATH — after the image's own tools, and never on the PATH of the git and forge
+  commands the entrypoint runs itself. In the role form: **Environments**.
+  - **The cluster says what a name is.** The runtime chart's
+    `agents.environments.items` lists each as a PVC in the agent namespace
+    (`ReadOnlyMany`/`ReadWriteMany` on more than one node) or, with
+    `agents.environments.imageVolumes: true`, an OCI image mounted as a
+    Kubernetes image volume. Only listed names are ever mounted. The controller
+    needs `get` on `persistentvolumeclaims`, which the chart's RBAC now grants.
+  - **Placement.** The controller reports the environments it can mount now —
+    a claim once it is `Bound` — in every heartbeat (`ClusterFacts.environments`;
+    `[]` means none, absent means unchanged), migration `0024` keeps them in
+    `clusters.environments`, and a run is placed only on a cluster that has
+    every one; until then it waits in `Queued`. A lease poll must also declare
+    the new `environments` feature. The Clusters page, `GET /clusters` and MCP
+    `list_clusters` show each cluster's list.
+  - **Refusals, not broken runs.** A controller refuses a lease whose
+    environment is not in its catalogue, whose claim is missing, unbound or
+    being deleted, or whose image volume the API server dropped from the
+    dry-run Job; the run goes elsewhere. In the pod, an environment that is not
+    mounted or is empty fails `validate` with exit 30, `EnvironmentMissing`,
+    before the model is called.
+  - **Contract.** `spec.runtime.environments` (`[{name}]`, at most 8) in the
+    Cluster API and the CRD; `HALIPHRON_ENVIRONMENTS` in the runtime contract. A
+    Docker host does not mount environments and refuses such a lease.
+
 ## 0.7.2 — 2026-11-18
 
 ### Added

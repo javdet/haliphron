@@ -205,7 +205,7 @@ func (s *Service) submit(ctx context.Context, req run.SubmitRequest, links submi
 		return Submitted{}, fmt.Errorf("encode spec for %s: %w", id, err)
 	}
 
-	cluster, err := s.store.SelectCluster(ctx, id, spec.Agent)
+	cluster, err := s.store.SelectCluster(ctx, id, spec.Agent, runv1.EnvironmentNames(spec.Runtime.Environments))
 	if err != nil {
 		return Submitted{}, err
 	}

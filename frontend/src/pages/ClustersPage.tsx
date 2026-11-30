@@ -226,6 +226,7 @@ export function ClustersPage() {
                   <th>Agents in</th>
                   <th>Versions</th>
                   <th>Runtimes</th>
+                  <th>Environments</th>
                   <th className="num">Slots</th>
                   <th>Heartbeat</th>
                   <th />
@@ -259,6 +260,7 @@ export function ClustersPage() {
                         : cluster.k8s_version && <div className="faint">k8s {cluster.k8s_version}</div>}
                     </td>
                     <td className="small muted">{cluster.runtimes?.join(', ') || '—'}</td>
+                    <td className="small muted mono">{cluster.environments?.join(', ') || '—'}</td>
                     <td className="num nowrap">
                       {cluster.free_slots} / {cluster.capacity_slots}
                     </td>

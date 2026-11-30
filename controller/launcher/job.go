@@ -23,6 +23,7 @@ import (
 
 	agentrunv1alpha1 "github.com/automagicops/haliphron/api/agentrun/v1alpha1"
 	runv1 "github.com/automagicops/haliphron/api/run/v1"
+	"github.com/automagicops/haliphron/controller/environments"
 
 	"github.com/automagicops/haliphron/controller/kmeta"
 )
@@ -58,7 +59,9 @@ const (
 )
 
 // Volume names, shared between the mounts and the volumes so that a rename
-// cannot desynchronise the two halves.
+// cannot desynchronise the two halves. An environment's volume is
+// volEnvironmentPrefix and its index: the environment's own name may hold a
+// dot or an underscore, and a volume name may not.
 const (
 	volWorkspace  = "workspace"
 	volRepos      = "repos"
@@ -67,6 +70,8 @@ const (
 	volTmp        = "tmp"
 	volSecrets    = "secrets"
 	volRole       = "role"
+
+	volEnvironmentPrefix = "env-"
 )
 
 // Builder holds the cluster-local facts the spec cannot carry.
@@ -82,6 +87,10 @@ type Builder struct {
 	// controller's: the pod gets no API access at all, and the token is not
 	// mounted.
 	ServiceAccountName string
+	// Environments is this cluster's catalogue: what each environment name a
+	// spec may carry is here. Nil is an empty catalogue, and a spec naming an
+	// environment then cannot be built.
+	Environments *environments.Catalog
 }
 
 // Job builds the Job for one attempt. It returns an error only for things the
@@ -101,6 +110,10 @@ func (b Builder) Job(cr *agentrunv1alpha1.AgentRun, attempt int32, completedPhas
 	spec := cr.Spec.RenderedRunSpec
 
 	resources, err := Resources(spec.Runtime.Resources)
+	if err != nil {
+		return nil, err
+	}
+	envs, err := b.environmentVolumes(spec)
 	if err != nil {
 		return nil, err
 	}
@@ -166,7 +179,16 @@ func (b Builder) Job(cr *agentrunv1alpha1.AgentRun, attempt int32, completedPhas
 		},
 	}
 
-	for _, name := range spec.ImagePullSecrets {
+	pod := &job.Spec.Template.Spec
+	pod.Volumes = append(pod.Volumes, envs.volumes...)
+	pod.Containers[0].VolumeMounts = append(pod.Containers[0].VolumeMounts, envs.mounts...)
+
+	seenSecret := map[string]bool{}
+	for _, name := range append(append([]string(nil), spec.ImagePullSecrets...), envs.pullSecrets...) {
+		if seenSecret[name] {
+			continue
+		}
+		seenSecret[name] = true
 		job.Spec.Template.Spec.ImagePullSecrets = append(
 			job.Spec.Template.Spec.ImagePullSecrets, corev1.LocalObjectReference{Name: name})
 	}
@@ -264,6 +286,11 @@ func (b Builder) env(cr *agentrunv1alpha1.AgentRun, attempt int32, completedPhas
 		if extras := ExtraReposEnv(spec); extras != "" {
 			vals[runv1.EnvExtraRepos] = extras
 		}
+	}
+	// The names, in the role's order: that order is the order of the agent's
+	// PATH. The mounts themselves are environmentVolumes'.
+	if len(spec.Runtime.Environments) > 0 {
+		vals[runv1.EnvEnvironments] = strings.Join(runv1.EnvironmentNames(spec.Runtime.Environments), ",")
 	}
 	if o := spec.Observability; o != nil {
 		setIf(vals, runv1.EnvOTLPEndpoint, o.OTLPEndpoint)
@@ -496,3 +523,62 @@ func (e *InvalidFieldError) Error() string {
 }
 
 func (e *InvalidFieldError) Unwrap() error { return e.Err }
+
+// environmentMounts are what a spec's environments add to the pod.
+type environmentMounts struct {
+	volumes     []corev1.Volume
+	mounts      []corev1.VolumeMount
+	pullSecrets []string
+}
+
+// environmentVolumes resolves each of the spec's environments through the
+// catalogue into a read-only volume at MountEnvironments/<name>.
+//
+// Read-only twice over, on the volume source and on the mount. The mount is
+// what the container sees; the claim's readOnly is what the kubelet mounts it
+// with, and it is also what keeps the kubelet from walking the volume to apply
+// fsGroup — on a tree of toolchains, that walk is the pod's start time.
+func (b Builder) environmentVolumes(spec runv1.RenderedRunSpec) (environmentMounts, error) {
+	var out environmentMounts
+	for i, ref := range spec.Runtime.Environments {
+		path := fmt.Sprintf("spec.runtime.environments[%d]", i)
+		if err := runv1.EnvironmentName(ref.Name); err != nil {
+			return environmentMounts{}, &EnvironmentError{Path: path, Name: ref.Name, Reason: err.Error()}
+		}
+		entry, ok := b.Environments.Lookup(ref.Name)
+		if !ok {
+			return environmentMounts{}, &EnvironmentError{Path: path, Name: ref.Name,
+				Reason: "not configured on this cluster"}
+		}
+		vol := corev1.Volume{Name: fmt.Sprintf("%s%d", volEnvironmentPrefix, i)}
+		switch {
+		case entry.PVC != nil:
+			vol.PersistentVolumeClaim = &corev1.PersistentVolumeClaimVolumeSource{
+				ClaimName: entry.PVC.ClaimName, ReadOnly: true,
+			}
+		case entry.Image != nil:
+			vol.Image = &corev1.ImageVolumeSource{
+				Reference: entry.Image.Reference, PullPolicy: corev1.PullPolicy(entry.Image.PullPolicy),
+			}
+			out.pullSecrets = append(out.pullSecrets, entry.Image.PullSecrets...)
+		}
+		out.volumes = append(out.volumes, vol)
+		out.mounts = append(out.mounts, corev1.VolumeMount{
+			Name: vol.Name, MountPath: runv1.MountEnvironments + "/" + ref.Name, ReadOnly: true,
+		})
+	}
+	return out, nil
+}
+
+// EnvironmentError is a spec naming an environment this cluster cannot mount.
+// It is a refusal of the spec, reported with the field it names, like an
+// unparsable quantity.
+type EnvironmentError struct {
+	Path   string
+	Name   string
+	Reason string
+}
+
+func (e *EnvironmentError) Error() string {
+	return fmt.Sprintf("%s=%q: %s", e.Path, e.Name, e.Reason)
+}

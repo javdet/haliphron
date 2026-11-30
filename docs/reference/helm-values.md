@@ -488,6 +488,26 @@ API server.
 There is no filtering by hostname: NetworkPolicy matches addresses. An agent
 that can reach a permitted CIDR can reach any host inside it.
 
+#### Environments
+
+Prepared toolchains a role names in [`environments`](role-spec.md#environments).
+The controller mounts each read-only at `/opt/env/<name>`, and reports in every
+heartbeat the ones it can mount now; runs that need an environment are placed
+only on clusters that reported it.
+
+| Value | Default | Notes |
+|---|---|---|
+| `agents.environments.imageVolumes` | `false` | set `true` only on a cluster whose API server and kubelets have the `ImageVolume` feature (beta, off by default before 1.35) and whose runtime supports it (containerd 2.1+, CRI-O). An API server without it drops an image volume silently, so the controller refuses to start with an `image` entry unless this is `true` |
+| `agents.environments.items` | `[]` | a list of `{name, pvc: {claimName}}` or `{name, image: {reference, pullPolicy, pullSecrets}}` |
+
+`name` is `^[a-z0-9][a-z0-9._-]{0,62}$` and unique. A `pvc` claim lives in the
+agent namespace and is mounted read-only by every agent pod that names it, on
+whichever node, so on a cluster of more than one node it has to be
+`ReadOnlyMany` or `ReadWriteMany`; it is reported only once it is `Bound`. An
+`image` reference should be pinned by digest, and its `pullSecrets` are added to
+the pod's. Contents must be readable by uid 1000 and hold nothing secret. Treat an
+environment as immutable: a new version is a new name.
+
 ### Controller
 
 | Value | Default | Notes |

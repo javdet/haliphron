@@ -464,6 +464,12 @@ export interface RoleSpec {
 
   configFiles?: Record<string, string>
   clusterSelector?: Record<string, string>
+  /**
+   * Prepared toolchains, by name, mounted read-only at /opt/env/<name> with
+   * their bin on the agent's PATH. What a name is — a PVC, an image — is each
+   * cluster's configuration; a run waits for a cluster that reports them all.
+   */
+  environments?: string[]
 
   [key: string]: unknown
 }
@@ -496,6 +502,11 @@ export interface Cluster {
   /** Runs the backend believes are on the cluster now. */
   active_runs: number
   quota_exhausted: boolean
+  /**
+   * The environments the cluster last reported it can mount. Absent from an
+   * older backend; [] for none.
+   */
+  environments?: string[]
   registered_at: string
   last_heartbeat_at?: string
   revoked_reason?: string

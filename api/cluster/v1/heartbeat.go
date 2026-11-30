@@ -127,6 +127,18 @@ type ClusterFacts struct {
 	// "exceeded quota" in the message.
 	// +optional
 	QuotaExhausted bool `json:"quotaExhausted,omitempty"`
+
+	// Environments are the names of the environments this cluster can mount
+	// right now — configured, and for a PersistentVolumeClaim, bound. The
+	// backend places a run that needs environments only on a cluster that
+	// reported every one of them.
+	//
+	// Unlike Runtimes, an empty list is a statement: absent means "unchanged",
+	// [] means "none". Otherwise the last environment going away could never be
+	// reported, and runs would keep being placed where they can only be
+	// refused.
+	// +optional
+	Environments *[]string `json:"environments,omitempty"`
 }
 
 // HeartbeatResponse renews, commands and reconciles.

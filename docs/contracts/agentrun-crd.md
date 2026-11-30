@@ -152,6 +152,23 @@ list; the limit an installation enforces is lower and set in the UI. The field i
 additive: every CR created before it exists stays valid, and the status is
 unchanged (`status.prURL` is the working repository's).
 
+`spec.runtime.environments` is spec, not material: a list of `{name}` —
+`listType: map` keyed by `name`, `maxItems: 8`, each name
+`^[a-z0-9][a-z0-9._-]{0,62}$` — with nothing secret in it. Only the name is in
+the CR. What the name is — a PVC in the agent namespace, an OCI image — is the
+controller's catalogue (`agents.environments` in the chart), so the same spec is
+valid on clusters with different storage and a spec can never name a volume the
+operator did not list. The Job mounts each read-only at `/opt/env/<name>`, from a
+volume `env-<index>` (an environment name may hold a dot; a volume name may not):
+a claim with `readOnly: true` on the source as well as on the mount, which also
+keeps the kubelet from walking the volume for `fsGroup`, or an `image` volume
+whose `pullSecrets` join the pod's `imagePullSecrets`. A name the catalogue does
+not hold is refused before anything exists — `ack {accepted: false,
+InvalidSpec}` naming `runtime.environments[i]` — and so is a claim that is
+missing, not `Bound` or being deleted, and an image volume the API server
+dropped from the dry-run Job (`MaterializationFailed`). Additive: every CR
+created before it stays valid.
+
 ---
 
 ## 4. `spec` immutability, and why a new epoch means a new CR

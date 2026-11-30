@@ -34,6 +34,7 @@ import (
 	"github.com/automagicops/haliphron/controller/callback"
 	"github.com/automagicops/haliphron/controller/clusterapi"
 	"github.com/automagicops/haliphron/controller/config"
+	"github.com/automagicops/haliphron/controller/environments"
 	"github.com/automagicops/haliphron/controller/identity"
 	"github.com/automagicops/haliphron/controller/inputs"
 	"github.com/automagicops/haliphron/controller/launcher"
@@ -146,6 +147,16 @@ func run(ctx context.Context) error {
 		GraceSeconds:         cfg.GraceSeconds,
 		DeadlineSlackSeconds: cfg.DeadlineSlack,
 		ServiceAccountName:   cfg.ServiceAccount,
+		Environments:         cfg.Environments,
+	}
+	if n := cfg.Environments.Len(); n > 0 {
+		log.Info("agent environments configured", "count", n, "names", cfg.Environments.Names())
+	}
+	// Claims are read straight from the API server: once per lease and once
+	// per heartbeat, which is cheaper than a watch on every claim in the
+	// namespace, and needs only get.
+	environmentLister := environments.Lister{
+		Catalog: cfg.Environments, Reader: mgr.GetAPIReader(), Namespace: cfg.AgentNamespace,
 	}
 
 	// The spool holds what a pod handed this controller until the backend has
@@ -165,15 +176,16 @@ func run(ctx context.Context) error {
 	log.Info("the artifact spool is open", "path", artifactSpool.Root())
 
 	reporter, err := report.New(report.Config{
-		API:       api,
-		K8s:       mgr.GetClient(),
-		Timings:   timings,
-		Namespace: cfg.AgentNamespace,
-		ClusterID: id.ClusterID(),
-		Capacity:  cfg.CapacitySlots,
-		Version:   version.Version,
-		Spool:     artifactSpool,
-		Log:       log,
+		API:          api,
+		K8s:          mgr.GetClient(),
+		Timings:      timings,
+		Namespace:    cfg.AgentNamespace,
+		ClusterID:    id.ClusterID(),
+		Capacity:     cfg.CapacitySlots,
+		Version:      version.Version,
+		Spool:        artifactSpool,
+		Environments: environmentLister,
+		Log:          log,
 	})
 	if err != nil {
 		return err
@@ -199,14 +211,15 @@ func run(ctx context.Context) error {
 	}
 
 	materializer := &materialize.Materializer{
-		Client:         mgr.GetClient(),
-		Namespace:      cfg.AgentNamespace,
-		ClusterID:      id.ClusterID(),
-		CallbackURL:    cfg.CallbackURL,
-		RunURLTemplate: cfg.RunURLTemplate,
-		Builder:        builder,
-		PreflightJob:   cfg.PreflightJob,
-		Log:            log,
+		Client:            mgr.GetClient(),
+		Namespace:         cfg.AgentNamespace,
+		ClusterID:         id.ClusterID(),
+		CallbackURL:       cfg.CallbackURL,
+		RunURLTemplate:    cfg.RunURLTemplate,
+		Builder:           builder,
+		PreflightJob:      cfg.PreflightJob,
+		EnvironmentReader: mgr.GetAPIReader(),
+		Log:               log,
 	}
 
 	leaseLoop, err := lease.New(lease.Loop{

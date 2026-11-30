@@ -49,6 +49,7 @@ import (
 	"github.com/automagicops/haliphron/controller/callback"
 	"github.com/automagicops/haliphron/controller/clusterapi"
 	"github.com/automagicops/haliphron/controller/config"
+	"github.com/automagicops/haliphron/controller/environments"
 	"github.com/automagicops/haliphron/controller/identity"
 	"github.com/automagicops/haliphron/controller/inputs"
 	"github.com/automagicops/haliphron/controller/launcher"
@@ -166,6 +167,7 @@ type harnessOptions struct {
 	spoolRoot    string
 	budget       int64
 	artifactMode runv1.ArtifactMode
+	environments *environments.Catalog
 }
 
 type harnessOption func(*harnessOptions)
@@ -226,6 +228,12 @@ func withArtifactBudget(bytes int64) harnessOption {
 // upload it acknowledged" is only testable if the restart keeps the volume.
 func withSpoolRoot(root string) harnessOption {
 	return func(o *harnessOptions) { o.spoolRoot = root }
+}
+
+// withEnvironments gives the controller an environment catalogue, which its
+// heartbeat reports, its materializer checks and its launcher mounts.
+func withEnvironments(c *environments.Catalog) harnessOption {
+	return func(o *harnessOptions) { o.environments = c }
 }
 
 func newHarness(t *testing.T, opts ...harnessOption) *harness {
@@ -327,6 +335,13 @@ func newHarness(t *testing.T, opts ...harnessOption) *harness {
 		ClusterID:            id.ClusterID(),
 		GraceSeconds:         30,
 		DeadlineSlackSeconds: 600,
+		Environments:         options.environments,
+	}
+	var lister report.EnvironmentLister
+	var envReader client.Reader
+	if options.environments != nil {
+		lister = environments.Lister{Catalog: options.environments, Reader: k8s, Namespace: namespace}
+		envReader = k8s
 	}
 
 	// The spool survives a restart(), because that is the whole property it
@@ -345,7 +360,8 @@ func newHarness(t *testing.T, opts ...harnessOption) *harness {
 		API: api, K8s: k8s, Timings: timings,
 		Namespace: namespace, ClusterID: id.ClusterID(),
 		Capacity: 4, Version: controllerVersion, Spool: artifactSpool,
-		Clock: clk.Now, Log: log,
+		Environments: lister,
+		Clock:        clk.Now, Log: log,
 	})
 	if err != nil {
 		t.Fatalf("reporter: %v", err)
@@ -362,11 +378,12 @@ func newHarness(t *testing.T, opts ...harnessOption) *harness {
 
 	materializer := &materialize.Materializer{
 		Client: k8s, Namespace: namespace, ClusterID: id.ClusterID(),
-		CallbackURL:  "http://haliphron-controller." + namespace + ".svc:8083",
-		Builder:      builder,
-		PreflightJob: options.preflightJob,
-		Clock:        clk.Now,
-		Log:          log,
+		CallbackURL:       "http://haliphron-controller." + namespace + ".svc:8083",
+		Builder:           builder,
+		PreflightJob:      options.preflightJob,
+		EnvironmentReader: envReader,
+		Clock:             clk.Now,
+		Log:               log,
 	}
 
 	leaseLoop, err := lease.New(lease.Loop{

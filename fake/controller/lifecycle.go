@@ -210,6 +210,7 @@ func (c *Controller) heartbeat(ctx context.Context, complete bool) (clusterv1.He
 		Cluster: &clusterv1.ClusterFacts{
 			K8sVersion: c.k8sVersion, CRDVersions: c.crdVersions,
 			Runtimes: c.runtimes, QuotaExhausted: c.quotaExhausted,
+			Environments: c.reportedEnvironments(),
 		},
 	}
 	reported := map[runv1.ULID]runv1.Phase{}

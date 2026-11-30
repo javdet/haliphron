@@ -41,6 +41,12 @@ type roleSpec struct {
 
 	ToolPolicy *runv1.ToolPolicy `json:"toolPolicy,omitempty"`
 
+	// Environments name the prepared toolchains every run under the role
+	// mounts read-only at /opt/env/<name>. Only the name is the role's: what
+	// it is — a PVC, an image — is each cluster's configuration, and a run is
+	// placed only on a cluster that reported all of them.
+	Environments []string `json:"environments,omitempty"`
+
 	// ConfigFiles are the fallback role files: settings.<role>.json and
 	// whatever else the entrypoint's resolution chain looks for when the
 	// repository does not carry its own. They become a ConfigMap in the
@@ -100,6 +106,7 @@ func parseRole(r store.Role) (*run.Role, error) {
 		NodeSelector:    spec.NodeSelector,
 		Tolerations:     spec.Tolerations,
 		ToolPolicy:      spec.ToolPolicy,
+		Environments:    spec.Environments,
 		ConfigFiles:     spec.ConfigFiles,
 		ClusterSelector: spec.ClusterSelector,
 		Plugins:         plugins,
@@ -184,6 +191,16 @@ func (s *Service) PutRole(ctx context.Context, name string, spec json.RawMessage
 		return store.Role{}, &run.InvalidRequestError{Field: "systemPrompt", Detail: fmt.Sprintf(
 			"%d bytes is over the %d-byte limit: the prompt reaches the CLI as a single argument",
 			n, runv1.MaxRoleSystemPromptBytes)}
+	}
+	if i, err := runv1.ValidateEnvironments(parsed.Environments); err != nil {
+		// Refused here rather than at the cluster: a name no cluster can carry
+		// is a run that waits in Queued for ever, and a name with a capital in
+		// it is one that looks like it should work.
+		field := "environments"
+		if i >= 0 {
+			field = fmt.Sprintf("environments[%d]", i)
+		}
+		return store.Role{}, &run.InvalidRequestError{Field: field, Detail: err.Error()}
 	}
 	for key := range parsed.ConfigFiles {
 		// A config file key becomes a ConfigMap data key verbatim, and a

@@ -31,7 +31,7 @@ func baseEnv(r *Run) []string {
 	home := r.layout.Home
 	return append([]string{
 		"HOME=" + home,
-		"PATH=" + orDefault(os.Getenv("PATH"), "/usr/local/bin:/usr/bin:/bin"),
+		"PATH=" + r.agentPath(),
 		"XDG_CACHE_HOME=" + filepath.Join(home, ".cache"),
 		"XDG_CONFIG_HOME=" + filepath.Join(home, ".config"),
 		"XDG_DATA_HOME=" + filepath.Join(home, ".local", "share"),
@@ -52,6 +52,38 @@ func baseEnv(r *Run) []string {
 		"HALIPHRON_OUTPUT_FILE=" + r.layout.Output,
 		"HALIPHRON_ARTIFACTS_DIR=" + r.layout.Artifacts,
 	}, r.safeDirectoryEnv()...)
+}
+
+// agentPath is the agent's PATH: the image's, then each environment's bin in
+// the role's order.
+//
+// Appended, never prepended. The image's tools always win: the Claude Code CLI
+// is a node script started through /usr/bin/env, and an environment carrying
+// an older node first on the PATH would break the agent itself. And this is
+// the agent's PATH only — the git, forge and plugin commands the entrypoint
+// runs with the token in reach build their own from the image's, so a volume
+// can add tools for the agent and never substitute one for the process that
+// holds a credential.
+func (r *Run) agentPath() string {
+	path := orDefault(os.Getenv("PATH"), "/usr/local/bin:/usr/bin:/bin")
+	for _, dir := range r.environmentBinDirs() {
+		path += string(os.PathListSeparator) + dir
+	}
+	return path
+}
+
+// environmentBinDirs are the bin directories of the run's environments that
+// exist, in the role's order. An environment without one adds nothing to the
+// PATH and is still mounted: its tools may be reached by path.
+func (r *Run) environmentBinDirs() []string {
+	var out []string
+	for _, name := range r.cfg.Environments {
+		dir := filepath.Join(r.layout.Environments, name, runv1.EnvironmentBinDir)
+		if info, err := os.Stat(dir); err == nil && info.IsDir() {
+			out = append(out, dir)
+		}
+	}
+	return out
 }
 
 func orDefault(v, fallback string) string {
@@ -123,6 +155,13 @@ func systemPrompt(r *Run) string {
 			"Change any of them as the task requires; do not create or rename branches and do not push — "+
 			"the changes in each repository are committed, pushed and proposed for review for you.\n",
 			r.cfg.TargetBranch)
+	}
+	if len(r.cfg.Environments) > 0 {
+		b.WriteString("These toolchains are mounted read-only and their bin directories are on your PATH:\n")
+		for _, name := range r.cfg.Environments {
+			fmt.Fprintf(&b, "- %s at %s\n", name, filepath.Join(r.layout.Environments, name))
+		}
+		b.WriteString("Do not install into them or modify them; put caches and anything you download under $HOME.\n")
 	}
 	if len(r.nodeSchema) > 0 {
 		fmt.Fprintf(&b, "The output object must satisfy this JSON Schema:\n%s\n", r.nodeSchema)

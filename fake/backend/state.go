@@ -2,6 +2,7 @@ package backend
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
 	clusterv1 "github.com/automagicops/haliphron/api/cluster/v1"
@@ -132,9 +133,13 @@ func (b *Backend) headroom(c *cluster) int {
 
 // issue hands out queued work. features is what the poll declared: a run with
 // extraRepos goes only to a poll that declared clusterv1.FeatureExtraRepos, as
-// the real backend's lease statement has it.
+// the real backend's lease statement has it, and a run with environments only
+// to a poll that declared clusterv1.FeatureEnvironments from a cluster that
+// reported every one of them — the real backend's placement and lease
+// statement together.
 func (b *Backend) issue(c *cluster, limit int, runtimes []runv1.AgentType, features []clusterv1.Feature) []clusterv1.Lease {
 	extraRepos := clusterv1.LeaseRequest{Features: features}.HasFeature(clusterv1.FeatureExtraRepos)
+	environments := clusterv1.LeaseRequest{Features: features}.HasFeature(clusterv1.FeatureEnvironments)
 	if limit <= 0 || c.quotaExhausted {
 		return nil
 	}
@@ -148,7 +153,8 @@ func (b *Backend) issue(c *cluster, limit int, runtimes []runv1.AgentType, featu
 			continue
 		}
 		if len(out) >= limit || r.excluded[c.id] || !runtimeAllowed(r.spec.Agent, runtimes, c.runtimes) ||
-			(len(r.spec.ExtraRepos) > 0 && !extraRepos) {
+			(len(r.spec.ExtraRepos) > 0 && !extraRepos) ||
+			!environmentsAvailable(r.spec.Runtime.Environments, environments, c.environments) {
 			remaining = append(remaining, id)
 			continue
 		}
@@ -453,4 +459,22 @@ func copyMap(in map[string]string) map[string]string {
 		out[k] = v
 	}
 	return out
+}
+
+// environmentsAvailable is whether a cluster can take a run's environments: a
+// run with none goes anywhere, one with some only to a poll that declared the
+// feature from a cluster that reported every one.
+func environmentsAvailable(needs []runv1.EnvironmentRef, declared bool, have []string) bool {
+	if len(needs) == 0 {
+		return true
+	}
+	if !declared {
+		return false
+	}
+	for _, n := range needs {
+		if !slices.Contains(have, n.Name) {
+			return false
+		}
+	}
+	return true
 }

@@ -75,6 +75,9 @@ func TestPreflightRefusesWithTheContractsCodes(t *testing.T) {
 		"secret key with a slash": {func(_ *Materializer, l *clusterv1.Lease) {
 			l.Secrets = map[string]string{"../x": "y"}
 		}, clusterv1.RejectInvalidSpec},
+		"environments": {func(_ *Materializer, l *clusterv1.Lease) {
+			l.Spec.Runtime.Environments = []runv1.EnvironmentRef{{Name: "go-1.24"}}
+		}, clusterv1.RejectInvalidSpec},
 		"network check failing": {func(m *Materializer, _ *clusterv1.Lease) { m.Network = gate{errors.New("open")} },
 			clusterv1.RejectMaterializationFailed},
 	}

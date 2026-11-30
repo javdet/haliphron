@@ -30,6 +30,7 @@ import (
 	"strings"
 	"time"
 
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -62,8 +63,14 @@ type Materializer struct {
 	// policy forbids — while the alternative is to learn them from a pod that
 	// never schedules, after the run has been acknowledged as started.
 	PreflightJob bool
-	Clock        func() time.Time
-	Log          *slog.Logger
+	// EnvironmentReader reads the claims behind the spec's environments
+	// before the lease is acknowledged. It is the manager's API reader, not
+	// its cached client: a cached read of a claim would start a watch on every
+	// claim in the namespace, for a question asked once per lease. Nil skips
+	// the readiness check and leaves only the catalogue check.
+	EnvironmentReader client.Reader
+	Clock             func() time.Time
+	Log               *slog.Logger
 }
 
 // Result is the outcome of materialising one lease. Exactly one of the three
@@ -135,6 +142,11 @@ func (m *Materializer) Apply(ctx context.Context, lease clusterv1.Lease) (Result
 	}
 
 	if rejection := m.preflight(lease); rejection != nil {
+		return Result{Rejection: rejection}, nil
+	}
+	if rejection, err := m.environmentsReady(ctx, lease); err != nil {
+		return Result{}, err
+	} else if rejection != nil {
 		return Result{Rejection: rejection}, nil
 	}
 
@@ -257,6 +269,19 @@ func (m *Materializer) preflight(lease clusterv1.Lease) *clusterv1.AckRejection 
 		}
 		return &clusterv1.AckRejection{Code: clusterv1.RejectInvalidSpec, Message: err.Error()}
 	}
+	for i, ref := range lease.Spec.Runtime.Environments {
+		// The catalogue is this cluster's and the backend places by what the
+		// heartbeat reported, so a name missing here is a catalogue changed
+		// since — refused now, while the run can still go elsewhere, rather
+		// than from a Job that cannot be built.
+		if _, ok := m.Builder.Environments.Lookup(ref.Name); !ok {
+			return &clusterv1.AckRejection{
+				Code:    clusterv1.RejectInvalidSpec,
+				Message: fmt.Sprintf("environment %q is not configured on this cluster", ref.Name),
+				Fields:  []string{fmt.Sprintf("runtime.environments[%d]", i)},
+			}
+		}
+	}
 	if lease.Spec.Image == "" {
 		return &clusterv1.AckRejection{
 			Code: clusterv1.RejectInvalidSpec, Message: "spec.image is empty", Fields: []string{"image"},
@@ -366,8 +391,15 @@ func (m *Materializer) preflightJob(ctx context.Context, cr *agentrunv1alpha1.Ag
 				Code: clusterv1.RejectInvalidSpec, Message: invalid.Error(), Fields: []string{invalid.Path},
 			}, nil
 		}
+		var env *launcher.EnvironmentError
+		if errors.As(err, &env) {
+			return &clusterv1.AckRejection{
+				Code: clusterv1.RejectInvalidSpec, Message: env.Error(), Fields: []string{env.Path},
+			}, nil
+		}
 		return &clusterv1.AckRejection{Code: clusterv1.RejectInvalidSpec, Message: err.Error()}, nil
 	}
+	sent := imageVolumeNames(job)
 	if err := m.Client.Create(ctx, job, client.DryRunAll); err != nil {
 		if rejection := rejectionForAPIError(err); rejection != nil {
 			return rejection, nil
@@ -377,8 +409,77 @@ func (m *Materializer) preflightJob(ctx context.Context, cr *agentrunv1alpha1.Ag
 		// a blip into a burned lease.
 		m.log().Warn("job preflight was inconclusive; continuing",
 			"runID", cr.Spec.RunID, "error", err)
+		return nil, nil
+	}
+	// The dry run returns the Job as the API server would store it. An API
+	// server with the ImageVolume feature off drops an image volume from the
+	// pod without an error, and the pod would start without the toolchain; the
+	// entrypoint would catch it, after scheduling, as a configuration failure
+	// with nowhere else to go. Caught here it is a refusal, and the run goes to
+	// a cluster that can mount it.
+	if dropped := missing(sent, imageVolumeNames(job)); len(dropped) > 0 {
+		return &clusterv1.AckRejection{
+			Code: clusterv1.RejectMaterializationFailed,
+			Message: fmt.Sprintf("the API server dropped image volume(s) %s from the pod: "+
+				"this cluster does not have the ImageVolume feature enabled", strings.Join(dropped, ", ")),
+			Fields: []string{"runtime.environments"},
+		}, nil
 	}
 	return nil, nil
+}
+
+// environmentsReady refuses a lease whose environments this cluster cannot
+// mount right now — a claim deleted or not yet bound since the last heartbeat.
+// Without it the Job is created, the pod waits in ContainerCreating for a claim
+// that is not there, and the run is reported as an infrastructure failure an
+// hour later instead of going to another cluster now.
+func (m *Materializer) environmentsReady(ctx context.Context, lease clusterv1.Lease) (*clusterv1.AckRejection, error) {
+	if m.EnvironmentReader == nil {
+		return nil, nil
+	}
+	for i, ref := range lease.Spec.Runtime.Environments {
+		why, err := m.Builder.Environments.Unusable(ctx, m.EnvironmentReader, m.Namespace, ref.Name)
+		if err != nil {
+			// Not evidence about this spec: an API blip must not burn the
+			// lease. The pod would wait for the claim in the worst case.
+			m.log().Warn("environment readiness check was inconclusive; continuing",
+				"runID", lease.RunID, "environment", ref.Name, "error", err)
+			continue
+		}
+		if why != "" {
+			return &clusterv1.AckRejection{
+				Code:    clusterv1.RejectMaterializationFailed,
+				Message: why,
+				Fields:  []string{fmt.Sprintf("runtime.environments[%d]", i)},
+			}, nil
+		}
+	}
+	return nil, nil
+}
+
+// imageVolumeNames lists the pod's image volumes.
+func imageVolumeNames(job *batchv1.Job) []string {
+	var out []string
+	for _, v := range job.Spec.Template.Spec.Volumes {
+		if v.Image != nil {
+			out = append(out, v.Name)
+		}
+	}
+	return out
+}
+
+func missing(want, got []string) []string {
+	have := make(map[string]bool, len(got))
+	for _, g := range got {
+		have[g] = true
+	}
+	var out []string
+	for _, w := range want {
+		if !have[w] {
+			out = append(out, w)
+		}
+	}
+	return out
 }
 
 // rejectionForAPIError translates the deterministic refusals. Forbidden with a

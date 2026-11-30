@@ -492,10 +492,33 @@ cluster whose controller does not declare it **waits in Queued** until one does
 | Feature | Needed by | What the controller does |
 |---|---|---|
 | `extraRepos` | a run with `spec.extraRepos` | sets `HALIPHRON_EXTRA_REPOS` from it and mounts a writable `/repos` (agent runtime contract §2) |
+| `environments` | a run with `spec.runtime.environments` | mounts each named environment read-only at `/opt/env/<name>` from its own catalogue and sets `HALIPHRON_ENVIRONMENTS` (agent runtime contract §2.3). Declared by the Kubernetes controller only: a Docker host mounts no environments |
 
 A capability list rather than a version comparison: development builds report a
 placeholder version, and a feature is the one thing the backend actually needs
 to know. Unknown feature names are ignored by the backend.
+
+**Environments are also placed, not only gated.** A run's environments are
+names; what each name is — a PVC, an image volume — is the cluster's own
+configuration and never crosses this API. A controller that carries the feature
+reports, in **every** heartbeat, `ClusterFacts.environments`: the names it can
+mount right now (configured and, for a claim, bound). Unlike `runtimes`, an
+empty list is a statement — absent means "unchanged", `[]` means "none" — so the
+last environment going away can be reported. Placement puts a run only on a
+cluster whose list holds every environment the run names
+(`clusters.environments @> needed`), and a run no cluster can take waits in
+`Queued`, unplaced. The feature gate is what still holds when a controller is
+rolled back to a build without it while the backend keeps the newer build's
+list. A list that breaks the naming rule (`[a-z0-9][a-z0-9._-]{0,62}`, no
+repeats, at most 64) is ignored and logged, never a refused heartbeat: the
+heartbeat renews every lease the cluster holds.
+
+A claim can go between a heartbeat and a lease. The controller checks each
+environment again before it acknowledges, and refuses the lease — `InvalidSpec`
+for a name its catalogue does not hold, `MaterializationFailed` for a claim that
+is missing, unbound or being deleted, or for an image volume the API server
+dropped in the dry run — so the run is excluded from this cluster and placed
+again.
 
 The report side needs no gate. `extraRepos` in a `CompletionReport` is an
 additive field: the backend merges it into the run by `path`, field by field, so

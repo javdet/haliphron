@@ -224,6 +224,11 @@ type Role struct {
 	NodeSelector   map[string]runv1.LabelValue
 	Tolerations    []runv1.Toleration
 
+	// Environments are the names of the prepared toolchains the role's runs
+	// mount. Spec, not material: the name is all that travels, and the cluster
+	// decides what it is.
+	Environments []string
+
 	ToolPolicy *runv1.ToolPolicy
 
 	// ConfigFiles become the per-run ConfigMap, keyed by the filename mounted
@@ -727,6 +732,9 @@ func renderRuntime(req SubmitRequest, role *Role, def Defaults) runv1.RuntimeSpe
 		rt.MCPServers = role.MCPServers
 		rt.NodeSelector = role.NodeSelector
 		rt.Tolerations = role.Tolerations
+		for _, name := range role.Environments {
+			rt.Environments = append(rt.Environments, runv1.EnvironmentRef{Name: name})
+		}
 	}
 	if req.MaxTurns > 0 {
 		rt.MaxTurns = req.MaxTurns

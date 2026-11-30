@@ -147,7 +147,12 @@ func (s *Service) Lease(ctx context.Context, cluster store.Cluster, req clusterv
 	// A run with extraRepos goes only to a poll that says it carries them
 	// out. An older controller would drop the field and push one repository
 	// of a change that spans several.
-	extraRepos := req.HasFeature(clusterv1.FeatureExtraRepos)
+	features := store.LeaseFeatures{
+		ExtraRepos: req.HasFeature(clusterv1.FeatureExtraRepos),
+		// Likewise environments: a controller that does not mount them would
+		// start the agent without its toolchain.
+		Environments: req.HasFeature(clusterv1.FeatureEnvironments),
+	}
 
 	for {
 		// Taken before the query, so a broadcast that lands between the two is
@@ -155,7 +160,7 @@ func (s *Service) Lease(ctx context.Context, cluster store.Cluster, req clusterv
 		// interval while work sits in the queue.
 		wake := s.work.wait()
 
-		leases, err := s.issue(ctx, cluster, runtimes, extraRepos, limit)
+		leases, err := s.issue(ctx, cluster, runtimes, features, limit)
 		if err != nil {
 			return nil, err
 		}
@@ -174,7 +179,7 @@ func (s *Service) Lease(ctx context.Context, cluster store.Cluster, req clusterv
 }
 
 func (s *Service) issue(ctx context.Context, cluster store.Cluster, runtimes []runv1.AgentType,
-	extraRepos bool, limit int) ([]clusterv1.Lease, error) {
+	features store.LeaseFeatures, limit int) ([]clusterv1.Lease, error) {
 	if limit <= 0 || cluster.QuotaExhausted || cluster.Status != "Active" {
 		// An exhausted ResourceQuota is declared by the controller. Not
 		// issuing into it is the whole value of the flag: otherwise the fact
@@ -183,7 +188,7 @@ func (s *Service) issue(ctx context.Context, cluster store.Cluster, runtimes []r
 		return nil, nil
 	}
 
-	leased, err := s.store.Lease(ctx, cluster.ID, runtimes, extraRepos, limit, s.ackTimeout(), s.leaseTTL())
+	leased, err := s.store.Lease(ctx, cluster.ID, runtimes, features, limit, s.ackTimeout(), s.leaseTTL())
 	if err != nil || len(leased) == 0 {
 		return nil, err
 	}

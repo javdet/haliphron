@@ -152,7 +152,8 @@ appended. `runtime_phase` gains `clone-extra`, between `clone` and `inputs`.
 
 The lease statement issues a run with `spec ? 'extraRepos'` only to a poll that
 declared the `extraRepos` feature (`lease.sql`, `$6`); the run otherwise stays
-`Queued`.
+`Queued`. Likewise a run with `spec -> 'runtime' ? 'environments'` only to a
+poll that declared `environments` (`$7`).
 
 ---
 
@@ -382,6 +383,16 @@ registration and overwritten by a heartbeat's facts. Both are written only by
 lease, expiry or report statement reads them, and no contract query changed.
 For a Docker host `agent_namespace` holds the agents network name, and its
 `NOT NULL` stands.
+
+**What a cluster can mount is placed by** (0024). `clusters.environments` is
+`text[] NOT NULL DEFAULT '{}'`: the environment names the controller last
+reported. Written only by `RecordHeartbeat`, with `COALESCE($11, environments)`
+— a heartbeat without the field leaves it alone, and `{}` clears it. Placement
+(`pickCluster`) reads it with `environments @> needed`, where `needed` is taken
+from the run's own `spec -> 'runtime' -> 'environments'` — not a column, the
+spec is the one place the run's needs are written — or, at admission, before the
+row exists, from the rendered spec. A cluster that never reported any holds
+`{}`, which contains nothing, so it is never handed a run that needs one.
 
 ---
 

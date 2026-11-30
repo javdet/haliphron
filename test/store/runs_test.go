@@ -559,3 +559,34 @@ func firstLine(s string) string {
 	}
 	return s
 }
+
+// TestARunNeedingEnvironmentsIsLeasedOnlyToAPollDeclaringTheFeature: a
+// controller rolled back to a build that does not mount environments would
+// start the agent without its toolchain.
+func TestARunNeedingEnvironmentsIsLeasedOnlyToAPollDeclaringTheFeature(t *testing.T) {
+	t.Parallel()
+	conn := newDB(t)
+	cluster := newCluster(t, conn, "env-cluster")
+	newQueuedRunWithSpec(t, conn, cluster, strings.Replace(minimalSpec,
+		`"runtime": {"timeoutSeconds": 3600}`,
+		`"runtime": {"timeoutSeconds": 3600, "environments": [{"name": "go-1.24"}]}`, 1))
+
+	lease := func(environments bool) int {
+		rows, err := conn.Query(leaseSQL(t), cluster, []string{"claude-code"}, 1, 30, 300, true, environments)
+		if err != nil {
+			t.Fatalf("lease: %v", err)
+		}
+		defer rows.Close()
+		n := 0
+		for rows.Next() {
+			n++
+		}
+		return n
+	}
+	if n := lease(false); n != 0 {
+		t.Fatalf("a poll without the environments feature was leased %d run(s)", n)
+	}
+	if n := lease(true); n != 1 {
+		t.Fatalf("a poll declaring the feature was leased %d run(s)", n)
+	}
+}

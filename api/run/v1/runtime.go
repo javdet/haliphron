@@ -70,6 +70,13 @@ const (
 	// CR, and the tokens for their hosts are in SecretKeyGitTokens.
 	EnvExtraRepos = "HALIPHRON_EXTRA_REPOS"
 
+	// EnvEnvironments is the spec's runtime.environments as comma-separated
+	// names, in the role's order, absent when the run has none. Each is a
+	// read-only directory at MountEnvironments/<name>; the entrypoint checks
+	// that every one is there before anything else and appends its bin to the
+	// agent's PATH.
+	EnvEnvironments = "HALIPHRON_ENVIRONMENTS"
+
 	// EnvPrompt carries the task itself. It is sourced from SecretKeyPrompt
 	// with valueFrom.secretKeyRef and never written as a literal value.
 	//
@@ -141,6 +148,18 @@ const (
 	// recursive search walks, and a directory the CLIs cannot be told is
 	// separately writable.
 	MountRepos = "/repos"
+
+	// MountEnvironments holds the run's environments, one read-only directory
+	// per RuntimeSpec.Environments name. Outside the work tree and outside
+	// /haliphron: they are the agent's tools, not the platform's state, and
+	// nothing here is ever written. Each one's bin is appended to the agent's
+	// PATH — appended, so a tool the image ships (git, node, gh) always wins,
+	// and an environment can add to the agent's tools but never replace the
+	// ones the entrypoint itself relies on.
+	MountEnvironments = "/opt/env"
+	// EnvironmentBinDir is the directory inside each environment that goes on
+	// the agent's PATH.
+	EnvironmentBinDir = "bin"
 
 	// DirRunIO is the exchange with the agent: what it reads, what it writes.
 	DirRunIO = "/workspace/.haliphron"
@@ -385,7 +404,7 @@ var ContractEnv = []string{
 	EnvAgent, EnvModel, EnvRole, EnvTimeoutSeconds, EnvMaxTurns, EnvPermissionMode,
 	EnvAllowedTools, EnvDeniedTools,
 	EnvRepoURL, EnvGitProvider, EnvBaseBranch, EnvTargetBranch,
-	EnvCloneDepth, EnvSubmodules, EnvLFS, EnvCreatePR, EnvExtraRepos,
+	EnvCloneDepth, EnvSubmodules, EnvLFS, EnvCreatePR, EnvExtraRepos, EnvEnvironments,
 	EnvPrompt, EnvPromptSHA256, EnvCompletedPhases,
 	EnvLogChunkSeconds, EnvOTLPEndpoint, EnvTraceparent,
 	EnvArtifactMode, EnvStoragePrefix, EnvImageVersion,

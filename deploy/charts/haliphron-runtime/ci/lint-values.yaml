@@ -12,3 +12,14 @@ metrics:
 controller:
   networkPolicy:
     enabled: true
+agents:
+  environments:
+    imageVolumes: true
+    items:
+      - name: go-1.24
+        pvc:
+          claimName: env-go-1-24
+      - name: terraform-1.9
+        image:
+          reference: registry.example.com/haliphron-env/terraform@sha256:0000000000000000000000000000000000000000000000000000000000000000
+          pullPolicy: IfNotPresent

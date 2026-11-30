@@ -209,6 +209,16 @@ func (m *Materializer) preflight(ctx context.Context, lease clusterv1.Lease, raw
 		}
 	}
 
+	// A Docker host mounts no environments. It does not declare the feature
+	// and never reports one, so the backend should not place such a run here;
+	// this is what holds if it did. Starting the agent without the toolchain
+	// its role asked for is the one outcome worse than refusing.
+	if n := len(lease.Spec.Runtime.Environments); n > 0 {
+		return &clusterv1.AckRejection{Code: clusterv1.RejectInvalidSpec,
+			Message: fmt.Sprintf("a Docker host does not mount agent environments; the spec names %d", n),
+			Fields:  []string{"runtime.environments"}}
+	}
+
 	if _, err := k8slauncher.Resources(lease.Spec.Runtime.Resources); err != nil {
 		var invalid *k8slauncher.InvalidFieldError
 		if errors.As(err, &invalid) {

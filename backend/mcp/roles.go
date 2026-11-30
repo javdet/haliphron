@@ -32,7 +32,8 @@ const roleSpecHint = `The spec is the role spec object, camelCase, every field o
 	`"acceptEdits", "bypassPermissions", "plan"), maxTurns, systemPrompt (appended to the agent's own), ` +
 	`env [{name, value}], secretEnv [{name, secret}] (secret names a managed secret), resources {cpu, ` +
 	`memory, ephemeralStorage}, mcpServers [{name, transport ("stdio", "http", "sse"), url, command, ` +
-	`args}], nodeSelector, tolerations, toolPolicy {allow, deny}, plugins {marketplaces [{name, url, ` +
+	`args}], nodeSelector, tolerations, environments ["go-1.24"] (prepared toolchains, mounted read-only ` +
+	`at /opt/env/<name>, bin on PATH; a run waits for a cluster that has them), toolPolicy {allow, deny}, plugins {marketplaces [{name, url, ` +
 	`ref}], enabled ["plugin@marketplace"], opencode ["npm-package@version" or "github:owner/repo#ref"] ` +
 	`(opencode runs only)}, configFiles {flat file name: contents}, clusterSelector. ` +
 	`Unknown fields are kept and ignored.`

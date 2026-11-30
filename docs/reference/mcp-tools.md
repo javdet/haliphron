@@ -170,8 +170,8 @@ Pass the chosen `name` as `run_agent`'s `role`.
 
 ## `list_clusters`
 
-The clusters registered with this control plane, and their capacity. Takes no
-arguments.
+The clusters registered with this control plane, their capacity, and the
+`environments` each can mount now. Takes no arguments.
 
 Scope: `runs:read`.
 

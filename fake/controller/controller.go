@@ -43,6 +43,9 @@ type Controller struct {
 	runtimes    []runv1.AgentType
 	capacity    int32
 	crdVersions []string
+	// environments are the agent environments this cluster can mount, each
+	// as a claim of the same name. Reported in every heartbeat.
+	environments []string
 
 	callbackURL string
 
@@ -165,6 +168,14 @@ func WithClock(now func() time.Time) Option {
 // against an imagined failure.
 func WithPrunedFields(paths ...string) Option {
 	return func(c *Controller) { c.pruned = paths }
+}
+
+// WithEnvironments gives this cluster agent environments, each mounted from a
+// claim of the same name, and reports them in every heartbeat. A lease naming
+// any other is refused with InvalidSpec, as the real controller refuses a name
+// its catalogue does not hold.
+func WithEnvironments(names ...string) Option {
+	return func(c *Controller) { c.environments = append([]string(nil), names...) }
 }
 
 // New builds a controller pointed at a Cluster API base URL.

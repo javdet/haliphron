@@ -47,6 +47,14 @@ type Leased struct {
 	CompletedPhases []runv1.RuntimePhase
 }
 
+// LeaseFeatures are the parts of a spec a lease poll declared it carries out.
+type LeaseFeatures struct {
+	// ExtraRepos is clusterv1.FeatureExtraRepos: spec.extraRepos.
+	ExtraRepos bool
+	// Environments is clusterv1.FeatureEnvironments: spec.runtime.environments.
+	Environments bool
+}
+
 // EpochError is a message whose epoch is not the current one. Current and
 // Status travel with it so the controller can tell "my work was reassigned"
 // from "I am desynchronised" — the same rejection, different bugs.
@@ -98,10 +106,10 @@ func (e *OwnershipError) Error() string {
 // the full set, because what the full set is belongs to the contract and not
 // to a SQL default.
 //
-// extraRepos is whether the poll declared clusterv1.FeatureExtraRepos; without
-// it a run whose spec has extraRepos is left in the queue.
+// features are what the poll declared; a run whose spec needs a feature the
+// poll did not declare is left in the queue.
 func (s *Store) Lease(ctx context.Context, clusterID runv1.ULID, runtimes []runv1.AgentType,
-	extraRepos bool, limit int, ackTimeout, leaseTTL time.Duration) ([]Leased, error) {
+	features LeaseFeatures, limit int, ackTimeout, leaseTTL time.Duration) ([]Leased, error) {
 
 	if limit <= 0 || len(runtimes) == 0 {
 		return nil, nil
@@ -122,7 +130,7 @@ func (s *Store) Lease(ctx context.Context, clusterID runv1.ULID, runtimes []runv
 
 		rows, err := tx.QueryContext(ctx, db.Query("lease"),
 			clusterID, agentTypeArray(runtimes), limit,
-			ackTimeout.Seconds(), leaseTTL.Seconds(), extraRepos)
+			ackTimeout.Seconds(), leaseTTL.Seconds(), features.ExtraRepos, features.Environments)
 		if err != nil {
 			return fmt.Errorf("store: lease for %s: %w", clusterID, err)
 		}
@@ -341,7 +349,11 @@ func (s *Store) RejectLease(ctx context.Context, runID, clusterID runv1.ULID, ep
 		if err != nil {
 			return err
 		}
-		next, err := pickCluster(ctx, tx, runID, agent)
+		needs, err := runEnvironments(ctx, tx, runID)
+		if err != nil {
+			return err
+		}
+		next, err := pickCluster(ctx, tx, runID, agent, needs)
 		if err != nil {
 			return err
 		}

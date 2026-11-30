@@ -257,12 +257,15 @@ export function StringList({
   onChange,
   placeholder,
   validate,
+  suggestions,
 }: {
   value: string[]
   onChange: (next: string[]) => void
   placeholder?: string
   /** Returns a message when the entry may not be added. */
   validate?: (entry: string) => string | undefined
+  /** Offered as the user types; anything else may still be added. */
+  suggestions?: { id: string; values: string[] }
 }) {
   const [draft, setDraft] = useState('')
   const [error, setError] = useState('')
@@ -307,6 +310,7 @@ export function StringList({
         <input
           value={draft}
           placeholder={placeholder}
+          list={suggestions?.id}
           onChange={(e) => {
             setDraft(e.target.value)
             setError('')
@@ -323,6 +327,15 @@ export function StringList({
         </button>
       </div>
       {error && <span className="err">{error}</span>}
+      {suggestions && (
+        <datalist id={suggestions.id}>
+          {suggestions.values
+            .filter((v) => !value.includes(v))
+            .map((v) => (
+              <option key={v} value={v} />
+            ))}
+        </datalist>
+      )}
     </div>
   )
 }

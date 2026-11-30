@@ -726,7 +726,12 @@ Scope: `runs:read`.
 Each entry carries `cluster_id`, `name`, `labels`, `status`,
 `agent_namespace`, `controller_version`, `runtime_kind`, `k8s_version`,
 `docker_version`, `runtimes`, `capacity_slots`, `free_slots`, `active_runs`,
-`quota_exhausted`, `registered_at`, `last_heartbeat_at` and `revoked_reason`.
+`quota_exhausted`, `environments`, `registered_at`, `last_heartbeat_at` and
+`revoked_reason`.
+
+`environments` is what the cluster last reported it can mount — see
+[`environments`](role-spec.md#environments) in a role — and is always an array,
+`[]` for none.
 
 `runtime_kind` is `kubernetes` or `docker`, and is always present: a cluster
 whose controller did not name a kind is `kubernetes`. For a Docker host,

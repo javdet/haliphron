@@ -5,6 +5,7 @@ import (
 	stderrors "errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	runv1 "github.com/automagicops/haliphron/api/run/v1"
@@ -554,10 +555,18 @@ func (s *Server) listClusters(r *http.Request) (any, *rpcError) {
 	lines := make([]string, 0, len(clusters))
 	items := make([]any, 0, len(clusters))
 	for _, c := range clusters {
-		lines = append(lines, fmt.Sprintf("%s  %-12s %d/%d slots", c.Name, c.Status, c.FreeSlots, c.CapacitySlots))
+		line := fmt.Sprintf("%s  %-12s %d/%d slots", c.Name, c.Status, c.FreeSlots, c.CapacitySlots)
+		if len(c.Environments) > 0 {
+			line += "  environments: " + strings.Join(c.Environments, ", ")
+		}
+		lines = append(lines, line)
+		envs := c.Environments
+		if envs == nil {
+			envs = []string{}
+		}
 		items = append(items, map[string]any{
 			"cluster_id": string(c.ID), "name": c.Name, "status": c.Status,
-			"free_slots": c.FreeSlots, "capacity_slots": c.CapacitySlots,
+			"free_slots": c.FreeSlots, "capacity_slots": c.CapacitySlots, "environments": envs,
 			"quota_exhausted": c.QuotaExhausted, "last_heartbeat_at": c.LastHeartbeatAt,
 		})
 	}
