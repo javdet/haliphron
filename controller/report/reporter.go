@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
@@ -59,6 +60,10 @@ type Reporter struct {
 	// Nil in object-store mode, where the pod writes straight to the store and
 	// nothing passes through here.
 	Spool *spool.Spool
+	// Environments lists the environments this cluster can mount now, for
+	// the heartbeat. Nil reports nothing, which the backend reads as
+	// "unchanged" — the behaviour of a controller that predates them.
+	Environments EnvironmentLister
 
 	Clock func() time.Time
 	Log   *slog.Logger
@@ -74,6 +79,9 @@ type Reporter struct {
 	startedAt      time.Time
 	reportComplete bool
 	wake           chan struct{}
+	// envProblems is the last set of environment problems logged, so a claim
+	// that stays unbound is logged when it changes, not every ten seconds.
+	envProblems string
 }
 
 type pendingCompletion struct {
@@ -95,8 +103,17 @@ type Config struct {
 	Capacity  int32
 	Version   string
 	Spool     *spool.Spool
-	Clock     func() time.Time
-	Log       *slog.Logger
+	// Environments is optional; see Reporter.Environments.
+	Environments EnvironmentLister
+	Clock        func() time.Time
+	Log          *slog.Logger
+}
+
+// EnvironmentLister is what the heartbeat asks for the environments this
+// cluster can mount now. Problems are why some configured ones are left out;
+// they are logged, never sent.
+type EnvironmentLister interface {
+	ReadyEnvironments(ctx context.Context) (ready []string, problems []error)
 }
 
 // New builds a reporter.
@@ -117,18 +134,19 @@ func New(cfg Config) (*Reporter, error) {
 		cfg.Log = slog.Default()
 	}
 	return &Reporter{
-		API:       cfg.API,
-		K8s:       cfg.K8s,
-		Queue:     cfg.Queue,
-		Timings:   cfg.Timings,
-		Namespace: cfg.Namespace,
-		ClusterID: cfg.ClusterID,
-		Capacity:  cfg.Capacity,
-		Version:   cfg.Version,
-		Spool:     cfg.Spool,
-		Clock:     cfg.Clock,
-		Log:       cfg.Log,
-		wake:      make(chan struct{}, 1),
+		API:          cfg.API,
+		K8s:          cfg.K8s,
+		Queue:        cfg.Queue,
+		Timings:      cfg.Timings,
+		Namespace:    cfg.Namespace,
+		ClusterID:    cfg.ClusterID,
+		Capacity:     cfg.Capacity,
+		Version:      cfg.Version,
+		Spool:        cfg.Spool,
+		Clock:        cfg.Clock,
+		Environments: cfg.Environments,
+		Log:          cfg.Log,
+		wake:         make(chan struct{}, 1),
 	}, nil
 }
 
@@ -377,6 +395,21 @@ func (r *Reporter) Beat(ctx context.Context) error {
 			BackendUnreachableSeconds: int64(r.unreachableSeconds()),
 			LeaseQueueDepth:           int32(r.Queue.Depth()),
 		},
+	}
+	if r.Environments != nil {
+		// Every beat, the whole list: a claim that went away since the last
+		// one has to stop attracting runs, and an empty list is how "none
+		// left" is said.
+		ready, problems := r.Environments.ReadyEnvironments(ctx)
+		if ready == nil {
+			ready = []string{}
+		}
+		if len(problems) > 0 && r.shouldLogEnvironments(problems) {
+			for _, p := range problems {
+				r.Log.Warn("environment not reported as available", "reason", p.Error())
+			}
+		}
+		req.Cluster = &clusterv1.ClusterFacts{Environments: &ready}
 	}
 
 	resp, err := r.API.Heartbeat(ctx, req)
@@ -656,3 +689,20 @@ func ptrUTC(t time.Time) *time.Time {
 }
 
 func ptrTime(t metav1.Time) *metav1.Time { return &t }
+
+// shouldLogEnvironments reports whether this set of problems differs from the
+// last one logged.
+func (r *Reporter) shouldLogEnvironments(problems []error) bool {
+	parts := make([]string, len(problems))
+	for i, p := range problems {
+		parts[i] = p.Error()
+	}
+	key := strings.Join(parts, "\n")
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if key == r.envProblems {
+		return false
+	}
+	r.envProblems = key
+	return true
+}

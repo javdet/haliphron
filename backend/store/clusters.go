@@ -32,11 +32,14 @@ type Cluster struct {
 	AgentNamespace    string
 	ControllerVersion string
 	// RuntimeKind is never empty when read: the column defaults to kubernetes.
-	RuntimeKind     clusterv1.RuntimeKind
-	K8sVersion      string
-	DockerVersion   string
-	Runtimes        []runv1.AgentType
-	CRDVersions     []string
+	RuntimeKind   clusterv1.RuntimeKind
+	K8sVersion    string
+	DockerVersion string
+	Runtimes      []runv1.AgentType
+	CRDVersions   []string
+	// Environments are the names the controller last reported it can mount.
+	// Empty for a controller that never reported any.
+	Environments    []string
 	CapacitySlots   int32
 	FreeSlots       int32
 	QuotaExhausted  bool
@@ -237,6 +240,9 @@ type ClusterFacts struct {
 	Runtimes       []runv1.AgentType
 	CRDVersions    []string
 	QuotaExhausted bool
+	// Environments nil leaves the stored list alone; non-nil, even empty,
+	// replaces it. An empty list is a statement here, unlike Runtimes.
+	Environments *[]string
 
 	ControllerVersion string
 }
@@ -261,6 +267,7 @@ func (s *Store) RecordHeartbeat(ctx context.Context, id runv1.ULID, facts Cluste
 			quota_exhausted    = $8,
 			controller_version = COALESCE($9, controller_version),
 			docker_version     = COALESCE($10, docker_version),
+			environments       = COALESCE($11::text[], environments),
 			status             = CASE WHEN status = 'Revoked' THEN status ELSE 'Active' END,
 			last_heartbeat_at  = now()
 		WHERE id = $1`,
@@ -268,7 +275,7 @@ func (s *Store) RecordHeartbeat(ctx context.Context, id runv1.ULID, facts Cluste
 		nullString(facts.K8sVersion), nullInt32(facts.NodeCount),
 		agentTypeArray(facts.Runtimes), textArray(facts.CRDVersions),
 		facts.QuotaExhausted, nullString(facts.ControllerVersion),
-		nullString(facts.DockerVersion))
+		nullString(facts.DockerVersion), environmentsArg(facts.Environments))
 	if err != nil {
 		return fmt.Errorf("store: record heartbeat for %s: %w", id, err)
 	}
@@ -493,7 +500,7 @@ const clusterColumns = `
 	       controller_version, k8s_version, runtimes::text[], crd_versions,
 	       capacity_slots, free_slots, quota_exhausted,
 	       registered_at, last_heartbeat_at, revoked_at, revoked_reason,
-	       runtime_kind, docker_version`
+	       runtime_kind, docker_version, environments`
 
 type rowScanner interface {
 	Scan(dest ...any) error
@@ -528,7 +535,7 @@ func scanCluster(row rowScanner) (Cluster, error) {
 		&c.AgentNamespace, &c.ControllerVersion, &k8s, pgArray(&runtimes), pgArray(&crds),
 		&c.CapacitySlots, &c.FreeSlots, &c.QuotaExhausted,
 		&c.RegisteredAt, &heartbeat, &revokedAt, &revokedWhy,
-		&c.RuntimeKind, &docker)
+		&c.RuntimeKind, &docker, pgArray(&c.Environments))
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return Cluster{}, err
@@ -558,4 +565,14 @@ func nonNilLabels(in map[string]string) map[string]string {
 		return map[string]string{}
 	}
 	return in
+}
+
+// environmentsArg is a heartbeat's environments as a statement argument: NULL
+// when the heartbeat did not say, which COALESCE turns into "unchanged", and
+// an array — possibly empty — when it did.
+func environmentsArg(names *[]string) any {
+	if names == nil {
+		return nil
+	}
+	return textArray(*names)
 }

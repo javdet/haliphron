@@ -995,7 +995,9 @@ components:
             silently ignore. A run that needs one is issued only to a poll that
             declares it, and otherwise waits in Queued. `extraRepos` is
             `spec.extraRepos`: the pod receives `HALIPHRON_EXTRA_REPOS` and a
-            `/repos` volume. Unknown values are ignored.
+            `/repos` volume. `environments` is `spec.runtime.environments`: each
+            is mounted read-only under `/opt/env` and the pod receives
+            `HALIPHRON_ENVIRONMENTS`. Unknown values are ignored.
           items: {type: string, maxLength: 64}
 
     LeaseResponse:
@@ -1303,6 +1305,28 @@ components:
           maxItems: 32
           description: Rendered descriptions of MCP servers. Headers carrying tokens are moved out into `secrets['mcp.json']`.
           items: {$ref: '#/components/schemas/MCPServer'}
+        environments:
+          type: array
+          maxItems: 8
+          x-kubernetes-list-type: map
+          x-kubernetes-list-map-keys: [name]
+          description: |
+            Prepared toolchains, by name. Each is mounted read-only at
+            `/opt/env/<name>` and its `bin` is appended to the agent's PATH.
+            Where an environment comes from — a PVC, an image volume — is the
+            cluster's configuration; only the name travels. Placed only on a
+            cluster that reported every one in `ClusterFacts.environments`.
+          items: {$ref: '#/components/schemas/EnvironmentRef'}
+
+    EnvironmentRef:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 63
+          pattern: '^[a-z0-9][a-z0-9._-]{0,62}$'
 
     PermissionMode:
       type: string
@@ -1702,6 +1726,16 @@ components:
             The agent namespace's ResourceQuota is exhausted. The backend stops
             assigning work here rather than waiting for a series of `Failed`s
             with the reason `forbidden: exceeded quota`.
+        environments:
+          type: array
+          maxItems: 64
+          description: |
+            The environments this cluster can mount now: configured and, for a
+            PVC, bound. Absent means unchanged; `[]` means none — unlike
+            `runtimes`, an empty list is a statement. A run with
+            `spec.runtime.environments` is placed only on a cluster that
+            reported all of them.
+          items: {type: string, minLength: 1, maxLength: 63, pattern: '^[a-z0-9][a-z0-9._-]{0,62}$'}
 
     HeartbeatResponse:
       type: object

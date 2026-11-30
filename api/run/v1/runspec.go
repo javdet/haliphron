@@ -321,6 +321,88 @@ type RuntimeSpec struct {
 	// +optional
 	// +kubebuilder:validation:MaxItems=32
 	MCPServers []MCPServer `json:"mcpServers,omitempty"`
+
+	// Environments are prepared toolchains the role asked for: each is
+	// mounted read-only at MountEnvironments/<name>, and its bin directory is
+	// appended to the agent's PATH. Only the name travels. Where an
+	// environment comes from — a PersistentVolumeClaim, an image volume — is
+	// the cluster's own fact, named in the controller's configuration, so the
+	// same role runs on clusters with different storage and the control plane
+	// can never ask for a volume the operator did not list.
+	// +optional
+	// +listType=map
+	// +listMapKey=name
+	// +kubebuilder:validation:MaxItems=8
+	Environments []EnvironmentRef `json:"environments,omitempty"`
+}
+
+// MaxEnvironments is the schema's ceiling on RuntimeSpec.Environments.
+const MaxEnvironments = 8
+
+// EnvironmentRef names one environment. A struct rather than a string so a
+// later field — an optional mount, say — does not change the list's type.
+type EnvironmentRef struct {
+	// Name is the directory under MountEnvironments as well as the key into
+	// the cluster's catalogue. EnvironmentName is the rule every side applies.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=63
+	// +kubebuilder:validation:Pattern=`^[a-z0-9][a-z0-9._-]{0,62}$`
+	Name string `json:"name"`
+}
+
+// EnvironmentNames lists the names of refs, in order.
+func EnvironmentNames(refs []EnvironmentRef) []string {
+	if len(refs) == 0 {
+		return nil
+	}
+	out := make([]string, len(refs))
+	for i, r := range refs {
+		out[i] = r.Name
+	}
+	return out
+}
+
+// EnvironmentName checks an environment name. Refused, never sanitised, by the
+// rule artifact keys follow: the name is a directory under MountEnvironments
+// and a key in the cluster's catalogue, and a name one side repairs and the
+// other does not is a toolchain mounted where the agent is not told to look.
+// Lower case only, so two names cannot differ only by case on one side and
+// collide on the other; "." and ".." start with a dot, which is not allowed,
+// and a slash is not in the alphabet.
+func EnvironmentName(name string) error {
+	if len(name) == 0 || len(name) > 63 {
+		return fmt.Errorf("environment name %q must be 1 to 63 characters", name)
+	}
+	for i, c := range name {
+		alnum := c >= 'a' && c <= 'z' || c >= '0' && c <= '9'
+		if i == 0 && !alnum {
+			return fmt.Errorf("environment name %q must start with a lower-case letter or a digit", name)
+		}
+		if !alnum && c != '.' && c != '_' && c != '-' {
+			return fmt.Errorf("environment name %q may contain only lower-case letters, digits, '.', '_' and '-'", name)
+		}
+	}
+	return nil
+}
+
+// ValidateEnvironments checks a list of names: each well formed, none
+// repeated, no more than MaxEnvironments. It returns the index of the first
+// offending entry, or -1 when the problem is the length.
+func ValidateEnvironments(names []string) (int, error) {
+	if len(names) > MaxEnvironments {
+		return -1, fmt.Errorf("%d environments is over the limit of %d", len(names), MaxEnvironments)
+	}
+	seen := make(map[string]bool, len(names))
+	for i, n := range names {
+		if err := EnvironmentName(n); err != nil {
+			return i, err
+		}
+		if seen[n] {
+			return i, fmt.Errorf("environment %q is listed twice", n)
+		}
+		seen[n] = true
+	}
+	return -1, nil
 }
 
 type EnvVar struct {

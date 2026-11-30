@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react'
 import { Field, Rows, Section, StringList } from './ui'
 import { marketplaceIn, marketplaceOut, PluginsEditor, type MarketplaceRow, type PluginsState } from './PluginsEditor'
-import { useSecrets } from '../api/hooks'
+import { useClusters, useSecrets } from '../api/hooks'
 import {
   AGENT_TYPES,
   PERMISSION_MODES,
@@ -28,7 +28,7 @@ import {
 /** The keys this form renders. Everything else is carried through untouched. */
 const KNOWN = [
   'description', 'agent', 'model', 'image', 'permissionMode', 'maxTurns', 'systemPrompt', 'env',
-  'secretEnv', 'mcpServers', 'toolPolicy', 'plugins', 'configFiles', 'clusterSelector',
+  'secretEnv', 'mcpServers', 'toolPolicy', 'plugins', 'configFiles', 'clusterSelector', 'environments',
 ] as const
 
 export interface RoleFormState {
@@ -49,6 +49,7 @@ export interface RoleFormState {
   env: { name: string; value: string }[]
   secretEnv: { name: string; secret: string }[]
   configFiles: { name: string; body: string }[]
+  environments: string[]
   /**
    * Everything this build does not render, kept so it survives a save: the
    * top-level keys, and the nested ones inside the two objects the form
@@ -94,6 +95,7 @@ export function split(spec: RoleSpec | undefined): RoleFormState {
     env: s.env ?? [],
     secretEnv: s.secretEnv ?? [],
     configFiles: Object.entries(s.configFiles ?? {}).map(([name, body]) => ({ name, body })),
+    environments: Array.isArray(s.environments) ? s.environments.filter((e) => typeof e === 'string') : [],
     rest,
     restToolPolicy: others(s.toolPolicy, KNOWN_TOOL_POLICY),
     restPlugins: others(s.plugins, KNOWN_PLUGINS),
@@ -157,6 +159,8 @@ export function merge(form: RoleFormState): RoleSpec {
     .map((e) => ({ name: e.name.trim(), secret: e.secret.trim() }))
   set('secretEnv', secretEnv, secretEnv.length > 0)
 
+  set('environments', form.environments, form.environments.length > 0)
+
   const files = form.configFiles.filter((f) => f.name.trim())
   set(
     'configFiles',
@@ -207,6 +211,17 @@ function openCodePackageError(entry: string): string | undefined {
   return 'an npm package (name, @scope/name, optionally @version) or github:owner/repo#ref'
 }
 
+/** Mirrors api/run/v1.EnvironmentName and MaxEnvironments. */
+const ENVIRONMENT_NAME = /^[a-z0-9][a-z0-9._-]{0,62}$/
+const MAX_ENVIRONMENTS = 8
+
+function environmentNameError(entry: string): string | undefined {
+  if (!ENVIRONMENT_NAME.test(entry)) {
+    return "lower-case letters, digits, '.', '_' and '-', starting with a letter or digit"
+  }
+  return undefined
+}
+
 export function agentEnvNameError(name: string): string | undefined {
   const n = name.trim()
   if (!n) return undefined
@@ -233,6 +248,17 @@ export function RoleForm({
   const secretEnvErrors = form.secretEnv
     .map((row) => agentEnvNameError(row.name))
     .filter((e): e is string => !!e)
+
+  // What the active clusters can mount now, for suggestions and the warning.
+  // Only a hint: a cluster may be offline while the role is edited, so a name
+  // nobody reports is allowed, and its runs wait until a cluster does.
+  const clusters = useClusters()
+  const available = new Set(
+    (clusters.data ?? [])
+      .filter((c) => c.status === 'Active')
+      .flatMap((c) => c.environments ?? []),
+  )
+  const unavailable = clusters.data ? form.environments.filter((e) => !available.has(e)) : []
 
   return (
     <div className="stack">
@@ -332,6 +358,32 @@ export function RoleForm({
           is convenient, and it lets a repository decide which code runs beside the agent — turn it off
           for roles that run against code you do not control.
         </span>
+      </Section>
+
+      <Section title="Environments" hint="prepared toolchains, mounted read-only" open>
+        <Field
+          label="Environments"
+          error={
+            form.environments.length > MAX_ENVIRONMENTS
+              ? `${form.environments.length} environments; the limit is ${MAX_ENVIRONMENTS}`
+              : undefined
+          }
+          hint="Each is mounted read-only at /opt/env/<name>, and its bin directory is added to the end of the agent's PATH — the image's own tools come first. What a name is on each cluster is that cluster's configuration; runs go only to a cluster that has every one."
+        >
+          <StringList
+            value={form.environments}
+            onChange={(environments) => set({ environments })}
+            placeholder="go-1.24, terraform-1.9…"
+            validate={environmentNameError}
+            suggestions={{ id: 'role-environments', values: [...available].sort() }}
+          />
+        </Field>
+        {unavailable.length > 0 && (
+          <span className="err">
+            No active cluster reports {unavailable.join(', ')}. Runs under this role will wait in Queued until
+            one does.
+          </span>
+        )}
       </Section>
 
       <Section title="Tools" hint="empty means everything the platform allows" open>

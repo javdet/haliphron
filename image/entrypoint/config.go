@@ -25,14 +25,16 @@ type Layout struct {
 	Workspace string
 	// Repos holds the extra repositories, one directory each. Beside the
 	// workspace, never inside it.
-	Repos      string
-	RunIO      string
-	Output     string
-	Inputs     string
-	Artifacts  string
-	RoleConfig string
-	Secrets    string
-	RunPrivate string
+	Repos string
+	// Environments holds the read-only environments, one directory each.
+	Environments string
+	RunIO        string
+	Output       string
+	Inputs       string
+	Artifacts    string
+	RoleConfig   string
+	Secrets      string
+	RunPrivate   string
 	// Marketplaces is where the plugins phase clones catalogues. Inside
 	// RunPrivate, so it is collected with the pod and never seen by git.
 	Marketplaces string
@@ -44,6 +46,7 @@ func DefaultLayout() Layout {
 	return Layout{
 		Workspace:    runv1.MountWorkspace,
 		Repos:        runv1.MountRepos,
+		Environments: runv1.MountEnvironments,
 		RunIO:        runv1.DirRunIO,
 		Output:       runv1.FileOutput,
 		Inputs:       runv1.DirInputs,
@@ -64,6 +67,7 @@ func LayoutUnder(root string) Layout {
 	return Layout{
 		Workspace:    under(runv1.MountWorkspace),
 		Repos:        under(runv1.MountRepos),
+		Environments: under(runv1.MountEnvironments),
 		RunIO:        under(runv1.DirRunIO),
 		Output:       under(runv1.FileOutput),
 		Inputs:       under(runv1.DirInputs),
@@ -111,6 +115,9 @@ type Config struct {
 	// HALIPHRON_EXTRA_REPOS, already checked: every path is one
 	// runv1.ExtraRepoPath accepts and no two are the same.
 	ExtraRepos []runv1.ExtraRepoSpec
+	// Environments are the names from HALIPHRON_ENVIRONMENTS, in order,
+	// already checked by runv1.EnvironmentName and for repeats.
+	Environments []string
 
 	// Prompt is the task, from HALIPHRON_PROMPT, which the controller sourced
 	// from one key of the per-run Secret. It is the one value in this struct
@@ -248,6 +255,9 @@ func LoadConfig(env func(string) string) (*Config, error) {
 	if c.ExtraRepos, err = parseExtraRepos(env(runv1.EnvExtraRepos)); err != nil {
 		return nil, err
 	}
+	if c.Environments, err = parseEnvironments(env(runv1.EnvEnvironments)); err != nil {
+		return nil, err
+	}
 	c.OTLPEndpoint = env(runv1.EnvOTLPEndpoint)
 	c.Traceparent = env(runv1.EnvTraceparent)
 	c.StoragePrefix = env(runv1.EnvStoragePrefix)
@@ -308,6 +318,20 @@ func LoadConfig(env func(string) string) (*Config, error) {
 	}
 
 	return c, nil
+}
+
+// parseEnvironments reads HALIPHRON_ENVIRONMENTS. Refused rather than
+// repaired: a name is a directory under MountEnvironments, and one that is not
+// a plain name is a path this pod must not put on anybody's PATH.
+func parseEnvironments(raw string) ([]string, error) {
+	names := splitList(raw)
+	if len(names) == 0 {
+		return nil, nil
+	}
+	if _, err := runv1.ValidateEnvironments(names); err != nil {
+		return nil, fail(runv1.ExitConfig, "MalformedConfiguration", "%s: %s", runv1.EnvEnvironments, err)
+	}
+	return names, nil
 }
 
 // parseExtraRepos reads HALIPHRON_EXTRA_REPOS and refuses anything the git

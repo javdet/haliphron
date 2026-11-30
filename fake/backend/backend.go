@@ -114,6 +114,10 @@ type cluster struct {
 	capacitySlots  int32
 	quotaExhausted bool
 	lastHeartbeat  time.Time
+	// environments are what the cluster last reported it can mount. A run
+	// that needs environments is issued only to a cluster holding all of
+	// them, as the real backend places it.
+	environments []string
 }
 
 // run is one unit of work, as the control plane sees it.

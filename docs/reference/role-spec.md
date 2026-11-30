@@ -39,6 +39,7 @@ Every field is optional.
 | `mcpServers` | array of [MCPServer](#mcpserver) | |
 | `nodeSelector` | object of string to string | replaces the installation default outright |
 | `tolerations` | array of [Toleration](#toleration) | replaces the installation default outright |
+| `environments` | array of string | prepared toolchains mounted read-only at `/opt/env/<name>`, each `bin` appended to the agent's PATH; at most 8; see below |
 | `toolPolicy` | [ToolPolicy](#toolpolicy) | omit it, or leave `allow` empty, for everything the installation permits |
 | `plugins` | [PluginSpec](#pluginspec) | marketplaces to fetch and plugins to install; when unset, a `settings.json` in `configFiles` may say the same |
 | `configFiles` | object of string to string | **flat** filename to contents — not a path; see below |
@@ -335,6 +336,41 @@ send the model key to a host of its choosing. In `secretEnv` a reserved name is
 refused when the role is saved; the pod refuses one too, with exit 30
 `MalformedSecret`, if it arrives anyway. The list is `AgentEnvName` in
 [`api/run/v1/agentenv.go`](../../api/run/v1/agentenv.go).
+
+## `environments`
+
+Names of prepared toolchains — `go-1.24`, `terraform-1.9` — that every run under
+the role mounts. Each name is `^[a-z0-9][a-z0-9._-]{0,62}$`, none repeated, at
+most 8; anything else is refused when the role is saved.
+
+```json
+{"environments": ["go-1.24", "terraform-1.9"]}
+```
+
+- **The role names; the cluster decides what the name is.** Each Kubernetes
+  cluster lists its environments in the runtime chart
+  (`agents.environments.items`): a PersistentVolumeClaim in the agent
+  namespace, or an OCI image mounted as an image volume. The same role works on
+  clusters with different storage, and a role cannot reach a volume the
+  operator did not list.
+- **Placement waits for a cluster that has all of them.** A cluster reports the
+  environments it can mount now — for a claim, only once it is `Bound` — and a
+  run is placed only where every one of the role's is. Until then it waits in
+  `Queued`. The Clusters page shows each cluster's list, and the role editor
+  warns about a name no active cluster reports. A Docker host mounts no
+  environments.
+- **Read-only, and after the image's own tools.** Each is mounted at
+  `/opt/env/<name>`; `/opt/env/<name>/bin`, when there is one, is appended to the
+  end of the agent's PATH in the role's order. A tool the image ships — `git`,
+  `node`, `gh` — always wins, and the git and forge commands the entrypoint
+  runs itself never see the environments at all. Variables a toolchain needs
+  (`JAVA_HOME`, `GOROOT`) go in [`env`](#env).
+- **Missing is a failure, not a degraded run.** An environment that is not
+  mounted or is empty in the pod fails the run in `validate`, exit 30,
+  `EnvironmentMissing`, before the model is called.
+
+The agent is told in its system prompt which environments it has, where they
+are, and that they are read-only.
 
 ## `toleration`
 

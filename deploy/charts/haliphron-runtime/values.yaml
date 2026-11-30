@@ -173,6 +173,39 @@ agents:
       - port: 80
         protocol: TCP
 
+  # Environments: prepared toolchains a role names (`environments: [go-1.24]`)
+  # and the agent pod mounts read-only at /opt/env/<name>, with <name>/bin
+  # appended to the agent's PATH. A role holds only the name; what the name is
+  # on this cluster is said here, and a name not listed here is never mounted.
+  # The controller reports the names it can mount in every heartbeat — a claim
+  # only once it exists and is Bound — and runs that need an environment are
+  # placed only on clusters that reported it.
+  #
+  # Prepare each one before listing it: the contents are the operator's — a
+  # bin/ directory of executables, readable by uid 1000 — and the controller
+  # mounts what is there (see docs/reference/role-spec.md). Treat an environment as
+  # immutable and give a new version a new name (go-1.24.4), or two attempts
+  # of one run see different toolchains. Nothing in it may be secret: the
+  # agent reads it.
+  environments:
+    # Image environments are mounted as Kubernetes image volumes, which need
+    # the ImageVolume feature on the API server and the kubelets (beta and off
+    # by default before 1.35) and a container runtime that supports it
+    # (containerd 2.1+, CRI-O). An API server without it drops the volume
+    # silently, so the controller refuses an image entry unless this is true.
+    imageVolumes: false
+    items: []
+    # - name: go-1.24
+    #   pvc:
+    #     # In the agent namespace. ReadOnlyMany or ReadWriteMany on a cluster
+    #     # of more than one node: every agent pod mounts it, on any node.
+    #     claimName: env-go-1-24
+    # - name: terraform-1.9
+    #   image:
+    #     reference: registry.example.com/haliphron-env/terraform@sha256:...
+    #     pullPolicy: IfNotPresent
+    #     pullSecrets: []
+
 # -----------------------------------------------------------------------------
 # The controller
 # -----------------------------------------------------------------------------

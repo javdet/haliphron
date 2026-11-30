@@ -2,6 +2,7 @@ package launcher
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -12,6 +13,7 @@ import (
 
 	agentrunv1alpha1 "github.com/automagicops/haliphron/api/agentrun/v1alpha1"
 	runv1 "github.com/automagicops/haliphron/api/run/v1"
+	"github.com/automagicops/haliphron/controller/environments"
 )
 
 // Section 11 of the CRD contract is a table of values with a reason attached to
@@ -470,4 +472,120 @@ func TestExtraRepositoriesReachThePodAsOneVariable(t *testing.T) {
 		}
 	}
 	t.Fatal("the repos mount has no volume")
+}
+
+func environmentCatalog(t *testing.T) *environments.Catalog {
+	t.Helper()
+	c, err := environments.Parse(`[
+		{"name": "go-1.24", "pvc": {"claimName": "env-go"}},
+		{"name": "terraform-1.9", "image": {"reference": "registry.example.com/env/tf@sha256:`+strings.Repeat("0", 64)+`",
+		  "pullPolicy": "IfNotPresent", "pullSecrets": ["env-pull", "shared"]}}
+	]`, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+// TestEnvironmentsAreMountedReadOnlyFromTheClustersCatalogue: the spec carries
+// a name, the catalogue says what it is, and the pod gets it read-only twice
+// over — on the claim, which is what the kubelet mounts it with, and on the
+// mount, which is what the container sees.
+func TestEnvironmentsAreMountedReadOnlyFromTheClustersCatalogue(t *testing.T) {
+	cr := testRun()
+	cr.Spec.ImagePullSecrets = []string{"shared"}
+	cr.Spec.Runtime.Environments = []runv1.EnvironmentRef{{Name: "terraform-1.9"}, {Name: "go-1.24"}}
+	b := Builder{Namespace: "agents", Environments: environmentCatalog(t)}
+	job, err := b.Job(cr, 1, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pod := job.Spec.Template.Spec
+	container := pod.Containers[0]
+
+	volumes := map[string]corev1.Volume{}
+	for _, v := range pod.Volumes {
+		volumes[v.Name] = v
+	}
+	mounts := map[string]corev1.VolumeMount{}
+	for _, m := range container.VolumeMounts {
+		mounts[m.MountPath] = m
+	}
+
+	tf, ok := mounts[runv1.MountEnvironments+"/terraform-1.9"]
+	if !ok || !tf.ReadOnly {
+		t.Fatalf("terraform-1.9 is not mounted read-only: %+v", tf)
+	}
+	if v := volumes[tf.Name]; v.Image == nil || v.Image.PullPolicy != corev1.PullIfNotPresent ||
+		!strings.HasPrefix(v.Image.Reference, "registry.example.com/env/tf@") {
+		t.Errorf("terraform-1.9 is not the catalogue's image volume: %+v", v)
+	}
+	goMount, ok := mounts[runv1.MountEnvironments+"/go-1.24"]
+	if !ok || !goMount.ReadOnly {
+		t.Fatalf("go-1.24 is not mounted read-only: %+v", goMount)
+	}
+	if v := volumes[goMount.Name]; v.PersistentVolumeClaim == nil ||
+		v.PersistentVolumeClaim.ClaimName != "env-go" || !v.PersistentVolumeClaim.ReadOnly {
+		t.Errorf("go-1.24 is not the catalogue's claim, read-only: %+v", v)
+	}
+	if strings.ContainsAny(tf.Name+goMount.Name, "._") {
+		t.Error("a volume is named after the environment; a dot is not allowed in a volume name")
+	}
+
+	var env string
+	for _, v := range container.Env {
+		if v.Name == runv1.EnvEnvironments {
+			env = v.Value
+		}
+	}
+	if env != "terraform-1.9,go-1.24" {
+		t.Errorf("%s=%q, want the names in the spec's order", runv1.EnvEnvironments, env)
+	}
+
+	var secrets []string
+	for _, s := range pod.ImagePullSecrets {
+		secrets = append(secrets, s.Name)
+	}
+	if strings.Join(secrets, ",") != "shared,env-pull" {
+		t.Errorf("imagePullSecrets %v: want the spec's and the image volume's, once each", secrets)
+	}
+}
+
+func TestARunWithoutEnvironmentsHasNoneOfTheirTraces(t *testing.T) {
+	spec := build(t, testRun(), 1)
+	for _, v := range spec.Containers[0].Env {
+		if v.Name == runv1.EnvEnvironments {
+			t.Fatal("a run without environments was given the variable")
+		}
+	}
+	for _, m := range spec.Containers[0].VolumeMounts {
+		if strings.HasPrefix(m.MountPath, runv1.MountEnvironments) {
+			t.Fatalf("a run without environments mounts %s", m.MountPath)
+		}
+	}
+}
+
+// TestAnEnvironmentTheCatalogueDoesNotHoldIsRefused: a name is never guessed
+// into a claim. The control plane may only name what the operator listed.
+func TestAnEnvironmentTheCatalogueDoesNotHoldIsRefused(t *testing.T) {
+	for name, catalog := range map[string]*environments.Catalog{
+		"no catalogue":    nil,
+		"another catalog": environmentCatalog(t),
+	} {
+		t.Run(name, func(t *testing.T) {
+			cr := testRun()
+			cr.Spec.Runtime.Environments = []runv1.EnvironmentRef{{Name: "go-1.24"}, {Name: "rust-1.80"}}
+			if catalog == nil {
+				cr.Spec.Runtime.Environments = cr.Spec.Runtime.Environments[:1]
+			}
+			_, err := Builder{Namespace: "agents", Environments: catalog}.Job(cr, 1, nil)
+			var env *EnvironmentError
+			if !errors.As(err, &env) {
+				t.Fatalf("got %v, want an EnvironmentError", err)
+			}
+			if !strings.HasPrefix(env.Path, "spec.runtime.environments[") {
+				t.Errorf("the error names %q, not the field", env.Path)
+			}
+		})
+	}
 }

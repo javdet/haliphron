@@ -52,6 +52,19 @@ func (s *Service) Heartbeat(ctx context.Context, cluster store.Cluster,
 		facts.Runtimes = req.Cluster.Runtimes
 		facts.CRDVersions = req.Cluster.CRDVersions
 		facts.QuotaExhausted = req.Cluster.QuotaExhausted
+		if names := req.Cluster.Environments; names != nil {
+			// A list that breaks the naming rule is left out, not the
+			// heartbeat refused: the heartbeat is what renews every lease this
+			// cluster holds, and a controller validates its own catalogue at
+			// startup by the same rule, so this is a defect to log, not a state
+			// to stop the cluster over.
+			if err := reportedEnvironments(*names); err != nil {
+				s.log.Warn("heartbeat reported environments that break the naming rule; kept the previous list",
+					"cluster", cluster.Name, "error", err)
+			} else {
+				facts.Environments = names
+			}
+		}
 		if req.Cluster.NodeCount > 0 {
 			count := req.Cluster.NodeCount
 			facts.NodeCount = &count
@@ -360,4 +373,26 @@ func versionOf(health *clusterv1.ControllerHealth) string {
 		return ""
 	}
 	return health.Version
+}
+
+// MaxReportedEnvironments bounds a cluster's environment list in a heartbeat.
+const MaxReportedEnvironments = 64
+
+// reportedEnvironments checks a heartbeat's environments: each name well
+// formed and none repeated. A cluster may carry more than a role may ask for.
+func reportedEnvironments(names []string) error {
+	if len(names) > MaxReportedEnvironments {
+		return fmt.Errorf("%d environments is over the limit of %d", len(names), MaxReportedEnvironments)
+	}
+	seen := make(map[string]bool, len(names))
+	for _, n := range names {
+		if err := runv1.EnvironmentName(n); err != nil {
+			return err
+		}
+		if seen[n] {
+			return fmt.Errorf("environment %q is reported twice", n)
+		}
+		seen[n] = true
+	}
+	return nil
 }

@@ -75,6 +75,13 @@ func randomKey(t *testing.T) []byte {
 
 func newQueuedRun(t *testing.T, conn *sql.DB, clusterID string) string {
 	t.Helper()
+	return newQueuedRunWithSpec(t, conn, clusterID, minimalSpec)
+}
+
+// newQueuedRunWithSpec is newQueuedRun with a spec of the caller's: the spec
+// is immutable once written, so a test that needs a field sets it here.
+func newQueuedRunWithSpec(t *testing.T, conn *sql.DB, clusterID, spec string) string {
+	t.Helper()
 	runID := newULID(t)
 	// The prompt is a column and is NOT NULL, because a run without a task is
 	// not a run. The digest is taken over the same bytes, as admission does, so
@@ -85,7 +92,7 @@ func newQueuedRun(t *testing.T, conn *sql.DB, clusterID string) string {
 		                  agent, model, timeout_seconds, cluster_id)
 		VALUES ($1, 'test', 'api', $2::jsonb, $3::text, sha256($4::bytea),
 		        'claude-code', 'anthropic/claude-opus-5', 3600, $5)`,
-		runID, minimalSpec, prompt, []byte(prompt), clusterID)
+		runID, spec, prompt, []byte(prompt), clusterID)
 	if err != nil {
 		t.Fatalf("insert run: %v", err)
 	}
@@ -109,7 +116,7 @@ const minimalSpec = `{
 // got anything.
 func leaseOne(t *testing.T, conn *sql.DB, clusterID string, ackSecs, ttlSecs int) (runID string, epoch int64, ok bool) {
 	t.Helper()
-	rows, err := conn.Query(leaseSQL(t), clusterID, []string{"claude-code"}, 1, ackSecs, ttlSecs, true)
+	rows, err := conn.Query(leaseSQL(t), clusterID, []string{"claude-code"}, 1, ackSecs, ttlSecs, true, true)
 	if err != nil {
 		t.Fatalf("lease: %v", err)
 	}

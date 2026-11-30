@@ -407,6 +407,36 @@ spec:
                       type: object
                     maxItems: 64
                     type: array
+                  environments:
+                    description: |-
+                      Environments are prepared toolchains the role asked for: each is
+                      mounted read-only at MountEnvironments/<name>, and its bin directory is
+                      appended to the agent's PATH. Only the name travels. Where an
+                      environment comes from — a PersistentVolumeClaim, an image volume — is
+                      the cluster's own fact, named in the controller's configuration, so the
+                      same role runs on clusters with different storage and the control plane
+                      can never ask for a volume the operator did not list.
+                    items:
+                      description: |-
+                        EnvironmentRef names one environment. A struct rather than a string so a
+                        later field — an optional mount, say — does not change the list's type.
+                      properties:
+                        name:
+                          description: |-
+                            Name is the directory under MountEnvironments as well as the key into
+                            the cluster's catalogue. EnvironmentName is the rule every side applies.
+                          maxLength: 63
+                          minLength: 1
+                          pattern: ^[a-z0-9][a-z0-9._-]{0,62}$
+                          type: string
+                      required:
+                      - name
+                      type: object
+                    maxItems: 8
+                    type: array
+                    x-kubernetes-list-map-keys:
+                    - name
+                    x-kubernetes-list-type: map
                   maxTurns:
                     format: int32
                     minimum: 1

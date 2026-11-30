@@ -2,7 +2,7 @@
 --
 -- $1 cluster_id, $2 agent types the cluster will accept, $3 how many,
 -- $4 ack timeout seconds, $5 lease TTL seconds, $6 whether the poll declared
--- the extraRepos feature.
+-- the extraRepos feature, $7 whether it declared the environments feature.
 --
 -- FOR UPDATE SKIP LOCKED is what makes two concurrent polls from the same
 -- cluster — which happen, because a controller reconnects before the previous
@@ -29,6 +29,11 @@
 -- declare the feature. An older controller would drop the field without a word
 -- and run the task in one repository, which reports success and is the worst
 -- outcome available; the run waits in Queued instead.
+--
+-- The same for spec.runtime.environments. Placement already puts such a run
+-- only on a cluster that reported its environments; this is what holds when
+-- that controller was since rolled back to a build that would start the agent
+-- without its toolchain.
 WITH picked AS (
   SELECT id
   FROM runs
@@ -37,6 +42,7 @@ WITH picked AS (
     AND agent = ANY ($2::agent_type[])
     AND cancel_requested_at IS NULL
     AND ($6::boolean OR NOT (spec ? 'extraRepos'))
+    AND ($7::boolean OR NOT (spec -> 'runtime' ? 'environments'))
   ORDER BY priority DESC, created_at
   FOR UPDATE SKIP LOCKED
   LIMIT $3

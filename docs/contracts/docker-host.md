@@ -138,6 +138,7 @@ agents bridge's gateway address and the callback port, default
 | `/home/agent` | named volume `…-home` | read-write, same |
 | `/tmp` | named volume `…-tmp` | read-write, same |
 | `/repos` | named volume `…-repos`, only when the run has `spec.extraRepos` | read-write, same; the image creates `/repos` owned by 1000 |
+| `/opt/env/<name>` | — | **not supported.** A Docker host mounts no environments: it neither reports `ClusterFacts.environments` nor declares the `environments` feature, so the backend does not place such a run here, and a lease with `spec.runtime.environments` is refused with `InvalidSpec` |
 | `/haliphron/secrets` | bind, `/run/haliphron/runs/<run>/<epoch>/a<n>/secrets` | read-only; files 0400 and the directory 0500, owned 1000:1000 |
 | `/haliphron/role` | bind, `…/a<n>/role`, only when the role has files | read-only; files 0444 |
 

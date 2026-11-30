@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -46,6 +47,16 @@ func (c *Controller) materialize(lease clusterv1.Lease) (*runState, *clusterv1.A
 		c.noteLocked("replacing agentrun %s: epoch %d superseded by %d",
 			name, existing.Spec.LeaseEpoch, lease.Epoch)
 		c.objects.deleteAgentRun(name)
+	}
+
+	for i, ref := range lease.Spec.Runtime.Environments {
+		if !slices.Contains(c.environments, ref.Name) {
+			return nil, &clusterv1.AckRejection{
+				Code:    clusterv1.RejectInvalidSpec,
+				Message: fmt.Sprintf("environment %q is not configured on this cluster", ref.Name),
+				Fields:  []string{fmt.Sprintf("runtime.environments[%d]", i)},
+			}
+		}
 	}
 
 	state := &runState{
@@ -335,6 +346,9 @@ func (c *Controller) containerEnv(state *runState) []corev1.EnvVar {
 			vals[runv1.EnvExtraRepos] = string(encoded)
 		}
 	}
+	if len(spec.Runtime.Environments) > 0 {
+		vals[runv1.EnvEnvironments] = strings.Join(runv1.EnvironmentNames(spec.Runtime.Environments), ",")
+	}
 	if len(state.lease.CompletedPhases) > 0 {
 		names := make([]string, 0, len(state.lease.CompletedPhases))
 		for _, phase := range state.lease.CompletedPhases {
@@ -423,6 +437,11 @@ func volumeMounts(lease clusterv1.Lease) []corev1.VolumeMount {
 			Name: "role", MountPath: runv1.MountRoleConfig, ReadOnly: true,
 		})
 	}
+	for i, ref := range lease.Spec.Runtime.Environments {
+		mounts = append(mounts, corev1.VolumeMount{
+			Name: fmt.Sprintf("env-%d", i), MountPath: runv1.MountEnvironments + "/" + ref.Name, ReadOnly: true,
+		})
+	}
 	return mounts
 }
 
@@ -452,7 +471,21 @@ func (c *Controller) volumes(state *runState, secretMode int32) []corev1.Volume 
 			},
 		}})
 	}
+	// Each environment from the claim of its own name, read-only on the
+	// source and on the mount, as the real launcher builds it.
+	for i, ref := range state.lease.Spec.Runtime.Environments {
+		vols = append(vols, corev1.Volume{Name: fmt.Sprintf("env-%d", i), VolumeSource: corev1.VolumeSource{
+			PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: ref.Name, ReadOnly: true},
+		}})
+	}
 	return vols
+}
+
+// reportedEnvironments is the heartbeat's list: always present, [] for none,
+// as a controller that carries the feature reports it.
+func (c *Controller) reportedEnvironments() *[]string {
+	out := append([]string{}, c.environments...)
+	return &out
 }
 
 // resourcesFor sets requests equal to limits: QoS class Guaranteed, because an

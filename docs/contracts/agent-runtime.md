@@ -107,6 +107,7 @@ are inherited by every child process, including the agent itself.
 | `HALIPHRON_LFS` | no | `spec.repo.lfs` | |
 | `HALIPHRON_CREATE_PR` | no | `spec.repo.createPR` | |
 | `HALIPHRON_EXTRA_REPOS` | no | `spec.extraRepos` | A JSON array of `{url, provider, baseBranch, path, cloneDepth}`, absent for a run with one repository or none. Each is cloned to `/repos/<path>` by the `clone-extra` phase and goes through commit, push and pr like the working repository (section 12). Set only with `HALIPHRON_REPO_URL`. An entry with no url, a path outside `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`, a repeated path or an unknown provider is exit 30, `MalformedConfiguration` |
+| `HALIPHRON_ENVIRONMENTS` | no | `spec.runtime.environments` | Comma-separated environment names, in the role's order, absent for a run with none. Each is a read-only directory at `/opt/env/<name>` (section 2.3); its `bin` is appended to the agent's PATH. A name outside `[a-z0-9][a-z0-9._-]{0,62}` or a repeated name is exit 30, `MalformedConfiguration`; a directory that is missing or empty is exit 30, `EnvironmentMissing` |
 | `HALIPHRON_PROMPT` | yes | the per-run Secret, key `prompt` | **The task.** Set through `valueFrom.secretKeyRef`, never as a literal: prompts carry customer context, and a secretKeyRef keeps the text out of the Job's spec and out of `kubectl describe pod`. Bounded at 512 KiB by the backend at admission |
 | `HALIPHRON_PROMPT_SHA256` | yes | `spec.promptSHA256` | The digest of the value above. A mismatch means exit 30 |
 | `HALIPHRON_COMPLETED_PHASES` | no | `.status.completedPhases` | Comma-separated phases an earlier attempt of this run got through. Absent on a first attempt, which is a normal answer and not a failure |
@@ -251,6 +252,7 @@ exchange for a system that starts a run without an object store.
 /workspace/.haliphron/artifacts/       ← written by the agent: files that must be kept
 /workspace/.haliphron/inputs/          → written by the inputs phase: files sent with the request, 0444
 /repos/<path>/                       an extra repository, one per HALIPHRON_EXTRA_REPOS entry
+/opt/env/<name>/                     an environment, read-only, one per HALIPHRON_ENVIRONMENTS name
 /haliphron/role/                     the role ConfigMap, read-only
 /haliphron/secrets/                  the run Secret, read-only, 0400
 /haliphron/run/                      the entrypoint's private state
@@ -278,6 +280,28 @@ to confuse with the first, a tree every recursive search walks, and a directory
 no CLI can be told is separately writable. `/repos` is a fifth emptyDir (a fifth
 named volume on a Docker host), mounted only when `HALIPHRON_EXTRA_REPOS` is
 set, so every other pod keeps the spec it always had.
+
+**Environments are read-only toolchains beside everything else.** Each name in
+`HALIPHRON_ENVIRONMENTS` is a volume the cluster prepared — a PVC or an image
+volume; which one is the controller's configuration, and the pod is not told —
+mounted read-only at `/opt/env/<name>`. Before anything else runs, the
+entrypoint checks that each is a non-empty directory, and refuses with exit 30,
+`EnvironmentMissing`, when one is not: a volume the cluster silently dropped (an
+image volume on a cluster with the feature gate off) would otherwise give an
+agent without its toolchain, and an agent without its tools does not fail, it
+does something else (section 15). Each environment's `bin`, if it has one, is
+**appended** to the agent's `PATH`, in the role's order:
+
+- appended, not prepended, so a tool the image ships — `git`, `node`, `gh`,
+  `glab` — always wins. The Claude Code CLI is a node script; an environment
+  carrying an older node first on the PATH would break the agent itself;
+- to the agent's PATH only. The git, forge and plugin commands the entrypoint
+  runs itself, with the token in reach, keep the image's PATH: a volume can add
+  to the agent's tools and can never substitute a `git` for the process that
+  holds the credential.
+
+The agent is told in its system prompt which environments it has and that they
+are read-only, so it does not try to install into them.
 
 **There are exactly four writable directories** — `/workspace`,
 `/haliphron/run`, `/home/agent`, `/tmp` — and all four are emptyDir; a run with
@@ -1335,6 +1359,7 @@ responsible for.
 | Control | How |
 |---|---|
 | non-root | `runAsUser 1000`; the image requires no writes outside the four emptyDirs, and `/repos` for a run with extra repositories |
+| read-only toolchains | environments mounted read-only at `/opt/env`, appended to the agent's PATH only, never to the entrypoint's own (section 2.3) |
 | read-only root | CLI caches redirected into `$HOME` (section 2.3) |
 | no ServiceAccount token | `automountServiceAccountToken: false`; the image never reaches the cluster API with anything |
 | no storage credentials | presigned links to its own prefix only |

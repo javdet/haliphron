@@ -527,7 +527,11 @@ func (s *Store) Retry(ctx context.Context, id runv1.ULID, by string) (Run, error
 		if err != nil {
 			return err
 		}
-		cluster, err := pickCluster(ctx, tx, id, agent)
+		needs, err := runEnvironments(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		cluster, err := pickCluster(ctx, tx, id, agent, needs)
 		if err != nil {
 			return err
 		}
@@ -713,7 +717,7 @@ func (s *Store) PlaceQueued(ctx context.Context, limit int) (int, error) {
 	placed := 0
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
 		rows, err := tx.QueryContext(ctx, `
-			SELECT id, agent::text FROM runs
+			SELECT id, agent::text, `+runEnvironmentsExpr+` FROM runs
 			WHERE status = 'Queued' AND cluster_id IS NULL
 			ORDER BY created_at
 			FOR UPDATE SKIP LOCKED
@@ -724,11 +728,12 @@ func (s *Store) PlaceQueued(ctx context.Context, limit int) (int, error) {
 		type pending struct {
 			id    runv1.ULID
 			agent string
+			needs []string
 		}
 		var waiting []pending
 		for rows.Next() {
 			var p pending
-			if err := rows.Scan(&p.id, &p.agent); err != nil {
+			if err := rows.Scan(&p.id, &p.agent, pgArray(&p.needs)); err != nil {
 				rows.Close()
 				return fmt.Errorf("store: scan run needing placement: %w", err)
 			}
@@ -740,7 +745,7 @@ func (s *Store) PlaceQueued(ctx context.Context, limit int) (int, error) {
 		}
 
 		for _, p := range waiting {
-			cluster, err := pickCluster(ctx, tx, p.id, p.agent)
+			cluster, err := pickCluster(ctx, tx, p.id, p.agent, p.needs)
 			if err != nil {
 				return err
 			}
@@ -759,24 +764,29 @@ func (s *Store) PlaceQueued(ctx context.Context, limit int) (int, error) {
 }
 
 // pickCluster chooses where a run should go: active, with room, able to run
-// this agent, and not one that has already refused this run.
+// this agent, carrying every environment the run needs, and not one that has
+// already refused this run.
+//
+// needs is passed rather than read from the run because admission places a run
+// before its row exists.
 //
 // The exclusion check is the reason placement is a query rather than a column
 // on the run. A negative ack that did not exclude would offer the same lease to
 // the same cluster forever, and the run would cycle between two states until
 // somebody looked at it.
-func pickCluster(ctx context.Context, tx *sql.Tx, runID runv1.ULID, agent string) (runv1.ULID, error) {
+func pickCluster(ctx context.Context, tx *sql.Tx, runID runv1.ULID, agent string, needs []string) (runv1.ULID, error) {
 	var id sql.NullString
 	err := tx.QueryRowContext(ctx, `
 		SELECT c.id FROM clusters c
 		WHERE c.status = 'Active'
 		  AND NOT c.quota_exhausted
 		  AND (cardinality(c.runtimes) = 0 OR $2 = ANY (c.runtimes::text[]))
+		  AND c.environments @> $3::text[]
 		  AND NOT EXISTS (
 		        SELECT 1 FROM run_cluster_exclusions e
 		        WHERE e.run_id = $1 AND e.cluster_id = c.id)
 		ORDER BY c.free_slots DESC, c.last_lease_at NULLS FIRST, c.registered_at
-		LIMIT 1`, runID, agent).Scan(&id)
+		LIMIT 1`, runID, agent, textArray(needs)).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
@@ -934,10 +944,11 @@ func (s *Store) SetResultRef(ctx context.Context, id runv1.ULID, ref string) err
 // pickCluster with a transaction of its own, for the admission path, which
 // places a run at the moment it is written rather than waiting for the
 // placement loop to come round.
-func (s *Store) SelectCluster(ctx context.Context, runID runv1.ULID, agent runv1.AgentType) (runv1.ULID, error) {
+func (s *Store) SelectCluster(ctx context.Context, runID runv1.ULID, agent runv1.AgentType,
+	environments []string) (runv1.ULID, error) {
 	var out runv1.ULID
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
-		id, err := pickCluster(ctx, tx, runID, string(agent))
+		id, err := pickCluster(ctx, tx, runID, string(agent), environments)
 		out = id
 		return err
 	})
@@ -1044,4 +1055,22 @@ func (s *Store) Attempts(ctx context.Context, id runv1.ULID) ([]Attempt, error) 
 		out = append(out, a)
 	}
 	return out, rows.Err()
+}
+
+// runEnvironmentsExpr is the names of a runs row's spec.runtime.environments,
+// as text[]. Read from the spec rather than kept in a column of its own: the
+// spec is the one place the run's needs are written, and placement is the only
+// reader.
+const runEnvironmentsExpr = `ARRAY(SELECT e->>'name' FROM jsonb_array_elements(
+	COALESCE(spec->'runtime'->'environments', '[]'::jsonb)) e)`
+
+// runEnvironments reads the environments a stored run needs.
+func runEnvironments(ctx context.Context, tx *sql.Tx, id runv1.ULID) ([]string, error) {
+	var needs []string
+	err := tx.QueryRowContext(ctx,
+		`SELECT `+runEnvironmentsExpr+` FROM runs WHERE id = $1`, id).Scan(pgArray(&needs))
+	if err != nil {
+		return nil, fmt.Errorf("store: read the environments of %s: %w", id, err)
+	}
+	return needs, nil
 }
