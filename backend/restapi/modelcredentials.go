@@ -1,0 +1,194 @@
+package restapi
+
+import (
+	"net/http"
+	"time"
+
+	runv1 "github.com/automagicops/haliphron/api/run/v1"
+	"github.com/automagicops/haliphron/backend/app"
+)
+
+// The named model keys: GET /model-credentials lists them, PUT and DELETE
+// /model-credentials/{name} write them, and /model-credential-defaults/{agent}
+// chooses each agent's default. No answer ever carries a value.
+
+type namedModelCredentialRequest struct {
+	Type        string            `json:"type,omitempty"`
+	Value       string            `json:"value,omitempty"`
+	Ref         string            `json:"ref,omitempty"`
+	BaseURL     string            `json:"base_url,omitempty"`
+	Agents      []runv1.AgentType `json:"agents"`
+	Description string            `json:"description,omitempty"`
+}
+
+type modelCredentialResponse struct {
+	Name        string   `json:"name"`
+	Description string   `json:"description,omitempty"`
+	Agents      []string `json:"agents"`
+	// DefaultFor are the agents whose runs get this key when their role names
+	// none.
+	DefaultFor []string `json:"default_for"`
+	// Roles are the roles that name this key.
+	Roles      []string  `json:"roles"`
+	SecretName string    `json:"secret_name"`
+	Kind       string    `json:"kind"`
+	Type       string    `json:"type,omitempty"`
+	Ref        string    `json:"ref,omitempty"`
+	BaseURL    string    `json:"base_url,omitempty"`
+	Problem    string    `json:"problem,omitempty"`
+	CreatedBy  string    `json:"created_by"`
+	UpdatedAt  time.Time `json:"updated_at"`
+}
+
+type modelCredentialsResponse struct {
+	Credentials []modelCredentialResponse `json:"credentials"`
+	// Defaults maps each agent that has a default key to the key's name.
+	Defaults map[string]string `json:"defaults"`
+}
+
+type modelCredentialDefaultRequest struct {
+	Credential string `json:"credential"`
+}
+
+type modelCredentialInUseBody struct {
+	Error      errorDetail `json:"error"`
+	Roles      []string    `json:"roles,omitempty"`
+	DefaultFor []string    `json:"default_for,omitempty"`
+	Runs       int         `json:"runs,omitempty"`
+}
+
+func agentNames(agents []runv1.AgentType) []string {
+	out := make([]string, 0, len(agents))
+	for _, a := range agents {
+		out = append(out, string(a))
+	}
+	return out
+}
+
+func modelCredentialView(c app.ModelCredentialInfo) modelCredentialResponse {
+	roles := c.Roles
+	if roles == nil {
+		roles = []string{}
+	}
+	return modelCredentialResponse{
+		Name: c.Name, Description: c.Description,
+		Agents: agentNames(c.Agents), DefaultFor: agentNames(c.DefaultFor), Roles: roles,
+		SecretName: c.SecretName, Kind: c.Kind, Type: c.Type, Ref: c.RefURI, BaseURL: c.Endpoint,
+		Problem: c.Problem, CreatedBy: c.CreatedBy, UpdatedAt: c.UpdatedAt,
+	}
+}
+
+func (s *Server) listModelCredentials(w http.ResponseWriter, r *http.Request, _ caller) {
+	creds, err := s.app.ModelCredentials(r.Context())
+	if err != nil {
+		s.failFor(w, r, err)
+		return
+	}
+	out := modelCredentialsResponse{
+		Credentials: make([]modelCredentialResponse, 0, len(creds.Credentials)),
+		Defaults:    map[string]string{},
+	}
+	for _, c := range creds.Credentials {
+		out.Credentials = append(out.Credentials, modelCredentialView(c))
+	}
+	for agent, name := range creds.Defaults {
+		out.Defaults[string(agent)] = name
+	}
+	s.write(w, http.StatusOK, out)
+}
+
+func (s *Server) putNamedModelCredential(w http.ResponseWriter, r *http.Request, c caller) {
+	var req namedModelCredentialRequest
+	if _, ok := s.decode(w, r, &req); !ok {
+		return
+	}
+	cred, err := s.app.PutNamedModelCredential(r.Context(), r.PathValue("name"), app.NamedModelCredentialRequest{
+		Type: req.Type, Value: req.Value, Ref: req.Ref, BaseURL: req.BaseURL,
+		Agents: req.Agents, Description: req.Description,
+	}, c.Name())
+	if err != nil {
+		s.failFor(w, r, err)
+		return
+	}
+	s.write(w, http.StatusOK, modelCredentialView(cred))
+}
+
+func (s *Server) deleteModelCredential(w http.ResponseWriter, r *http.Request, _ caller) {
+	if err := s.app.DeleteModelCredential(r.Context(), r.PathValue("name")); err != nil {
+		s.failFor(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) putModelCredentialDefault(w http.ResponseWriter, r *http.Request, c caller) {
+	var req modelCredentialDefaultRequest
+	if _, ok := s.decode(w, r, &req); !ok {
+		return
+	}
+	agent := runv1.AgentType(r.PathValue("agent"))
+	if err := s.app.SetDefaultModelCredential(r.Context(), agent, req.Credential, c.Name()); err != nil {
+		s.failFor(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) deleteModelCredentialDefault(w http.ResponseWriter, r *http.Request, _ caller) {
+	agent := runv1.AgentType(r.PathValue("agent"))
+	if err := s.app.UnsetDefaultModelCredential(r.Context(), agent); err != nil {
+		s.failFor(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+type modelCredentialStatsResponse struct {
+	Since       *time.Time                  `json:"since"`
+	Credentials []modelCredentialStatsEntry `json:"credentials"`
+}
+
+type modelCredentialStatsEntry struct {
+	// Credential is null for runs admitted with no key.
+	Credential       *string `json:"credential"`
+	Runs             int64   `json:"runs"`
+	CostUSD          string  `json:"cost_usd"`
+	InputTokens      int64   `json:"input_tokens"`
+	OutputTokens     int64   `json:"output_tokens"`
+	CacheReadTokens  int64   `json:"cache_read_tokens"`
+	CacheWriteTokens int64   `json:"cache_write_tokens"`
+}
+
+// modelCredentialStats sums runs and spend per model key. since is optional
+// and RFC 3339; without it every run is counted.
+func (s *Server) modelCredentialStats(w http.ResponseWriter, r *http.Request, _ caller) {
+	var since *time.Time
+	if raw := r.URL.Query().Get("since"); raw != "" {
+		t, err := time.Parse(time.RFC3339, raw)
+		if err != nil {
+			s.fail(w, http.StatusBadRequest, "invalid_request",
+				"since must be an RFC 3339 timestamp", "since")
+			return
+		}
+		since = &t
+	}
+	stats, err := s.app.ModelCredentialStats(r.Context(), since)
+	if err != nil {
+		s.failFor(w, r, err)
+		return
+	}
+	out := modelCredentialStatsResponse{Since: since, Credentials: make([]modelCredentialStatsEntry, 0, len(stats))}
+	for _, m := range stats {
+		entry := modelCredentialStatsEntry{
+			Runs: m.Runs, CostUSD: string(m.CostUSD),
+			InputTokens: m.InputTokens, OutputTokens: m.OutputTokens,
+			CacheReadTokens: m.CacheReadTokens, CacheWriteTokens: m.CacheWriteTokens,
+		}
+		if m.Name != "" {
+			name := m.Name
+			entry.Credential = &name
+		}
+		out.Credentials = append(out.Credentials, entry)
+	}
+	s.write(w, http.StatusOK, out)
+}

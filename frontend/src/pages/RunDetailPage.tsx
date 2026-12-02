@@ -150,6 +150,14 @@ function Summary({ run }: { run: Run }) {
           <dd>
             {run.role ? <Link to="/roles">{run.role}</Link> : <span className="faint">default</span>}
           </dd>
+          <dt>Model key</dt>
+          <dd>
+            {run.model_credential ? (
+              <Link to="/secrets" className="mono">{run.model_credential}</Link>
+            ) : (
+              <span className="faint">none</span>
+            )}
+          </dd>
           <dt>Cluster</dt>
           <dd>
             {!run.cluster_id ? (

@@ -391,7 +391,7 @@ func modelCredentialBody(cred app.ModelCredential) map[string]any {
 		"configured":  cred.Configured,
 	}
 	for k, v := range map[string]string{
-		"kind": cred.Kind, "type": cred.Type, "ref": cred.Ref, "base_url": cred.BaseURL,
+		"name": cred.Name, "kind": cred.Kind, "type": cred.Type, "ref": cred.Ref, "base_url": cred.BaseURL,
 		"problem": cred.Problem,
 	} {
 		if v != "" {

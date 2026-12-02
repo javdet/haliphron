@@ -577,7 +577,7 @@ func (s *Service) validateAlertReceiver(ctx context.Context, in AlertReceiverInp
 	}
 
 	// Admission's own rules, now rather than at the first notification.
-	if _, _, err := s.prepare(ctx, in.Run); err != nil {
+	if _, err := s.prepare(ctx, in.Run); err != nil {
 		var invalid *run.InvalidRequestError
 		if errors.As(err, &invalid) {
 			return nil, &run.InvalidRequestError{Field: "run." + invalid.Field, Detail: invalid.Detail}

@@ -103,7 +103,7 @@ func TestAMissingModelCredentialSaysWhereToSetIt(t *testing.T) {
 	if f.Code != runv1.ExitConfig {
 		t.Fatalf("exit %d, want %d", f.Code, runv1.ExitConfig)
 	}
-	for _, want := range []string{runv1.SecretKeyLLMAPIKey, "Model credential", "/api/v1/model-credential"} {
+	for _, want := range []string{runv1.SecretKeyLLMAPIKey, "Model keys", "/api/v1/model-credentials"} {
 		if !strings.Contains(f.Message(), want) {
 			t.Errorf("the message does not mention %q: %s", want, f.Message())
 		}

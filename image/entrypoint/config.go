@@ -526,7 +526,8 @@ func LoadSecrets(dir string, c *Config) (*Secrets, error) {
 		// mounted" would send them to the cluster when the fix is in the UI.
 		return nil, fail(runv1.ExitConfig, "MissingSecret",
 			"%s is not in the secret mount: the control plane has no model credential stored. "+
-				"Set one under Secrets → Model credential in the UI, or PUT /api/v1/model-credential, "+
+				"Store one under Secrets → Model keys in the UI, or PUT /api/v1/model-credentials/{name}, "+
+				"and make it the default for this run's agent or pick it in the run's role, "+
 				"then start a new run", filepath.Join(dir, runv1.SecretKeyLLMAPIKey))
 	}
 	s.LLMAPIKey = strings.TrimSpace(string(key))

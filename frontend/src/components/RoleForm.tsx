@@ -1,9 +1,10 @@
 import { useCallback, useState } from 'react'
 import { Field, Rows, Section, StringList } from './ui'
 import { marketplaceIn, marketplaceOut, PluginsEditor, type MarketplaceRow, type PluginsState } from './PluginsEditor'
-import { useClusters, useSecrets } from '../api/hooks'
+import { useClusters, useModelCredentials, useSecrets } from '../api/hooks'
 import {
   AGENT_TYPES,
+  type AgentType,
   PERMISSION_MODES,
   type McpServer,
   type McpTransport,
@@ -29,6 +30,7 @@ import {
 const KNOWN = [
   'description', 'agent', 'model', 'image', 'permissionMode', 'maxTurns', 'systemPrompt', 'env',
   'secretEnv', 'mcpServers', 'toolPolicy', 'plugins', 'configFiles', 'clusterSelector', 'environments',
+  'modelCredential',
 ] as const
 
 export interface RoleFormState {
@@ -48,6 +50,8 @@ export interface RoleFormState {
   mcpServers: McpServer[]
   env: { name: string; value: string }[]
   secretEnv: { name: string; secret: string }[]
+  /** The model key the role's runs use; empty for the agent's default. */
+  modelCredential: string
   configFiles: { name: string; body: string }[]
   environments: string[]
   /**
@@ -94,6 +98,7 @@ export function split(spec: RoleSpec | undefined): RoleFormState {
     mcpServers: s.mcpServers ?? [],
     env: s.env ?? [],
     secretEnv: s.secretEnv ?? [],
+    modelCredential: typeof s.modelCredential === 'string' ? s.modelCredential : '',
     configFiles: Object.entries(s.configFiles ?? {}).map(([name, body]) => ({ name, body })),
     environments: Array.isArray(s.environments) ? s.environments.filter((e) => typeof e === 'string') : [],
     rest,
@@ -112,6 +117,8 @@ export function merge(form: RoleFormState): RoleSpec {
 
   set('description', form.description.trim(), !!form.description.trim())
   set('agent', form.agent, !!form.agent)
+  // A key is chosen for an agent, so it is kept only with one.
+  set('modelCredential', form.modelCredential, !!form.modelCredential && !!form.agent)
   set('model', form.model.trim(), !!form.model.trim())
   set('image', form.image.trim(), !!form.image.trim())
   set('permissionMode', form.permissionMode as RoleSpec['permissionMode'], !!form.permissionMode)
@@ -245,6 +252,10 @@ export function RoleForm({
     [set],
   )
   const secrets = useSecrets()
+  const modelKeys = useModelCredentials().data
+  // Only the keys made for the role's agent can be picked.
+  const keyChoices = (modelKeys?.credentials ?? []).filter((c) => c.agents.includes(form.agent as AgentType))
+  const agentDefault = form.agent ? modelKeys?.defaults[form.agent as AgentType] : undefined
   const secretEnvErrors = form.secretEnv
     .map((row) => agentEnvNameError(row.name))
     .filter((e): e is string => !!e)
@@ -277,7 +288,17 @@ export function RoleForm({
 
       <div className="grid-3">
         <Field label="Agent" hint="Which CLI runs. A run may override it.">
-          <select value={form.agent} onChange={(e) => set({ agent: e.target.value })}>
+          <select
+            value={form.agent}
+            onChange={(e) => {
+              const agent = e.target.value
+              // A key picked for the old agent may not work with the new one.
+              const keep = modelKeys?.credentials.some(
+                (c) => c.name === form.modelCredential && c.agents.includes(agent as AgentType),
+              )
+              set({ agent, ...(keep ? {} : { modelCredential: '' }) })
+            }}
+          >
             <option value="">Platform default</option>
             {AGENT_TYPES.map((a) => (
               <option key={a} value={a}>{a}</option>
@@ -300,6 +321,34 @@ export function RoleForm({
           />
         </Field>
       </div>
+
+      <Field
+        label="Model key"
+        hint={
+          form.agent
+            ? 'Which stored key the runs use. Only keys made for this agent are listed.'
+            : 'Pick an agent first: each key works with some agents only.'
+        }
+      >
+        <select
+          value={form.modelCredential}
+          disabled={!form.agent}
+          onChange={(e) => set({ modelCredential: e.target.value })}
+        >
+          <option value="">
+            {agentDefault ? `Agent's default (${agentDefault})` : "Agent's default"}
+          </option>
+          {keyChoices.map((c) => (
+            <option key={c.name} value={c.name}>
+              {c.name}
+              {c.description ? ` — ${c.description}` : ''}
+            </option>
+          ))}
+          {form.modelCredential && !keyChoices.some((c) => c.name === form.modelCredential) && (
+            <option value={form.modelCredential}>{form.modelCredential} (not for this agent)</option>
+          )}
+        </select>
+      </Field>
 
       <Field label="Permission mode" hint="What the agent may do without asking.">
         <select

@@ -1,14 +1,26 @@
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import {
+  useDeleteModelCredential,
   useGitCredential,
-  useModelCredential,
+  useModelCredentials,
   usePutGitCredential,
-  usePutModelCredential,
+  usePutNamedModelCredential,
   usePutSecret,
   useSecrets,
+  useSetModelCredentialDefault,
 } from '../api/hooks'
 import { Card, Dialog, Empty, ErrorBanner, Field, Spinner, Time } from '../components/ui'
-import type { GitCredential, GitToken, GitTokenProvider, ModelCredential, ModelCredentialType, Secret } from '../api/types'
+import { AGENT_TYPES } from '../api/types'
+import type {
+  AgentType,
+  GitCredential,
+  GitToken,
+  GitTokenProvider,
+  ModelCredentials,
+  ModelCredentialType,
+  NamedModelCredential,
+  Secret,
+} from '../api/types'
 import { FORGE_LABEL, forgeOf } from '../api/gitToken'
 
 type Kind = 'managed' | 'referenced'
@@ -52,33 +64,67 @@ function endpointProblem(raw: string): string | undefined {
   return undefined
 }
 
-function ModelCredentialDialog({ current, onClose }: { current?: ModelCredential; onClose: () => void }) {
-  const put = usePutModelCredential()
-  const [type, setType] = useState<ModelCredentialType>(current?.type ?? 'api_key')
-  const [kind, setKind] = useState<Kind>(current?.kind === 'referenced' ? 'referenced' : 'managed')
-  const [value, setValue] = useState('')
-  const [ref, setRef] = useState(current?.ref ?? '')
-  const [baseURL, setBaseURL] = useState(current?.base_url ?? '')
+const AGENT_LABEL: Record<AgentType, string> = {
+  'claude-code': 'claude-code',
+  codex: 'codex',
+  opencode: 'opencode',
+}
 
-  const wrong = kind === 'managed' ? mismatch(type, value) : undefined
+/** What the backend accepts as a key's name. */
+const NAME_PATTERN = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/
+
+function ModelKeyDialog({ existing, onClose }: { existing?: NamedModelCredential; onClose: () => void }) {
+  const put = usePutNamedModelCredential()
+  const [name, setName] = useState(existing?.name ?? '')
+  const [description, setDescription] = useState(existing?.description ?? '')
+  const [agents, setAgents] = useState<AgentType[]>(existing?.agents ?? ['claude-code'])
+  // Editing an existing key may leave the key itself alone and change only
+  // which agents it is for.
+  const [replaceKey, setReplaceKey] = useState(!existing)
+  const [type, setType] = useState<ModelCredentialType>(existing?.type ?? 'api_key')
+  const [kind, setKind] = useState<Kind>(existing?.kind === 'referenced' ? 'referenced' : 'managed')
+  const [value, setValue] = useState('')
+  const [ref, setRef] = useState(existing?.ref ?? '')
+  const [baseURL, setBaseURL] = useState(existing?.base_url ?? '')
+
+  const oauth = (replaceKey ? type : existing?.type) === 'oauth_token'
+  const badName = name && !NAME_PATTERN.test(name) ? 'Lowercase letters, digits and dashes; up to 63.' : undefined
+  const badAgents =
+    agents.length === 0
+      ? 'Pick at least one agent.'
+      : oauth && agents.some((a) => a !== 'claude-code')
+        ? 'A Claude subscription token works with claude-code only.'
+        : undefined
+  const wrong = replaceKey && kind === 'managed' ? mismatch(type, value) : undefined
   // A subscription token is good at Anthropic only, so it never has a gateway.
-  const endpoint = type === 'api_key' ? baseURL.trim() : ''
+  const endpoint = replaceKey && type === 'api_key' ? baseURL.trim() : ''
   const badEndpoint = endpointProblem(endpoint)
-  const ready = (kind === 'managed' ? value.trim().length > 0 && !wrong : ref.trim().length > 0) && !badEndpoint
+  const keyReady = !replaceKey || (kind === 'managed' ? value.trim().length > 0 && !wrong : ref.trim().length > 0)
+  const ready = name.trim() && !badName && !badAgents && keyReady && !badEndpoint
+
+  const toggleAgent = (a: AgentType) =>
+    setAgents((cur) => (cur.includes(a) ? cur.filter((x) => x !== a) : AGENT_TYPES.filter((x) => x === a || cur.includes(x))))
 
   const save = () =>
     put.mutate(
       {
-        type,
-        ...(kind === 'managed' ? { value: value.trim() } : { ref: ref.trim() }),
-        ...(endpoint ? { base_url: endpoint } : {}),
+        name: name.trim(),
+        agents,
+        description: description.trim(),
+        ...(replaceKey
+          ? {
+              type,
+              ...(kind === 'managed' ? { value: value.trim() } : { ref: ref.trim() }),
+              ...(endpoint ? { base_url: endpoint } : {}),
+            }
+          : {}),
       },
       { onSuccess: onClose },
     )
 
   return (
     <Dialog
-      title={current?.configured ? 'Replace the model credential' : 'Set the model credential'}
+      title={existing ? `Edit key ${existing.name}` : 'Add a model key'}
       onClose={onClose}
       footer={
         <>
@@ -86,160 +132,289 @@ function ModelCredentialDialog({ current, onClose }: { current?: ModelCredential
             Cancel
           </button>
           <button className="primary" onClick={save} disabled={!ready || put.isPending}>
-            {put.isPending ? 'Saving…' : 'Save credential'}
+            {put.isPending ? 'Saving…' : 'Save key'}
           </button>
         </>
       }
     >
-      <ErrorBanner error={put.error} what="save the model credential" />
+      <ErrorBanner error={put.error} what="save the model key" />
 
-      <Field label="Credential type">
+      <Field label="Name" error={badName} hint="Roles pick a key by this name. It cannot be changed later.">
+        <input value={name} disabled={!!existing} placeholder="team-a" onChange={(e) => setName(e.target.value)} />
+      </Field>
+
+      <Field label="Description (optional)">
+        <input value={description} placeholder="Team A's Anthropic account" onChange={(e) => setDescription(e.target.value)} />
+      </Field>
+
+      <Field label="Agents this key works with" error={badAgents}>
         <div className="checks">
-          {(Object.keys(TYPE_LABEL) as ModelCredentialType[]).map((t) => (
-            <label key={t} className={type === t ? 'check on' : 'check'}>
-              <input type="radio" checked={type === t} onChange={() => setType(t)} />
-              {TYPE_LABEL[t]}
+          {AGENT_TYPES.map((a) => (
+            <label key={a} className={agents.includes(a) ? 'check on' : 'check'}>
+              <input type="checkbox" checked={agents.includes(a)} onChange={() => toggleAgent(a)} />
+              {AGENT_LABEL[a]}
             </label>
           ))}
         </div>
       </Field>
       <div className="hint">
-        {type === 'api_key' ? (
-          <>
-            An Anthropic key (<span className="mono">sk-ant-api…</span>) for claude-code, an OpenAI key for codex,
-            the key of whichever provider an opencode run&apos;s model names, or the token of a gateway in front of
-            any of them. Billed per token by the provider.
-          </>
-        ) : (
-          <>
-            Run <span className="mono">claude setup-token</span> on a machine signed in to a Pro or Max plan and
-            paste the <span className="mono">sk-ant-oat…</span> token it prints. Works for claude-code runs only —
-            codex and opencode runs are refused — and runs count against the plan&apos;s usage limits, not an API
-            bill.
-          </>
-        )}
+        An Anthropic key works with claude-code, an OpenAI key with codex. A gateway key such as OpenRouter’s
+        works with all three.
       </div>
 
-      <div className="checks">
-        <label className={kind === 'managed' ? 'check on' : 'check'}>
-          <input type="radio" checked={kind === 'managed'} onChange={() => setKind('managed')} />
-          Managed here
+      {existing && (
+        <label className={replaceKey ? 'check on' : 'check'}>
+          <input type="checkbox" checked={replaceKey} onChange={() => setReplaceKey(!replaceKey)} />
+          Replace the key itself
         </label>
-        <label className={kind === 'referenced' ? 'check on' : 'check'}>
-          <input type="radio" checked={kind === 'referenced'} onChange={() => setKind('referenced')} />
-          Referenced
-        </label>
-      </div>
-
-      {kind === 'managed' ? (
-        <Field
-          label={type === 'oauth_token' ? 'OAuth token' : 'API key'}
-          error={wrong}
-          hint="Encrypted under a key of its own. No endpoint can read it back."
-        >
-          <input
-            type="password"
-            value={value}
-            autoComplete="off"
-            placeholder={type === 'oauth_token' ? 'sk-ant-oat01-…' : 'sk-ant-api03-…'}
-            onChange={(e) => setValue(e.target.value)}
-          />
-        </Field>
-      ) : (
-        <Field
-          label="Reference"
-          hint="The backend does not resolve references, so leases cannot carry one yet. Prefer a managed value."
-        >
-          <input value={ref} onChange={(e) => setRef(e.target.value)} placeholder="vault://kv/data/agents#llm" />
-        </Field>
       )}
 
-      {type === 'api_key' && (
-        <Field
-          label="Gateway endpoint (optional)"
-          error={badEndpoint}
-          hint="Empty for Anthropic or OpenAI directly. For OpenRouter: https://openrouter.ai/api, with models named by their OpenRouter slug (anthropic/claude-opus-5). Saved with the key; replacing the key without it clears it."
-        >
-          <input
-            value={baseURL}
-            autoComplete="off"
-            placeholder="https://openrouter.ai/api"
-            onChange={(e) => setBaseURL(e.target.value)}
-          />
-        </Field>
+      {replaceKey && (
+        <>
+          <Field label="Key type">
+            <div className="checks">
+              {(Object.keys(TYPE_LABEL) as ModelCredentialType[]).map((t) => (
+                <label key={t} className={type === t ? 'check on' : 'check'}>
+                  <input type="radio" checked={type === t} onChange={() => setType(t)} />
+                  {TYPE_LABEL[t]}
+                </label>
+              ))}
+            </div>
+          </Field>
+          <div className="hint">
+            {type === 'api_key' ? (
+              <>
+                A provider key (<span className="mono">sk-ant-api…</span>, <span className="mono">sk-proj-…</span>) or
+                a gateway’s token. Billed per token by the provider.
+              </>
+            ) : (
+              <>
+                Run <span className="mono">claude setup-token</span> on a machine signed in to a Pro or Max plan and
+                paste the <span className="mono">sk-ant-oat…</span> token it prints. Works for claude-code only, and
+                runs count against the plan’s usage limits.
+              </>
+            )}
+          </div>
+
+          <div className="checks">
+            <label className={kind === 'managed' ? 'check on' : 'check'}>
+              <input type="radio" checked={kind === 'managed'} onChange={() => setKind('managed')} />
+              Managed here
+            </label>
+            <label className={kind === 'referenced' ? 'check on' : 'check'}>
+              <input type="radio" checked={kind === 'referenced'} onChange={() => setKind('referenced')} />
+              Referenced
+            </label>
+          </div>
+
+          {kind === 'managed' ? (
+            <Field
+              label={type === 'oauth_token' ? 'OAuth token' : 'API key'}
+              error={wrong}
+              hint="Encrypted under a key of its own. No endpoint can read it back."
+            >
+              <input
+                type="password"
+                value={value}
+                autoComplete="off"
+                placeholder={type === 'oauth_token' ? 'sk-ant-oat01-…' : 'sk-ant-api03-…'}
+                onChange={(e) => setValue(e.target.value)}
+              />
+            </Field>
+          ) : (
+            <Field
+              label="Reference"
+              hint="The backend does not resolve references, so leases cannot carry one yet. Prefer a managed value."
+            >
+              <input value={ref} onChange={(e) => setRef(e.target.value)} placeholder="vault://kv/data/agents#llm" />
+            </Field>
+          )}
+
+          {type === 'api_key' && (
+            <Field
+              label="Gateway endpoint (optional)"
+              error={badEndpoint}
+              hint="Empty for Anthropic or OpenAI directly. For OpenRouter: https://openrouter.ai/api. Saved with the key; replacing the key without it clears it."
+            >
+              <input
+                value={baseURL}
+                autoComplete="off"
+                placeholder="https://openrouter.ai/api"
+                onChange={(e) => setBaseURL(e.target.value)}
+              />
+            </Field>
+          )}
+        </>
       )}
     </Dialog>
   )
 }
 
-/** The one secret every run needs, shown on its own so it cannot be missed. */
-function ModelCredentialCard() {
-  const cred = useModelCredential()
-  const [editing, setEditing] = useState(false)
-  const c = cred.data
-  const ok = c?.configured && !c.problem
+function DeleteModelKeyDialog({ cred, onClose }: { cred: NamedModelCredential; onClose: () => void }) {
+  const del = useDeleteModelCredential()
+  return (
+    <Dialog
+      title={`Delete key ${cred.name}`}
+      onClose={onClose}
+      footer={
+        <>
+          <button className="ghost" onClick={onClose}>
+            Cancel
+          </button>
+          <button className="danger" onClick={() => del.mutate(cred.name, { onSuccess: onClose })} disabled={del.isPending}>
+            {del.isPending ? 'Deleting…' : 'Delete key'}
+          </button>
+        </>
+      }
+    >
+      <ErrorBanner error={del.error} what="delete the key" />
+      <p className="small">
+        The key and its stored value are removed. This cannot be undone. A key that is an agent’s default, that a
+        role uses, or that an unfinished run uses cannot be deleted.
+      </p>
+    </Dialog>
+  )
+}
+
+/** For each agent, the key its runs get when their role picks none. */
+function DefaultKeys({ data }: { data: ModelCredentials }) {
+  const set = useSetModelCredentialDefault()
+  return (
+    <div className="stack">
+      <ErrorBanner error={set.error} what="change the default key" />
+      <dl className="kv">
+        {AGENT_TYPES.map((agent) => {
+          const options = data.credentials.filter((c) => c.agents.includes(agent))
+          const current = data.defaults[agent] ?? ''
+          return (
+            <Fragment key={agent}>
+              <dt>Default for {AGENT_LABEL[agent]}</dt>
+              <dd>
+                <select
+                  value={current}
+                  disabled={set.isPending}
+                  onChange={(e) => set.mutate({ agent, credential: e.target.value || null })}
+                >
+                  <option value="">— no default —</option>
+                  {options.map((c) => (
+                    <option key={c.name} value={c.name}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+                {!current && (
+                  <span className="small muted"> runs of this agent fail unless their role picks a key</span>
+                )}
+              </dd>
+            </Fragment>
+          )
+        })}
+      </dl>
+    </div>
+  )
+}
+
+/** Every model key, and which one each agent uses by default. */
+function ModelKeysCard({
+  editing,
+  setEditing,
+}: {
+  editing: NamedModelCredential | 'new' | null
+  setEditing: (v: NamedModelCredential | 'new' | null) => void
+}) {
+  const creds = useModelCredentials()
+  const [deleting, setDeleting] = useState<NamedModelCredential | null>(null)
+  const data = creds.data
 
   return (
     <Card
-      title="Model credential"
+      title="Model keys"
       actions={
-        c?.secret_name ? (
-          <button className={ok ? 'sm ghost' : 'sm primary'} onClick={() => setEditing(true)}>
-            {c.configured ? 'Replace' : 'Set credential'}
-          </button>
-        ) : undefined
+        <button className={data?.credentials.length ? 'sm ghost' : 'sm primary'} onClick={() => setEditing('new')}>
+          Add key
+        </button>
       }
     >
-      <ErrorBanner error={cred.error} what="read the model credential" />
-      {c && (
-        <div className="stack">
-          {!c.configured && c.secret_name && (
-            <div className="banner" role="alert">
-              <div>
-                <div className="banner-title">Not set — every run will fail</div>
-                <div className="small muted">
-                  Runs are leased without a model key and the agent pod stops in its validate phase with{' '}
-                  <span className="mono">MissingSecret</span>.
-                </div>
-              </div>
+      <ErrorBanner error={creds.error} what="read the model keys" />
+      {data && data.credentials.length === 0 && (
+        <div className="banner" role="alert">
+          <div>
+            <div className="banner-title">No model key — every run will fail</div>
+            <div className="small muted">
+              Runs are leased without a model key and the agent pod stops in its validate phase with{' '}
+              <span className="mono">MissingSecret</span>.
             </div>
-          )}
-          {c.problem && (
-            <div className="banner" role="alert">
-              <div>
-                <div className="banner-title">Stored, but runs will not receive it</div>
-                <div className="small muted">{c.problem}</div>
-              </div>
-            </div>
-          )}
-          <dl className="kv">
-            <dt>Status</dt>
-            <dd>
-              <span className={ok ? 'badge ok' : 'badge bad'}>{ok ? 'ready' : c.configured ? 'unusable' : 'missing'}</span>
-            </dd>
-            <dt>Type</dt>
-            <dd>{c.type ? TYPE_LABEL[c.type] : '—'}</dd>
-            <dt>Endpoint</dt>
-            <dd>
-              {c.base_url ? (
-                <span className="mono small">{c.base_url}</span>
-              ) : (
-                <span className="small muted">the provider’s own</span>
-              )}
-            </dd>
-            <dt>Stored as</dt>
-            <dd>
-              <span className="mono small">{c.secret_name || '—'}</span>
-              {c.kind && <span className="small muted"> · {c.kind}</span>}
-            </dd>
-            <dt>Updated</dt>
-            <dd className="small muted">
-              <Time at={c.updated_at} />
-            </dd>
-          </dl>
+          </div>
         </div>
       )}
-      {editing && <ModelCredentialDialog current={c} onClose={() => setEditing(false)} />}
+      {data && data.credentials.length > 0 && (
+        <div className="stack">
+          <div className="small muted">Each agent uses its default key. A role can pick another key for its agent.</div>
+          <DefaultKeys data={data} />
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Name</th>
+                  <th>Agents</th>
+                  <th>Default for</th>
+                  <th>Roles</th>
+                  <th>Type</th>
+                  <th>Endpoint</th>
+                  <th>Status</th>
+                  <th>Updated</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {data.credentials.map((c) => (
+                  <tr key={c.name}>
+                    <td className="small">
+                      <span className="mono">{c.name}</span>
+                      {c.description && <div className="small muted">{c.description}</div>}
+                    </td>
+                    <td className="small">{c.agents.join(', ')}</td>
+                    <td className="small">{c.default_for.length ? c.default_for.join(', ') : '—'}</td>
+                    <td className="small">{c.roles.length ? c.roles.join(', ') : '—'}</td>
+                    <td className="small">{c.type ? TYPE_LABEL[c.type] : '—'}</td>
+                    <td className="small">
+                      {c.base_url ? <span className="mono">{c.base_url}</span> : <span className="muted">provider’s own</span>}
+                    </td>
+                    <td>
+                      <span className={c.problem ? 'badge bad' : 'badge ok'} title={c.problem}>
+                        {c.problem ? 'unusable' : 'ready'}
+                      </span>
+                    </td>
+                    <td className="small muted">
+                      <Time at={c.updated_at} />
+                    </td>
+                    <td className="nowrap">
+                      <button className="sm ghost" onClick={() => setEditing(c)}>
+                        Edit
+                      </button>{' '}
+                      <button className="sm ghost" onClick={() => setDeleting(c)}>
+                        Delete
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {data.credentials
+            .filter((c) => c.problem)
+            .map((c) => (
+              <div className="banner" role="alert" key={c.name}>
+                <div>
+                  <div className="banner-title">Key {c.name} is stored, but runs will not receive it</div>
+                  <div className="small muted">{c.problem}</div>
+                </div>
+              </div>
+            ))}
+        </div>
+      )}
+      {editing && <ModelKeyDialog existing={editing === 'new' ? undefined : editing} onClose={() => setEditing(null)} />}
+      {deleting && <DeleteModelKeyDialog cred={deleting} onClose={() => setDeleting(null)} />}
     </Card>
   )
 }
@@ -511,11 +686,10 @@ function SecretDialog({ existing, onClose }: { existing: Secret | null; onClose:
 
 export function SecretsPage() {
   const secrets = useSecrets()
-  const modelCred = useModelCredential().data
-  const modelSecret = modelCred?.secret_name
+  const modelKeys = useModelCredentials().data?.credentials ?? []
   const gitSecrets = new Set(useGitCredential().data?.tokens.map((t) => t.secret_name))
   const [editing, setEditing] = useState<Secret | null>(null)
-  const [editingModel, setEditingModel] = useState(false)
+  const [editingModel, setEditingModel] = useState<NamedModelCredential | 'new' | null>(null)
   const [creating, setCreating] = useState(false)
 
   return (
@@ -534,7 +708,7 @@ export function SecretsPage() {
 
       <div className="content">
         <ErrorBanner error={secrets.error} what="load the secrets" />
-        <ModelCredentialCard />
+        <ModelKeysCard editing={editingModel} setEditing={setEditingModel} />
         <GitCredentialCard />
         <div className="banner info">
           <div>
@@ -559,14 +733,16 @@ export function SecretsPage() {
                 </tr>
               </thead>
               <tbody>
-                {(secrets.data ?? []).map((secret) => (
+                {(secrets.data ?? []).map((secret) => {
+                  const modelKey = modelKeys.find((c) => c.secret_name === secret.name)
+                  return (
                   <tr key={secret.name}>
                     <td className="small">
                       <span className="mono">{secret.name}</span>
-                      {secret.name === modelSecret && (
+                      {modelKey && (
                         <>
                           {' '}
-                          <span className="badge idle">model credential</span>
+                          <span className="badge idle">model key {modelKey.name}</span>
                         </>
                       )}
                       {gitSecrets.has(secret.name) && (
@@ -592,13 +768,14 @@ export function SecretsPage() {
                       {/* The plain dialog would drop the gateway endpoint and skip the type check. */}
                       <button
                         className="sm ghost"
-                        onClick={() => (secret.name === modelSecret ? setEditingModel(true) : setEditing(secret))}
+                        onClick={() => (modelKey ? setEditingModel(modelKey) : setEditing(secret))}
                       >
                         Edit
                       </button>
                     </td>
                   </tr>
-                ))}
+                  )
+                })}
               </tbody>
             </table>
           </div>
@@ -617,7 +794,6 @@ export function SecretsPage() {
           }}
         />
       )}
-      {editingModel && <ModelCredentialDialog current={modelCred} onClose={() => setEditingModel(false)} />}
     </>
   )
 }

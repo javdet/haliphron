@@ -1,8 +1,8 @@
 import { useSearchParams, Link } from 'react-router-dom'
-import { useClusters, useRunStats } from '../api/hooks'
+import { useClusters, useModelCredentialStats, useRunStats } from '../api/hooks'
 import type { Cluster, ClusterRunStats, Quantiles, RunStatus } from '../api/types'
 import { ClusterBadge, StatusBadge } from '../components/StatusBadge'
-import { Card, Empty, ErrorBanner, Spinner, Time, duration } from '../components/ui'
+import { Card, Empty, ErrorBanner, Spinner, Time, duration, money, tokens } from '../components/ui'
 import { isStale } from './ClustersPage'
 
 // Run statistics: counts per cluster and status over a window, and how long
@@ -89,6 +89,7 @@ export function StatsPage() {
   const [range, setRange] = useRange()
   const since = sinceFor(range)
   const stats = useRunStats(since)
+  const keyStats = useModelCredentialStats(since)
   const clusters = useClusters()
 
   const rows = stats.data?.clusters ?? []
@@ -129,6 +130,7 @@ export function StatsPage() {
       <div className="content">
         <ErrorBanner error={stats.error} what="load the statistics" />
         <ErrorBanner error={clusters.error} what="load the clusters" />
+        <ErrorBanner error={keyStats.error} what="load the spend per model key" />
 
         <Card tight title="Runs by cluster">
           {rows.length === 0 ? (
@@ -232,6 +234,41 @@ export function StatsPage() {
                       </tr>
                     )
                   })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Card>
+
+        <Card tight title="Spend by model key">
+          {(keyStats.data?.credentials.length ?? 0) === 0 ? (
+            !keyStats.isLoading && <Empty>No runs were created in this window.</Empty>
+          ) : (
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Model key</th>
+                    <th className="num">Runs</th>
+                    <th className="num">Cost</th>
+                    <th className="num">Input tokens</th>
+                    <th className="num">Output tokens</th>
+                    <th className="num">Cache read</th>
+                    <th className="num">Cache write</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {keyStats.data?.credentials.map((k) => (
+                    <tr key={k.credential ?? ''}>
+                      <td>{k.credential ? <span className="mono">{k.credential}</span> : <span className="faint">no key</span>}</td>
+                      <td className="num">{k.runs}</td>
+                      <td className="num">{money(k.cost_usd)}</td>
+                      <td className="num">{tokens(k.input_tokens)}</td>
+                      <td className="num">{tokens(k.output_tokens)}</td>
+                      <td className="num">{tokens(k.cache_read_tokens)}</td>
+                      <td className="num">{tokens(k.cache_write_tokens)}</td>
+                    </tr>
+                  ))}
                 </tbody>
               </table>
             </div>

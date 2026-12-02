@@ -120,7 +120,7 @@ takes it into its head to order by it would look wrong.
 
 | Group | Columns | Written by | When |
 |---|---|---|---|
-| admission | `spec`, `prompt`, `prompt_sha256`, `agent`, `model`, `timeout_seconds`, `repo_*` | backend | once, at `INSERT` |
+| admission | `spec`, `prompt`, `prompt_sha256`, `agent`, `model`, `timeout_seconds`, `repo_*`, `model_credential` | backend | once, at `INSERT` |
 | ownership | `cluster_id`, `lease_epoch`, `attempt`, `ack_deadline`, `lease_deadline`, `ack_expiries` | backend | lease, ack, heartbeat, expiry; `ack_expiries` is reset only by an operator's retry |
 | observation | `status`, `observed_phase`, the result, the cost, `extra_repo_results` | backend, from the controller's reports | ingest |
 
@@ -1015,6 +1015,45 @@ backstop for a crash.
 
 **`runtime_phase` gains `inputs`**, between `clone` and `role`, by the
 drop-and-re-add 0006 uses (`NOT VALID`, widening only).
+
+---
+
+### Model keys
+
+**An installation can hold several model keys** (0025). Three pieces:
+
+- `model_credentials`: one row per key. It has a `name`, the `agents` the key
+  works with, and `secret_id`, which points at the `secrets` row that holds the
+  encrypted value. The two rows are written and deleted in one transaction.
+- `model_credential_defaults`: for each agent, at most one default key.
+- `runs.model_credential`: the name of the key the run was accepted with.
+
+**The key is chosen once, at admission, by `InsertRun`'s caller.** It is the
+role's `modelCredential` when the role sets one, and otherwise the default key
+of the run's agent. It is written in the run's `INSERT`, so editing a role does
+not change the key of a run that is already waiting. A run with `NULL` here (one
+accepted before 0025, or while its agent had no default) is leased with its
+agent's default as it is at lease time. The lease hands the value to the pod as
+`llm-api-key`, as it always did.
+
+`runs.model_credential` is a name, not a foreign key, so a finished run keeps
+the name for the statistics after its key is deleted.
+
+**Every write to the two tables takes the advisory lock
+`modelCredentialWriteKey`.** Three rules read across rows and hold only if no two
+writes overlap:
+
+- a default key lists its agent;
+- a key is not deleted while it is a default, a role names it, or an unfinished
+  run (`runs_model_credential_live`) was accepted with it;
+- an agent is not taken off a key while a role of that agent names the key, or
+  the key is that agent's default.
+
+**An installation upgraded from a single key keeps it.** The first time keys are
+read, the secret named by `HALIPHRON_LLM_SECRET` becomes the key `default`, for
+every agent (for `claude-code` only if it is a subscription token), and the
+default of each. This happens only while `model_credentials` is empty, under the
+same lock, so two replicas cannot both do it.
 
 ---
 

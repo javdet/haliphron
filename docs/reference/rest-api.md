@@ -286,6 +286,7 @@ when it is set.
 | `agent` | string | |
 | `model` | string | |
 | `role` | string | omitted when none |
+| `model_credential` | string | the name of the model key the run was accepted with; omitted when none. Never the key itself |
 | `repo`, `base_branch`, `target_branch` | string | omitted when none |
 | `cluster_id` | ULID | omitted until leased |
 | `epoch` | integer | ownership generation |
@@ -941,6 +942,31 @@ Scope: `runs:read`. Counts runs per cluster and status.
   retry, to `Running`, over runs that started.
 - Both are `null` when nothing in the window was measured.
 
+### `GET /api/v1/stats/model-credentials`
+
+Scope: `runs:read`. How many runs used each model key, and what they cost.
+`since` works as above.
+
+```json
+{
+  "since": null,
+  "credentials": [
+    {
+      "credential": "team-a",
+      "runs": 7,
+      "cost_usd": "3.150000",
+      "input_tokens": 820000,
+      "output_tokens": 95000,
+      "cache_read_tokens": 1400000,
+      "cache_write_tokens": 120000
+    }
+  ]
+}
+```
+
+Runs accepted with no key are grouped under `credential: null`. A key that was
+deleted still has its row while its runs exist.
+
 ## Secrets
 
 ### `GET /api/v1/secrets`
@@ -966,14 +992,113 @@ Returns `200` with `name` and `kind`, plus `ref` for a referenced secret.
 `409` with code `no_kek` when a `value` is sent to an installation with no key
 encryption key.
 
-### `GET /api/v1/model-credential`
+### Model keys
 
-Scope: `runs:read`. The stored secret every lease reads the model key from,
-without its value.
+An installation can store several model keys. Each key lists the agents it
+works with. Each agent has at most one **default** key. A run gets its role's
+key if the role sets [`modelCredential`](role-spec.md#modelcredential), and
+otherwise the default key of its agent. No response ever contains a key's value.
+
+### `GET /api/v1/model-credentials`
+
+Scope: `runs:read`.
+
+```json
+{
+  "credentials": [
+    {
+      "name": "default",
+      "agents": ["claude-code", "codex", "opencode"],
+      "default_for": ["claude-code", "codex", "opencode"],
+      "roles": [],
+      "secret_name": "llm-api-key",
+      "kind": "managed",
+      "type": "api_key",
+      "base_url": "https://openrouter.ai/api",
+      "created_by": "system",
+      "updated_at": "2026-12-02T10:00:00Z"
+    }
+  ],
+  "defaults": {"claude-code": "default", "codex": "default", "opencode": "default"}
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `name` | what roles use to pick the key |
+| `description` | optional free text |
+| `agents` | the agents the key works with |
+| `default_for` | the agents whose default key this is |
+| `roles` | the roles that use this key |
+| `secret_name` | the stored secret that holds the value |
+| `kind`, `type`, `ref`, `base_url`, `problem` | as for `GET /api/v1/model-credential` below |
+| `defaults` | for each agent that has a default key, that key's name |
+
+The first time this list is read on an installation that had a single key,
+that key becomes the key `default`, for every agent, and the default of each.
+A Claude subscription token becomes a key for `claude-code` only.
+
+### `PUT /api/v1/model-credentials/{name}`
+
+Scope: `admin`. Creates a key or changes it. The name is 1 to 63 lowercase
+letters, digits and dashes.
 
 | Field | Type | Meaning |
 |---|---|---|
-| `secret_name` | string | the name leases read: `HALIPHRON_LLM_SECRET`, `llm-api-key` by default |
+| `agents` | array | required: one or more of `claude-code`, `codex`, `opencode` |
+| `description` | string | optional, up to 1024 bytes |
+| `type` | string | `api_key` or `oauth_token`; required with `value` or `ref` |
+| `value` | string | the key itself |
+| `ref` | string | a pointer into an external manager |
+| `base_url` | string | optional gateway root, with the same rules as below |
+
+- To create a key, send `value` or `ref`.
+- To change only `agents` and `description` of an existing key, leave out
+  `value`, `ref` and `base_url`. The key and its gateway stay as they are.
+- An `oauth_token` may list `claude-code` only.
+- Taking an agent off a key is refused with `409` while the key is that
+  agent's default or a role of that agent uses it.
+
+Returns `200` with the key, as in the list.
+
+### `DELETE /api/v1/model-credentials/{name}`
+
+Scope: `admin`. Deletes the key and its stored value. Returns `204`.
+
+Refused with `409` and code `credential_in_use` while the key is any agent's
+default, any role uses it, or a run that has not finished was accepted with
+it. The body says what holds it:
+
+```json
+{
+  "error": {"code": "credential_in_use", "message": "model credential \"team-a\" is in use: roles use it: reviewer"},
+  "roles": ["reviewer"],
+  "default_for": [],
+  "runs": 0
+}
+```
+
+### `PUT /api/v1/model-credential-defaults/{agent}`
+
+Scope: `admin`. Body `{"credential": "<name>"}`. Makes the key the default for
+the agent. Returns `204`. A key that does not list the agent is refused with
+`422`.
+
+### `DELETE /api/v1/model-credential-defaults/{agent}`
+
+Scope: `admin`. Leaves the agent without a default key. Returns `204`. Runs of
+that agent then need a role that picks a key; without one they are accepted
+and fail in the pod with `MissingSecret`.
+
+### `GET /api/v1/model-credential`
+
+Scope: `runs:read`. The older single-key view: the default key of the
+installation's default agent (`HALIPHRON_DEFAULT_AGENT`), without its value.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `name` | string | the key's name; absent when that agent has no default key |
+| `secret_name` | string | the stored secret that holds the value. With no key yet, the name that will be taken over: `HALIPHRON_LLM_SECRET`, `llm-api-key` by default |
 | `configured` | boolean | whether a secret by that name is stored |
 | `kind` | string | `managed` or `referenced`; absent when not configured |
 | `type` | string | `api_key` or `oauth_token`, derived from the value; absent for a reference or a value this process cannot decrypt |
@@ -987,7 +1112,10 @@ they will all fail.
 
 ### `PUT /api/v1/model-credential`
 
-Scope: `admin`. Stores the credential under `secret_name`.
+Scope: `admin`. Replaces the default key of the installation's default agent.
+If that agent has no default key, it creates the key `default` under
+`secret_name` and makes it the default of every agent it works with that has
+no default yet. Kept so older scripts still work; prefer the calls above.
 
 | Field | Type | Meaning |
 |---|---|---|

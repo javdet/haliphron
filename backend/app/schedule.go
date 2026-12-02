@@ -386,7 +386,7 @@ func (s *Service) validateSchedule(ctx context.Context, in ScheduleInput) (CronS
 
 	// Admission's own rules, run now rather than at the first fire. The run
 	// identifier prepare mints is thrown away; nothing is written.
-	if _, _, err := s.prepare(ctx, in.Run); err != nil {
+	if _, err := s.prepare(ctx, in.Run); err != nil {
 		var invalid *run.InvalidRequestError
 		if errors.As(err, &invalid) {
 			return CronSchedule{}, nil, &run.InvalidRequestError{

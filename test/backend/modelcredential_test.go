@@ -29,8 +29,9 @@ func TestTheModelCredentialSaysWhatItIsAndNeverWhatItHolds(t *testing.T) {
 	}
 
 	const oauth = "sk-ant-oat01-a-subscription-token-for-this-test"
-	if status := h.call(t, admin, http.MethodPut, "/api/v1/model-credential",
-		map[string]any{"type": "oauth_token", "value": oauth + "\n"}, &got); status != http.StatusOK {
+	if status := h.call(t, admin, http.MethodPut, "/api/v1/model-credentials/subscription",
+		map[string]any{"type": "oauth_token", "value": oauth + "\n", "agents": []string{"claude-code"}},
+		&got); status != http.StatusOK {
 		t.Fatalf("put: status %d", status)
 	}
 	if got["type"] != "oauth_token" || got["kind"] != "managed" {
@@ -40,9 +41,17 @@ func TestTheModelCredentialSaysWhatItIsAndNeverWhatItHolds(t *testing.T) {
 	if contains(string(raw), oauth) {
 		t.Fatal("the credential's value came back from the API")
 	}
+	var list map[string]any
+	if status := h.call(t, reader, http.MethodGet, "/api/v1/model-credentials", nil, &list); status != http.StatusOK {
+		t.Fatalf("list: status %d", status)
+	}
+	raw, _ = json.Marshal(list)
+	if contains(string(raw), oauth) || contains(string(raw), "sk-test-model-key") {
+		t.Fatal("a credential's value came back from the list")
+	}
 
-	// Stored trimmed, under the configured name, so the lease path reads it.
-	value, err := h.Store.ResolveSecret(context.Background(), "llm-api-key")
+	// Stored trimmed, so the lease path reads it as it was meant.
+	value, _, err := h.Store.ResolveModelCredential(context.Background(), "subscription")
 	if err != nil || string(value) != oauth {
 		t.Errorf("stored %q (%v), want the token without its newline", value, err)
 	}

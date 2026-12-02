@@ -35,6 +35,7 @@ Every field is optional.
 | `systemPrompt` | string | **appended** to the agent's system prompt, never substituted; at most 32 KiB; see below |
 | `env` | array of [EnvVar](#envvar) | the container's environment, and the agent's too unless the name is reserved; see below |
 | `secretEnv` | array of [SecretEnvVar](#secretenv) | variables in the agent's environment whose values are managed secrets; see below |
+| `modelCredential` | string | the name of the model key the role's runs use instead of their agent's default; see [below](#modelcredential) |
 | `resources` | [Resources](#resources) | |
 | `mcpServers` | array of [MCPServer](#mcpserver) | |
 | `nodeSelector` | object of string to string | replaces the installation default outright |
@@ -336,6 +337,25 @@ send the model key to a host of its choosing. In `secretEnv` a reserved name is
 refused when the role is saved; the pod refuses one too, with exit 30
 `MalformedSecret`, if it arrives anyway. The list is `AgentEnvName` in
 [`api/run/v1/agentenv.go`](../../api/run/v1/agentenv.go).
+
+## `modelCredential`
+
+The name of a stored model key (**Secrets → Model keys**). Runs under the role
+use this key instead of the default key of their agent.
+
+```json
+"agent": "claude-code",
+"modelCredential": "team-a"
+```
+
+- A role that sets `modelCredential` must also set `agent`, because a key works
+  with some agents only.
+- The key must list the role's agent. Otherwise the role is refused with `422`.
+- If a run asks for a different agent than the role's, and the key does not
+  list that agent, the run is refused with `422`.
+- The key is chosen when the run is accepted and saved on the run. Editing the
+  role later does not change the key of a run that is already waiting.
+- A run cannot choose its key itself; only a role can.
 
 ## `environments`
 

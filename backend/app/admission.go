@@ -131,28 +131,38 @@ type submitLinks struct {
 	chatAlert *store.ChatAlertReply
 }
 
+// prepared is a request that passed admission's rules: its id, its spec, and
+// the model key it will run with.
+type prepared struct {
+	id   runv1.ULID
+	spec runv1.RenderedRunSpec
+	// modelCredential is empty when neither the role nor the agent's default
+	// gives one.
+	modelCredential string
+}
+
 // prepare applies admission's rules to a request and renders its spec,
 // writing nothing. It is the half of admission a schedule is checked against
 // when it is saved, so that a schedule which saves is one whose fires admit.
-func (s *Service) prepare(ctx context.Context, req run.SubmitRequest) (runv1.ULID, runv1.RenderedRunSpec, error) {
+func (s *Service) prepare(ctx context.Context, req run.SubmitRequest) (prepared, error) {
 	var role *run.Role
 	if req.Role != "" {
 		stored, err := s.store.RoleByName(ctx, req.Role)
 		if err != nil {
 			if errors.Is(err, store.ErrNotFound) {
-				return "", runv1.RenderedRunSpec{}, &run.InvalidRequestError{
+				return prepared{}, &run.InvalidRequestError{
 					Field: "role", Detail: fmt.Sprintf("no role named %q", req.Role)}
 			}
-			return "", runv1.RenderedRunSpec{}, err
+			return prepared{}, err
 		}
 		if role, err = parseRole(stored); err != nil {
-			return "", runv1.RenderedRunSpec{}, err
+			return prepared{}, err
 		}
 	}
 
 	id, err := run.NewULID(s.now())
 	if err != nil {
-		return "", runv1.RenderedRunSpec{}, err
+		return prepared{}, err
 	}
 
 	// Read only for a request that names extra repositories: every other
@@ -161,14 +171,21 @@ func (s *Service) prepare(ctx context.Context, req run.SubmitRequest) (runv1.ULI
 	def := s.defaults
 	if len(req.ExtraRepos) > 0 {
 		if def, err = s.admissionDefaults(ctx); err != nil {
-			return "", runv1.RenderedRunSpec{}, err
+			return prepared{}, err
 		}
 	}
 	spec, err := run.Render(id, req, role, def)
 	if err != nil {
-		return "", runv1.RenderedRunSpec{}, err
+		return prepared{}, err
 	}
-	return id, spec, nil
+
+	// After rendering, because the agent is the rendered one: the request's,
+	// the role's or the installation's.
+	credential, err := s.chooseModelCredential(ctx, role, spec.Agent)
+	if err != nil {
+		return prepared{}, err
+	}
+	return prepared{id: id, spec: spec, modelCredential: credential}, nil
 }
 
 // submit admits one run, with whatever it answers to linked in its own insert.
@@ -188,10 +205,11 @@ func (s *Service) submit(ctx context.Context, req run.SubmitRequest, links submi
 		}
 	}
 
-	id, spec, err := s.prepare(ctx, req)
+	p, err := s.prepare(ctx, req)
 	if err != nil {
 		return Submitted{}, err
 	}
+	id, spec := p.id, p.spec
 
 	// The digest is over the bytes as admitted, and it is the only thing about
 	// the prompt that travels in the spec. The pod checks the value it is given
@@ -221,30 +239,31 @@ func (s *Service) submit(ctx context.Context, req run.SubmitRequest, links submi
 	}
 
 	if err := s.store.InsertRun(ctx, store.NewRun{
-		ID:             id,
-		ParentRunID:    req.ParentRunID,
-		Depth:          req.Depth,
-		CreatedBy:      req.CreatedBy,
-		CreatedVia:     req.CreatedVia,
-		Priority:       req.Priority,
-		Spec:           encoded,
-		Prompt:         req.Prompt,
-		PromptSHA256:   digest[:],
-		Agent:          spec.Agent,
-		Model:          spec.Model,
-		Role:           req.Role,
-		RepoURL:        spec.Repo.URL,
-		RepoProvider:   spec.Repo.Provider,
-		BaseBranch:     spec.Repo.BaseBranch,
-		TargetBranch:   spec.Repo.TargetBranch,
-		TimeoutSeconds: spec.Runtime.TimeoutSeconds,
-		MaxCostUSD:     req.MaxCostUSD,
-		ClusterID:      cluster,
-		MaxChildren:    s.defaults.ChildLimit(),
-		ChatTrigger:    chat,
-		ScheduleID:     links.schedule,
-		ScheduleFire:   links.fire,
-		DeferredID:     links.deferred,
+		ID:              id,
+		ParentRunID:     req.ParentRunID,
+		Depth:           req.Depth,
+		CreatedBy:       req.CreatedBy,
+		CreatedVia:      req.CreatedVia,
+		Priority:        req.Priority,
+		Spec:            encoded,
+		Prompt:          req.Prompt,
+		PromptSHA256:    digest[:],
+		Agent:           spec.Agent,
+		Model:           spec.Model,
+		Role:            req.Role,
+		RepoURL:         spec.Repo.URL,
+		RepoProvider:    spec.Repo.Provider,
+		BaseBranch:      spec.Repo.BaseBranch,
+		TargetBranch:    spec.Repo.TargetBranch,
+		TimeoutSeconds:  spec.Runtime.TimeoutSeconds,
+		MaxCostUSD:      req.MaxCostUSD,
+		ModelCredential: p.modelCredential,
+		ClusterID:       cluster,
+		MaxChildren:     s.defaults.ChildLimit(),
+		ChatTrigger:     chat,
+		ScheduleID:      links.schedule,
+		ScheduleFire:    links.fire,
+		DeferredID:      links.deferred,
 
 		AlertReceiverID: links.alertReceiver,
 		AlertFire:       links.alert,
@@ -276,6 +295,7 @@ func (s *Service) submit(ctx context.Context, req run.SubmitRequest, links submi
 			"repo": spec.Repo.URL, "extra_repos": len(spec.ExtraRepos), "via": req.CreatedVia, "parent": string(req.ParentRunID),
 			"schedule": string(links.schedule), "deferred": string(links.deferred),
 			"alert_receiver": string(links.alertReceiver), "inputs": len(inputs),
+			"model_credential": p.modelCredential,
 		},
 	}); err != nil {
 		return Submitted{}, err

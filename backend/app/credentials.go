@@ -11,12 +11,10 @@ import (
 	"github.com/automagicops/haliphron/backend/store"
 )
 
-// The model credential is one stored secret, named by Limits.LLMAPIKeySecret,
-// that every lease resolves into the pod's llm-api-key. It gets a use case of
-// its own rather than being one row among the others because it is the one
-// every run needs: without it every run fails in the pod's validate phase, and
-// a generic secrets table does not tell an operator that, or what the name has
-// to be.
+// The single model credential of the API before keys had names: GET and PUT
+// /model-credential. It is now the default key of the installation's default
+// agent, and the two calls are kept so scripts written against them still work.
+// Everything else is in modelcredentials.go.
 
 // Model credential types, as the public API spells them.
 const (
@@ -29,36 +27,34 @@ const (
 	ModelCredentialOAuthToken = "oauth_token"
 )
 
-// ModelCredential is the state of the installation's model credential, value
+// ModelCredential is the state of the default agent's default key, value
 // excluded.
 type ModelCredential struct {
-	// SecretName is the stored secret leases read. Empty when the deployment
-	// configured none, in which case no lease carries a model key.
+	// Name is the credential's name. Empty when the default agent has no
+	// default key.
+	Name string
+	// SecretName is the stored secret the key's value is in. When there is no
+	// key, it is the secret HALIPHRON_LLM_SECRET names, which is adopted as
+	// the first key once it is stored.
 	SecretName string
 	Configured bool
 	// Kind is managed or referenced.
 	Kind string
 	// Type is ModelCredentialAPIKey or ModelCredentialOAuthToken, derived from
-	// the value. Empty when the value is not here to look at: a reference, or
-	// a managed secret this process cannot decrypt.
+	// the value. Empty when the value is not here to look at.
 	Type string
 	Ref  string
 	// BaseURL is the gateway the credential belongs to, in the form
-	// runv1.NormalizeModelEndpoint gives it. Empty when the CLIs talk to their
-	// own provider.
+	// runv1.NormalizeModelEndpoint gives it.
 	BaseURL   string
 	UpdatedAt *time.Time
-	// Problem is why a stored credential will not reach a pod, in words an
-	// operator can act on. Empty when leases will carry it.
+	// Problem is why the key will not reach a pod, in words an operator can
+	// act on. Empty when leases will carry it.
 	Problem string
 }
 
-// ModelCredentialRequest sets the credential. Exactly one of Value and Ref.
-//
-// BaseURL is optional, and it is set together with the key and never on its
-// own: a request that leaves it empty clears the stored one. The endpoint is
-// half of the credential, and a key replaced without restating it must not go
-// to wherever the previous key went.
+// ModelCredentialRequest sets the key. Exactly one of Value and Ref. BaseURL
+// is set together with the key, and a request that leaves it empty clears it.
 type ModelCredentialRequest struct {
 	Type    string
 	Value   string
@@ -66,104 +62,106 @@ type ModelCredentialRequest struct {
 	BaseURL string
 }
 
-// ModelCredential reports the credential without resolving anything outside
-// this process.
+// ModelCredential reports the default agent's default key.
 func (s *Service) ModelCredential(ctx context.Context) (ModelCredential, error) {
-	out := ModelCredential{SecretName: s.limits.LLMAPIKeySecret}
-	if out.SecretName == "" {
-		out.Problem = "the deployment names no model credential secret (HALIPHRON_LLM_SECRET is empty), " +
-			"so no run receives a model key"
-		return out, nil
+	if err := s.adoptModelCredential(ctx); err != nil {
+		return ModelCredential{}, err
 	}
-
-	secrets, err := s.store.ListSecrets(ctx)
+	defaults, err := s.store.ModelCredentialDefaults(ctx)
 	if err != nil {
 		return ModelCredential{}, err
 	}
-	for _, secret := range secrets {
-		if secret.Name != out.SecretName {
-			continue
+	name := defaults[s.defaults.Agent]
+	if name == "" {
+		out := ModelCredential{SecretName: s.limits.LLMAPIKeySecret}
+		if out.SecretName == "" && len(defaults) == 0 {
+			out.Problem = "no model credential is stored, and the deployment names no secret to adopt " +
+				"(HALIPHRON_LLM_SECRET is empty), so no run receives a model key"
 		}
-		out.Configured = true
-		out.Kind, out.Ref, out.BaseURL = secret.Kind, secret.RefURI, secret.Endpoint
-		out.UpdatedAt = &secret.UpdatedAt
-	}
-	if !out.Configured {
 		return out, nil
 	}
 
-	// The value is decrypted to classify it, and only the class leaves. The
-	// lease path decrypts the same row with the same call, so a credential
-	// this reports as healthy is one a lease can resolve.
-	value, err := s.store.ResolveSecret(ctx, out.SecretName)
-	switch {
-	case err == nil:
-		out.Type = modelCredentialType(string(value))
-	case errors.Is(err, store.ErrSecretNotManaged):
-		out.Problem = "the credential is a reference, and the backend does not resolve references; " +
-			"leases cannot carry it. Store the value here instead"
-	case errors.Is(err, store.ErrNoKEK):
-		out.Problem = "no key encryption key is configured, so the stored value cannot be decrypted"
-	default:
-		// A KEK mismatch or a corrupt row. The message names the key ids,
-		// which is what the operator needs, and never the value.
-		out.Problem = err.Error()
+	cred, err := s.store.ModelCredentialByName(ctx, name)
+	if err != nil {
+		return ModelCredential{}, err
 	}
-	return out, nil
+	info := s.inspectModelCredential(ctx, cred)
+	updated := cred.UpdatedAt
+	return ModelCredential{
+		Name: cred.Name, SecretName: cred.SecretName, Configured: true,
+		Kind: cred.Kind, Type: info.Type, Ref: cred.RefURI, BaseURL: cred.Endpoint,
+		UpdatedAt: &updated, Problem: info.Problem,
+	}, nil
 }
 
-// PutModelCredential stores the credential under the configured name.
-//
-// The declared type is checked against the value. The pod tells the two apart
-// by prefix whatever is declared, so a mismatch is a paste into the wrong box —
-// an API key a subscription holder meant to replace, or the reverse — and
-// refusing it here is the difference between a message now and a 401 in a pod.
+// PutModelCredential replaces the default agent's default key. When that agent
+// has none, it creates the key AdoptedModelCredentialName under the secret
+// HALIPHRON_LLM_SECRET names, for every agent the key works with, and makes it
+// the default of each of them that has none.
 func (s *Service) PutModelCredential(ctx context.Context, req ModelCredentialRequest, by string) (ModelCredential, error) {
-	name := s.limits.LLMAPIKeySecret
-	if name == "" {
-		return ModelCredential{}, &run.InvalidRequestError{Field: "",
-			Detail: "the deployment names no model credential secret (HALIPHRON_LLM_SECRET is empty)"}
+	if err := s.adoptModelCredential(ctx); err != nil {
+		return ModelCredential{}, err
 	}
-	if req.Type != ModelCredentialAPIKey && req.Type != ModelCredentialOAuthToken {
-		return ModelCredential{}, &run.InvalidRequestError{Field: "type",
-			Detail: "type is " + ModelCredentialAPIKey + " or " + ModelCredentialOAuthToken}
-	}
-
-	baseURL, err := runv1.NormalizeModelEndpoint(req.BaseURL)
-	if err != nil {
-		return ModelCredential{}, &run.InvalidRequestError{Field: "base_url", Detail: err.Error()}
-	}
-	if baseURL != "" && req.Type == ModelCredentialOAuthToken {
-		// A subscription token is good at Anthropic and nowhere else. Sent to
-		// a gateway it is a 401 at best, and at worst the token handed to
-		// whoever runs the gateway.
-		return ModelCredential{}, &run.InvalidRequestError{Field: "base_url",
-			Detail: "a Claude subscription OAuth token authenticates to Anthropic only and cannot be " +
-				"sent to a gateway; leave base_url empty, or store the gateway's API key as " + ModelCredentialAPIKey}
-	}
-
-	value, ref := strings.TrimSpace(req.Value), strings.TrimSpace(req.Ref)
-	switch {
-	case value != "" && ref != "":
-		return ModelCredential{}, &run.InvalidRequestError{Field: "value",
-			Detail: "a credential is either managed or referenced, not both"}
-	case value != "":
-		if got := modelCredentialType(value); got != req.Type {
-			return ModelCredential{}, &run.InvalidRequestError{Field: "value",
-				Detail: mismatchDetail(req.Type)}
-		}
-		if _, err := s.store.PutManagedSecret(ctx, name, []byte(value), baseURL, by); err != nil {
-			return ModelCredential{}, err
-		}
-	case ref != "":
-		// A reference cannot be checked against its type; the pod classifies
-		// whatever arrives.
-		if _, err := s.store.PutReferencedSecret(ctx, name, ref, baseURL, by); err != nil {
-			return ModelCredential{}, err
-		}
-	default:
+	if strings.TrimSpace(req.Value) == "" && strings.TrimSpace(req.Ref) == "" {
+		// The named API keeps the value when neither is sent; this one never
+		// did, and a script that sends nothing is a mistake.
 		return ModelCredential{}, &run.InvalidRequestError{Field: "value",
 			Detail: "either value or ref is required"}
+	}
+	defaults, err := s.store.ModelCredentialDefaults(ctx)
+	if err != nil {
+		return ModelCredential{}, err
+	}
+
+	// A subscription token is for claude-code only; any other key is for
+	// every agent, as the single key was.
+	agents := runv1.AgentTypes
+	if req.Type == ModelCredentialOAuthToken {
+		agents = []runv1.AgentType{runv1.AgentClaudeCode}
+	}
+
+	name := defaults[s.defaults.Agent]
+	if name == "" {
+		name = AdoptedModelCredentialName
+	}
+	existing, err := s.store.ModelCredentialByName(ctx, name)
+	switch {
+	case err == nil:
+		if req.Type != ModelCredentialOAuthToken {
+			agents = existing.Agents
+		}
+	case errors.Is(err, store.ErrNotFound):
+		if s.limits.LLMAPIKeySecret == "" {
+			return ModelCredential{}, &run.InvalidRequestError{Field: "",
+				Detail: "the deployment names no model credential secret (HALIPHRON_LLM_SECRET is empty); " +
+					"store a named key under /api/v1/model-credentials instead"}
+		}
+	default:
+		return ModelCredential{}, err
+	}
+
+	w, err := s.modelCredentialWrite(ctx, name, NamedModelCredentialRequest{
+		Type: req.Type, Value: req.Value, Ref: req.Ref, BaseURL: req.BaseURL,
+		Agents: agents, Description: existing.Description,
+	}, by)
+	if err != nil {
+		return ModelCredential{}, err
+	}
+	if existing.Name == "" {
+		// A new key is stored under the name the deployment configured,
+		// which is where a key stored before this API would have been.
+		w.SecretName = s.limits.LLMAPIKeySecret
+	}
+	if _, err := s.store.PutModelCredential(ctx, w); err != nil {
+		return ModelCredential{}, modelCredentialError(err)
+	}
+	for _, agent := range w.Agents {
+		if defaults[agent] != "" {
+			continue
+		}
+		if err := s.store.SetModelCredentialDefault(ctx, agent, name, by); err != nil {
+			return ModelCredential{}, modelCredentialError(err)
+		}
 	}
 	return s.ModelCredential(ctx)
 }

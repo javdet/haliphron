@@ -183,6 +183,19 @@ These are the fallback layer of the entrypoint's role resolution chain. A
 repository that carries its own equivalents wins over them, so a role can set
 house defaults without overriding a team that has decided otherwise.
 
+## Give the role its own model key
+
+By default a role's runs use the default model key of their agent. To use
+another stored key, name it, and name the agent too:
+
+```json
+{"agent": "claude-code", "modelCredential": "team-a"}
+```
+
+The key must be one made for that agent (see [Use several model
+keys](provide-run-credentials.md#use-several-model-keys)). In the role form,
+the **Model key** list shows only those keys.
+
 ## Pin a role to particular clusters
 
 ```sh

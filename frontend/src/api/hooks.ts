@@ -34,8 +34,12 @@ import {
   type Lock,
   type LogPage,
   type MarketplaceInspection,
+  type AgentType,
   type ModelCredential,
+  type ModelCredentials,
+  type ModelCredentialStats,
   type ModelCredentialType,
+  type NamedModelCredential,
   type Role,
   type Run,
   type RunLimits,
@@ -82,6 +86,8 @@ export const keys = {
   tokens: (filter?: TokenFilter) => (filter ? (['tokens', filter] as const) : (['tokens'] as const)),
   secrets: () => ['secrets'] as const,
   modelCredential: () => ['model-credential'] as const,
+  modelCredentials: () => ['model-credentials'] as const,
+  modelCredentialStats: (since: string | null) => ['stats', 'model-credentials', since ?? 'all'] as const,
   gitCredential: () => ['git-credential'] as const,
   runRetention: () => ['run-retention'] as const,
   tokenRetention: () => ['token-retention'] as const,
@@ -542,6 +548,16 @@ export function useRunStats(since: string | null) {
   })
 }
 
+/** Runs and spend per model key. */
+export function useModelCredentialStats(since: string | null) {
+  return useQuery({
+    queryKey: keys.modelCredentialStats(since),
+    queryFn: ({ signal }) =>
+      request<ModelCredentialStats>('/stats/model-credentials', { signal, query: since ? { since } : undefined }),
+    refetchInterval: 15000,
+  })
+}
+
 export function useRevokeCluster() {
   const qc = useQueryClient()
   return useMutation({
@@ -679,6 +695,7 @@ export function usePutSecret() {
       void qc.invalidateQueries({ queryKey: keys.secrets() })
       // The generic dialog can write the model credential's or a git token's row too.
       void qc.invalidateQueries({ queryKey: keys.modelCredential() })
+      void qc.invalidateQueries({ queryKey: keys.modelCredentials() })
       void qc.invalidateQueries({ queryKey: keys.gitCredential() })
     },
   })
@@ -696,30 +713,61 @@ export function useModelCredential() {
   })
 }
 
-export function usePutModelCredential() {
+/** Every named model key, and each agent's default. */
+export function useModelCredentials() {
+  return useQuery({
+    queryKey: keys.modelCredentials(),
+    queryFn: ({ signal }) => request<ModelCredentials>('/model-credentials', { signal }),
+    staleTime: 60_000,
+  })
+}
+
+/** Everything a change to the keys can change. */
+function invalidateModelCredentials(qc: ReturnType<typeof useQueryClient>) {
+  void qc.invalidateQueries({ queryKey: keys.modelCredentials() })
+  void qc.invalidateQueries({ queryKey: keys.modelCredential() })
+  void qc.invalidateQueries({ queryKey: keys.secrets() })
+}
+
+export interface PutNamedModelCredential {
+  name: string
+  agents: AgentType[]
+  description?: string
+  /** Leave value and ref out to change only the agents and the description. */
+  type?: ModelCredentialType
+  value?: string
+  ref?: string
+  base_url?: string
+}
+
+export function usePutNamedModelCredential() {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: ({
-      type,
-      value,
-      ref,
-      base_url,
-    }: {
-      type: ModelCredentialType
-      value?: string
-      ref?: string
-      base_url?: string
-    }) =>
-      request<ModelCredential>('/model-credential', {
-        method: 'PUT',
-        // base_url is sent with the key or not at all: the backend clears a
-        // stored endpoint that a replacement does not restate.
-        body: { type, ...(value ? { value } : { ref }), ...(base_url ? { base_url } : {}) },
+    mutationFn: ({ name, ...body }: PutNamedModelCredential) =>
+      request<NamedModelCredential>(`/model-credentials/${encodeURIComponent(name)}`, { method: 'PUT', body }),
+    onSuccess: () => invalidateModelCredentials(qc),
+  })
+}
+
+export function useDeleteModelCredential() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (name: string) =>
+      request<void>(`/model-credentials/${encodeURIComponent(name)}`, { method: 'DELETE' }),
+    onSuccess: () => invalidateModelCredentials(qc),
+  })
+}
+
+/** Sets an agent's default key, or clears it when credential is null. */
+export function useSetModelCredentialDefault() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ agent, credential }: { agent: AgentType; credential: string | null }) =>
+      request<void>(`/model-credential-defaults/${encodeURIComponent(agent)}`, {
+        method: credential ? 'PUT' : 'DELETE',
+        ...(credential ? { body: { credential } } : {}),
       }),
-    onSuccess: (cred) => {
-      qc.setQueryData(keys.modelCredential(), cred)
-      void qc.invalidateQueries({ queryKey: keys.secrets() })
-    },
+    onSuccess: () => invalidateModelCredentials(qc),
   })
 }
 

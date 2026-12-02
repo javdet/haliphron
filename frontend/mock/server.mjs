@@ -189,10 +189,33 @@ const clusters = [
 return { runs, attempts, LOG, roles, clusters }
 }
 
-// The one piece of state the mock keeps: whether the model credential has been
-// set, so the warning banner can be seen to appear and go away. It starts unset
-// because that is the state a fresh installation is in.
-let modelCredential = { secret_name: 'llm-api-key', configured: false }
+// The model keys and each agent's default. Kept as state so the Secrets page
+// can add, change and delete keys. It starts with one OpenRouter key for every
+// agent and one claude-code key that a role uses.
+const AGENTS = ['claude-code', 'codex', 'opencode']
+let modelKeys = [
+  { name: 'default', description: 'OpenRouter, shared', agents: [...AGENTS], secret_name: 'llm-api-key',
+    kind: 'managed', type: 'api_key', base_url: 'https://openrouter.ai/api', created_by: 'system', updated_at: iso(30 * 86400000) },
+  { name: 'team-a', description: "Team A's Anthropic account", agents: ['claude-code'], secret_name: 'model-credential-team-a',
+    kind: 'managed', type: 'api_key', created_by: 'maria', updated_at: iso(3 * 86400000) },
+]
+let modelDefaults = { 'claude-code': 'default', codex: 'default', opencode: 'default' }
+const modelKeyRoles = { 'team-a': ['reviewer'] }
+
+const modelKeyView = (k) => ({
+  ...k,
+  default_for: AGENTS.filter((a) => modelDefaults[a] === k.name),
+  roles: modelKeyRoles[k.name] ?? [],
+})
+
+// The legacy single key: the default agent's default.
+const modelCredential = () => {
+  const key = modelKeys.find((k) => k.name === modelDefaults['claude-code'])
+  return key
+    ? { name: key.name, secret_name: key.secret_name, configured: true, kind: key.kind, type: key.type,
+        base_url: key.base_url, updated_at: key.updated_at }
+    : { secret_name: 'llm-api-key', configured: false }
+}
 
 // Never saved, so the page opens on the defaults a new installation sees.
 let mattermost = {
@@ -688,14 +711,71 @@ const routes = [
   }],
   ['DELETE', /^\/api\/v1\/tokens\/([^/]+)$/, () => ({})],
   ['POST', /^\/api\/v1\/tokens\/([^/]+)\/remove$/, () => ({})],
-  ['GET', /^\/api\/v1\/model-credential$/, () => modelCredential],
-  ['PUT', /^\/api\/v1\/model-credential$/, () => {
-    // The body is not read here; the type is the one the fixture shows.
-    modelCredential = {
-      secret_name: 'llm-api-key', configured: true, kind: 'managed', type: 'oauth_token', updated_at: iso(0),
+  ['GET', /^\/api\/v1\/model-credential$/, () => modelCredential()],
+  ['GET', /^\/api\/v1\/model-credentials$/, () => ({
+    credentials: modelKeys.map(modelKeyView),
+    defaults: Object.fromEntries(Object.entries(modelDefaults).filter(([, v]) => v)),
+  })],
+  ['PUT', /^\/api\/v1\/model-credentials\/([^/]+)$/, (m, _url, _fx, payload) => {
+    const name = decodeURIComponent(m[1])
+    const agents = AGENTS.filter((a) => payload?.agents?.includes(a))
+    if (agents.length === 0) return invalid('agents', 'name at least one agent the key is for')
+    const existing = modelKeys.find((k) => k.name === name)
+    const setsKey = !!(payload?.value || payload?.ref)
+    if (!existing && !setsKey) return invalid('value', 'either value or ref is required for a new credential')
+    const type = setsKey ? payload.type : existing.type
+    if (type === 'oauth_token' && agents.some((a) => a !== 'claude-code')) {
+      return invalid('agents', 'a Claude subscription OAuth token works with claude-code only')
     }
-    return modelCredential
+    const dropped = AGENTS.filter((a) => modelDefaults[a] === name && !agents.includes(a))
+    if (dropped.length) {
+      return { status: 409, error: { code: 'credential_in_use',
+        message: `model credential "${name}" is in use: it is the default key for ${dropped.join(', ')}` } }
+    }
+    const key = {
+      ...(existing ?? { name, secret_name: `model-credential-${name}`, created_by: 'maria-admin' }),
+      agents, description: payload?.description ?? '', updated_at: iso(0),
+      ...(setsKey ? { type, kind: payload.value ? 'managed' : 'referenced', ref: payload.ref, base_url: payload.base_url } : {}),
+    }
+    modelKeys = existing ? modelKeys.map((k) => (k.name === name ? key : k)) : [...modelKeys, key]
+    return modelKeyView(key)
   }],
+  ['DELETE', /^\/api\/v1\/model-credentials\/([^/]+)$/, (m) => {
+    const name = decodeURIComponent(m[1])
+    if (!modelKeys.some((k) => k.name === name)) return 404
+    const defaults = AGENTS.filter((a) => modelDefaults[a] === name)
+    const roles = modelKeyRoles[name] ?? []
+    if (defaults.length || roles.length) {
+      const parts = [
+        ...(defaults.length ? [`it is the default key for ${defaults.join(', ')}`] : []),
+        ...(roles.length ? [`roles use it: ${roles.join(', ')}`] : []),
+      ]
+      return { status: 409, error: { code: 'credential_in_use', message: `model credential "${name}" is in use: ${parts.join('; ')}` } }
+    }
+    modelKeys = modelKeys.filter((k) => k.name !== name)
+    return {}
+  }],
+  ['PUT', /^\/api\/v1\/model-credential-defaults\/([^/]+)$/, (m, _url, _fx, payload) => {
+    const agent = decodeURIComponent(m[1])
+    const key = modelKeys.find((k) => k.name === payload?.credential)
+    if (!key) return invalid('credential', `no model credential named "${payload?.credential}"`)
+    if (!key.agents.includes(agent)) return invalid('agent', `model credential "${key.name}" is not for ${agent}`)
+    modelDefaults = { ...modelDefaults, [agent]: key.name }
+    return {}
+  }],
+  ['DELETE', /^\/api\/v1\/model-credential-defaults\/([^/]+)$/, (m) => {
+    modelDefaults = { ...modelDefaults, [decodeURIComponent(m[1])]: undefined }
+    return {}
+  }],
+  ['GET', /^\/api\/v1\/stats\/model-credentials$/, () => ({
+    since: null,
+    credentials: [
+      { credential: 'default', runs: 42, cost_usd: '18.420000', input_tokens: 5_400_000, output_tokens: 610_000,
+        cache_read_tokens: 12_000_000, cache_write_tokens: 900_000 },
+      { credential: 'team-a', runs: 7, cost_usd: '3.150000', input_tokens: 820_000, output_tokens: 95_000,
+        cache_read_tokens: 1_400_000, cache_write_tokens: 120_000 },
+    ],
+  })],
   ['GET', /^\/api\/v1\/run-retention$/, () => runRetention],
   ['PUT', /^\/api\/v1\/run-retention$/, (_m, _url, _fx, payload) => {
     const seconds = payload?.failed_retention_seconds
@@ -748,9 +828,7 @@ const routes = [
   }],
   ['GET', /^\/api\/v1\/secrets$/, () => ({
     secrets: [
-      ...(modelCredential.configured
-        ? [{ name: 'llm-api-key', kind: 'managed', updated_at: modelCredential.updated_at }]
-        : []),
+      ...modelKeys.map((k) => ({ name: k.secret_name, kind: k.kind, ref: k.ref, updated_at: k.updated_at })),
       ...gitTokens
         .filter((t) => t.configured)
         .map((t) => ({ name: t.secret_name, kind: 'managed', updated_at: t.updated_at })),
