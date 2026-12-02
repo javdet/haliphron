@@ -50,6 +50,11 @@ type NewRun struct {
 	TimeoutSeconds int32
 	MaxCostUSD     runv1.MoneyUSD
 
+	// ModelCredential is the model key admission chose for the run, empty when
+	// it found none. Fixed here, so the key a run is leased with does not
+	// change when its role is edited while it waits.
+	ModelCredential string
+
 	// ClusterID is placement's answer, if there was one at admission. A run
 	// admitted while no cluster is eligible waits unassigned rather than being
 	// refused: clusters come and go, and a request that fails because a
@@ -222,9 +227,9 @@ func insertRun(ctx context.Context, tx *sql.Tx, r NewRun) error {
 		                  spec, prompt, prompt_sha256, agent, model, role_name,
 		                  repo_url, repo_provider, base_branch, target_branch,
 		                  timeout_seconds, max_cost_usd, cluster_id, schedule_id, alert_receiver_id,
-		                  status, lineage)
+		                  model_credential, status, lineage)
 		VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10, $11, $12,
-		        $13, $14, $15, $16, $17, $18::numeric, $19, $20, $22, 'Queued',
+		        $13, $14, $15, $16, $17, $18::numeric, $19, $20, $22, $23, 'Queued',
 		        coalesce((SELECT (p.lineage::text[] || p.id::text)::ulid[]
 		                  FROM runs p WHERE p.id = $21), '{}'))`,
 		r.ID, nullString(string(r.ParentRunID)), r.Depth, r.CreatedBy, r.CreatedVia, r.Priority,
@@ -232,7 +237,7 @@ func insertRun(ctx context.Context, tx *sql.Tx, r NewRun) error {
 		nullString(r.RepoURL), string(provider), nullString(r.BaseBranch), nullString(r.TargetBranch),
 		r.TimeoutSeconds, nullString(string(r.MaxCostUSD)), nullString(string(r.ClusterID)),
 		nullString(string(r.ScheduleID)), nullString(string(r.ParentRunID)),
-		nullString(string(r.AlertReceiverID)))
+		nullString(string(r.AlertReceiverID)), nullString(r.ModelCredential))
 	if err != nil {
 		return fmt.Errorf("store: insert run %s: %w", r.ID, err)
 	}
@@ -264,6 +269,8 @@ type Run struct {
 	TargetBranch   string
 	TimeoutSeconds int32
 	MaxCostUSD     runv1.MoneyUSD
+	// ModelCredential is the model key the run was admitted with.
+	ModelCredential string
 
 	ClusterID     runv1.ULID
 	Epoch         int64
@@ -327,7 +334,7 @@ const runColumns = `
 	SELECT id, parent_run_id, depth, created_by, created_via, priority, schedule_id,
 	       alert_receiver_id, spec, prompt_sha256, agent, model, role_name,
 	       repo_url, repo_provider, base_branch, target_branch,
-	       timeout_seconds, max_cost_usd,
+	       timeout_seconds, max_cost_usd, model_credential,
 	       cluster_id, lease_epoch, attempt, ack_deadline, lease_deadline,
 	       status, status_reason, status_message, failure_class, exit_code, observed_phase,
 	       cancel_requested_at, cancel_reason,
@@ -836,6 +843,7 @@ func scanRun(row rowScanner) (Run, error) {
 		baseBranch sql.NullString
 		target     sql.NullString
 		maxCost    sql.NullString
+		modelCred  sql.NullString
 		cluster    sql.NullString
 		ackAt      sql.NullTime
 		leaseAt    sql.NullTime
@@ -860,7 +868,7 @@ func scanRun(row rowScanner) (Run, error) {
 	err := row.Scan(&r.ID, &parent, &r.Depth, &r.CreatedBy, &r.CreatedVia, &r.Priority, &schedule,
 		&alertRecv, &r.Spec, &r.PromptSHA256, &r.Agent, &r.Model, &role,
 		&repoURL, &r.RepoProvider, &baseBranch, &target,
-		&r.TimeoutSeconds, &maxCost,
+		&r.TimeoutSeconds, &maxCost, &modelCred,
 		&cluster, &r.Epoch, &r.Attempt, &ackAt, &leaseAt,
 		&r.Status, &reason, &message, &r.FailureClass, &exitCode, &phase,
 		&cancelAt, &cancelWhy,
@@ -883,6 +891,7 @@ func scanRun(row rowScanner) (Run, error) {
 	r.BaseBranch = baseBranch.String
 	r.TargetBranch = target.String
 	r.MaxCostUSD = runv1.MoneyUSD(maxCost.String)
+	r.ModelCredential = modelCred.String
 	r.ClusterID = runv1.ULID(cluster.String)
 	r.AckDeadline = timePtr(ackAt)
 	r.LeaseDeadline = timePtr(leaseAt)

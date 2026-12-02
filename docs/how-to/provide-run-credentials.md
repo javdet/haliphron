@@ -9,8 +9,9 @@ into a role, a prompt, or a Kubernetes Secret you manage.
 
 ## Set the model credential
 
-Every run needs one, so it has a place of its own: **Secrets → Model
-credential** in the UI, or its own endpoint. Choose what kind it is:
+Every run needs one, so it has a place of its own: **Secrets → Model keys** in
+the UI, or its own endpoint. To keep more than one key, see [Use several model
+keys](#use-several-model-keys). Choose what kind it is:
 
 | Type | What | Works for |
 |---|---|---|
@@ -97,6 +98,56 @@ A codex or opencode run with a subscription token fails in the `auth` phase
 with `CredentialMismatch`. Check that the plan's terms allow automated use before
 relying on it for more than trying Haliphron out.
 
+## Use several model keys
+
+You can store more than one key, for example one per team or one per
+provider. Each key has a name and a list of agents it works with.
+
+- Each agent (`claude-code`, `codex`, `opencode`) has one **default** key.
+  Its runs use that key.
+- A role can pick another key for its agent with
+  [`modelCredential`](../reference/role-spec.md#modelcredential).
+- A run itself cannot pick a key. Only a role can.
+
+In the UI: **Secrets → Model keys → Add key**. Choose the agents with the
+checkboxes, and pick each agent's default from the list above the table.
+
+With the API:
+
+```sh
+# A key for claude-code only
+curl -sX PUT https://haliphron.example.com/api/v1/model-credentials/team-a \
+  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"type":"api_key","value":"sk-ant-api03-...","agents":["claude-code"]}'
+
+# An OpenAI key, and make it the default for codex
+curl -sX PUT https://haliphron.example.com/api/v1/model-credentials/openai \
+  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"type":"api_key","value":"sk-proj-...","agents":["codex"]}'
+curl -sX PUT https://haliphron.example.com/api/v1/model-credential-defaults/codex \
+  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"credential":"openai"}'
+```
+
+Then point a role at a key:
+
+```json
+{"agent": "claude-code", "modelCredential": "team-a"}
+```
+
+The key is chosen when a run is accepted and saved on the run. The run page
+shows it, and **Statistics → Spend by model key** adds up runs and cost per
+key.
+
+A key cannot be deleted while it is an agent's default, a role uses it, or an
+unfinished run was accepted with it. The answer says which.
+
+If your installation had a single key before, it becomes the key `default`,
+for every agent and the default of each, and nothing changes for your runs.
+
 ## Store the git token
 
 Most runs need one: a private repository cannot be cloned without it, and no
@@ -131,15 +182,15 @@ credentials](manage-installation-credentials.md#supply-your-own-key-encryption-k
 ## Confirm they are there
 
 ```sh
-curl -s https://haliphron.example.com/api/v1/model-credential \
+curl -s https://haliphron.example.com/api/v1/model-credentials \
   -H "Authorization: Bearer $TOKEN"
 
 curl -s https://haliphron.example.com/api/v1/git-credential \
   -H "Authorization: Bearer $TOKEN"
 ```
 
-The first answers `configured`, `type`, and a `problem` when a stored
-credential cannot reach a pod — a missing key encryption key, or a reference
+The first lists every model key with its `type`, its agents, which agents it
+is the default for, and a `problem` when a stored key cannot reach a pod — a missing key encryption key, or a reference
 the backend does not resolve. The second lists `git-token`,
 `git-token-github` and `git-token-gitlab`, each with `configured` and, when it
 cannot reach a pod, a `problem`. A git token that is a reference is worse than

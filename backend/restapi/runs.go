@@ -126,6 +126,9 @@ type runResponse struct {
 	Agent string `json:"agent"`
 	Model string `json:"model"`
 	Role  string `json:"role,omitempty"`
+	// ModelCredential is the name of the model key the run was admitted with.
+	// Never its value.
+	ModelCredential string `json:"model_credential,omitempty"`
 
 	Repo         string `json:"repo,omitempty"`
 	BaseBranch   string `json:"base_branch,omitempty"`
@@ -239,6 +242,7 @@ func RunView(r store.Run) runResponse {
 		Agent:           string(r.Agent),
 		Model:           r.Model,
 		Role:            r.Role,
+		ModelCredential: r.ModelCredential,
 		Repo:            r.RepoURL,
 		BaseBranch:      r.BaseBranch,
 		TargetBranch:    r.TargetBranch,

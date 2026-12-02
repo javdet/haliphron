@@ -140,7 +140,7 @@ func (s *Service) ScheduleAgent(ctx context.Context, parent *store.Run, in Defer
 		CreatedBy:   "run:" + string(current.ID),
 		CreatedVia:  "agent",
 	}
-	if _, _, err := s.prepare(ctx, req); err != nil {
+	if _, err := s.prepare(ctx, req); err != nil {
 		return DeferredRun{}, err
 	}
 	template, err := json.Marshal(templateOf(req))

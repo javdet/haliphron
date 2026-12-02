@@ -76,6 +76,11 @@ type roleSpec struct {
 	// is the role's decision to hand the agent that credential; see
 	// SecretKeyAgentEnv for why it is an exception and what it may not name.
 	SecretEnv []run.SecretEnvVar `json:"secretEnv,omitempty"`
+
+	// ModelCredential names the model key the role's runs use, instead of the
+	// default key of their agent. A role that names one names its agent too,
+	// and the key must be one for that agent.
+	ModelCredential string `json:"modelCredential,omitempty"`
 }
 
 func parseRole(r store.Role) (*run.Role, error) {
@@ -112,6 +117,7 @@ func parseRole(r store.Role) (*run.Role, error) {
 		Plugins:         plugins,
 		SystemPrompt:    spec.SystemPrompt,
 		SecretEnv:       spec.SecretEnv,
+		ModelCredential: spec.ModelCredential,
 	}, nil
 }
 
@@ -215,6 +221,9 @@ func (s *Service) PutRole(ctx context.Context, name string, spec json.RawMessage
 		return store.Role{}, err
 	}
 	if err := validateSecretEnv(parsed.SecretEnv); err != nil {
+		return store.Role{}, err
+	}
+	if err := s.validateRoleModelCredential(ctx, parsed); err != nil {
 		return store.Role{}, err
 	}
 	for i, v := range parsed.SecretEnv {

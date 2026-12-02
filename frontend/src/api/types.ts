@@ -51,6 +51,8 @@ export interface Run {
   agent: AgentType | string
   model: string
   role?: string
+  /** The name of the model key the run was admitted with. Never its value. */
+  model_credential?: string
 
   repo?: string
   base_branch?: string
@@ -457,6 +459,11 @@ export interface RoleSpec {
    * secrets — the credential a plugin's MCP server expands from ${NAME}.
    */
   secretEnv?: { name: string; secret: string }[]
+  /**
+   * The model key the role's runs use instead of their agent's default. The
+   * key must be one for the role's agent, so a role that sets it sets agent too.
+   */
+  modelCredential?: string
   mcpServers?: McpServer[]
 
   toolPolicy?: ToolPolicy
@@ -533,6 +540,23 @@ export interface RunStats {
   clusters: ClusterRunStats[]
 }
 
+/** Runs and spend of the runs admitted with one model key. */
+export interface ModelCredentialStatsEntry {
+  /** Null for runs admitted with no key. */
+  credential: string | null
+  runs: number
+  cost_usd: string
+  input_tokens: number
+  output_tokens: number
+  cache_read_tokens: number
+  cache_write_tokens: number
+}
+
+export interface ModelCredentialStats {
+  since: string | null
+  credentials: ModelCredentialStatsEntry[]
+}
+
 export interface BootstrapToken {
   token_id: string
   name: string
@@ -596,8 +620,38 @@ export interface Secret {
  */
 export type ModelCredentialType = 'api_key' | 'oauth_token'
 
-/** The installation's model credential, without its value. */
+/** One named model key, without its value. */
+export interface NamedModelCredential {
+  name: string
+  description?: string
+  /** The agents the key may be used with. */
+  agents: AgentType[]
+  /** The agents whose runs get this key when their role names none. */
+  default_for: AgentType[]
+  /** The roles that use this key. */
+  roles: string[]
+  secret_name: string
+  kind: 'managed' | 'referenced'
+  /** Absent when the value is not there to classify: a reference, or undecryptable. */
+  type?: ModelCredentialType
+  ref?: string
+  base_url?: string
+  /** Why the key will not reach a pod. */
+  problem?: string
+  created_by: string
+  updated_at: string
+}
+
+export interface ModelCredentials {
+  credentials: NamedModelCredential[]
+  /** Each agent that has a default key, mapped to the key's name. */
+  defaults: Partial<Record<AgentType, string>>
+}
+
+/** The default key of the installation's default agent, without its value. */
 export interface ModelCredential {
+  /** The key's name. Absent when the default agent has no default key. */
+  name?: string
   /** The stored secret every lease reads the model key from. */
   secret_name: string
   configured: boolean

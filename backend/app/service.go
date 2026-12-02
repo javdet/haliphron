@@ -13,6 +13,7 @@ import (
 	"context"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	clusterv1 "github.com/automagicops/haliphron/api/cluster/v1"
@@ -46,6 +47,10 @@ type Service struct {
 	// chats is the running bot of each platform in this replica, which a
 	// receiver's chat channel is checked through when it is saved.
 	chats chatRegistry
+
+	// modelCredentialsAdopted is set once model credentials are known to
+	// exist, after which adoptModelCredential stops looking.
+	modelCredentialsAdopted atomic.Bool
 
 	now func() time.Time
 }

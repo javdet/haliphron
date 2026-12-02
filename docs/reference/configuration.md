@@ -161,7 +161,7 @@ in, which is capped at 1 MiB across all its keys together.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `HALIPHRON_LLM_SECRET` | `llm-api-key` | which stored secret carries the model key |
+| `HALIPHRON_LLM_SECRET` | `llm-api-key` | the stored secret an older installation kept its single model key in. It becomes the model key `default` the first time keys are read; after that, keys are managed under Secrets → Model keys |
 | `HALIPHRON_GIT_SECRET` | `git-token` | which stored secret carries the git credential; `<name>-github` and `<name>-gitlab` are tried first |
 | `HALIPHRON_MCP_ENDPOINT` | — | the MCP URL written into a pod's `mcp.json` |
 

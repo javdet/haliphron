@@ -250,6 +250,11 @@ type Role struct {
 	// ConfigMap and never appears in the CR.
 	SystemPrompt string
 
+	// ModelCredential names the model key the role's runs use instead of their
+	// agent's default. Material: only the backend reads it, at admission, and
+	// the key's value reaches the pod as llm-api-key like any other.
+	ModelCredential string
+
 	// SecretEnv are variables for the agent's own environment whose values are
 	// managed secrets, resolved at lease time into the SecretKeyAgentEnv key of
 	// the per-run Secret. Material: neither the names' values nor the secrets'

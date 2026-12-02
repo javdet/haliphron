@@ -78,6 +78,13 @@ func (s *Store) SetKEK(id string, key []byte) error {
 // had: a value replaced without restating its endpoint must not inherit one
 // that belonged to the credential it replaced.
 func (s *Store) PutManagedSecret(ctx context.Context, name string, value []byte, endpoint, by string) (Secret, error) {
+	return s.putManagedSecret(ctx, s.db, name, value, endpoint, by)
+}
+
+// putManagedSecret is PutManagedSecret on a connection or inside a
+// transaction, for a caller that writes the secret together with a row that
+// names it.
+func (s *Store) putManagedSecret(ctx context.Context, q queryer, name string, value []byte, endpoint, by string) (Secret, error) {
 	if len(s.kek) == 0 {
 		return Secret{}, ErrNoKEK
 	}
@@ -96,7 +103,7 @@ func (s *Store) PutManagedSecret(ctx context.Context, name string, value []byte,
 	}
 
 	var out Secret
-	err = s.db.QueryRowContext(ctx, `
+	err = q.QueryRowContext(ctx, `
 		INSERT INTO secrets (id, name, kind, kek_id, dek_wrapped, nonce, ciphertext, endpoint, created_by)
 		VALUES ($1, $2, 'managed', $3, $4, $5, $6, NULLIF($7, ''), $8)
 		ON CONFLICT (tenant_id, name) DO UPDATE SET
@@ -116,8 +123,12 @@ func (s *Store) PutManagedSecret(ctx context.Context, name string, value []byte,
 // PutReferencedSecret stores a pointer to a value the backend never sees. The
 // endpoint is written and cleared exactly as PutManagedSecret does it.
 func (s *Store) PutReferencedSecret(ctx context.Context, name, uri, endpoint, by string) (Secret, error) {
+	return putReferencedSecret(ctx, s.db, name, uri, endpoint, by)
+}
+
+func putReferencedSecret(ctx context.Context, q queryer, name, uri, endpoint, by string) (Secret, error) {
 	var out Secret
-	err := s.db.QueryRowContext(ctx, `
+	err := q.QueryRowContext(ctx, `
 		INSERT INTO secrets (id, name, kind, ref_uri, endpoint, created_by)
 		VALUES ($1, $2, 'referenced', $3, NULLIF($4, ''), $5)
 		ON CONFLICT (tenant_id, name) DO UPDATE SET

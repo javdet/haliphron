@@ -30,7 +30,9 @@ import (
 const roleSpecHint = `The spec is the role spec object, camelCase, every field optional: ` +
 	`description, agent ("claude-code", "codex" or "opencode"), model, image, permissionMode ("default", ` +
 	`"acceptEdits", "bypassPermissions", "plan"), maxTurns, systemPrompt (appended to the agent's own), ` +
-	`env [{name, value}], secretEnv [{name, secret}] (secret names a managed secret), resources {cpu, ` +
+	`env [{name, value}], secretEnv [{name, secret}] (secret names a managed secret), ` +
+	`modelCredential (the name of a model key for the role's agent, instead of the agent's default; ` +
+	`needs agent), resources {cpu, ` +
 	`memory, ephemeralStorage}, mcpServers [{name, transport ("stdio", "http", "sse"), url, command, ` +
 	`args}], nodeSelector, tolerations, environments ["go-1.24"] (prepared toolchains, mounted read-only ` +
 	`at /opt/env/<name>, bin on PATH; a run waits for a cluster that has them), toolPolicy {allow, deny}, plugins {marketplaces [{name, url, ` +

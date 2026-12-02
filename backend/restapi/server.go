@@ -94,6 +94,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE "+BasePath+"/runs/{id}", s.scoped(store.ScopeAdmin, s.deleteRun))
 
 	mux.HandleFunc("GET "+BasePath+"/stats/runs", s.scoped(store.ScopeRunsRead, s.runStats))
+	mux.HandleFunc("GET "+BasePath+"/stats/model-credentials", s.scoped(store.ScopeRunsRead, s.modelCredentialStats))
 
 	// Readable with runs:read, like the model credential: whoever submits runs
 	// may know how long a failed one will be there. Changing it is admin's.
@@ -166,6 +167,13 @@ func (s *Server) Handler() http.Handler {
 	// will all fail, and the answer carries no value.
 	mux.HandleFunc("GET "+BasePath+"/model-credential", s.scoped(store.ScopeRunsRead, s.getModelCredential))
 	mux.HandleFunc("PUT "+BasePath+"/model-credential", s.scoped(store.ScopeAdmin, s.putModelCredential))
+	// The named keys. The list is readable with runs:read for the same reason,
+	// and because whoever picks a role is owed which key it runs with.
+	mux.HandleFunc("GET "+BasePath+"/model-credentials", s.scoped(store.ScopeRunsRead, s.listModelCredentials))
+	mux.HandleFunc("PUT "+BasePath+"/model-credentials/{name}", s.scoped(store.ScopeAdmin, s.putNamedModelCredential))
+	mux.HandleFunc("DELETE "+BasePath+"/model-credentials/{name}", s.scoped(store.ScopeAdmin, s.deleteModelCredential))
+	mux.HandleFunc("PUT "+BasePath+"/model-credential-defaults/{agent}", s.scoped(store.ScopeAdmin, s.putModelCredentialDefault))
+	mux.HandleFunc("DELETE "+BasePath+"/model-credential-defaults/{agent}", s.scoped(store.ScopeAdmin, s.deleteModelCredentialDefault))
 	mux.HandleFunc("GET "+BasePath+"/git-credential", s.scoped(store.ScopeRunsRead, s.getGitCredential))
 	mux.HandleFunc("PUT "+BasePath+"/git-credential", s.scoped(store.ScopeAdmin, s.putGitCredential))
 
@@ -280,6 +288,7 @@ func (s *Server) failFor(w http.ResponseWriter, r *http.Request, err error) {
 		invalid  *run.InvalidRequestError
 		tooLarge *run.PromptTooLargeError
 		inUse    *store.ClusterInUseError
+		keyInUse *store.ModelCredentialInUseError
 	)
 	switch {
 	case errors.As(err, &invalid):
@@ -323,6 +332,11 @@ func (s *Server) failFor(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, store.ErrClusterLive):
 		s.fail(w, http.StatusConflict, "cluster_live",
 			"this cluster has not been revoked; revoke it before deleting it", "")
+	case errors.As(err, &keyInUse):
+		s.write(w, http.StatusConflict, modelCredentialInUseBody{
+			Error: errorDetail{Code: "credential_in_use", Message: keyInUse.Error()},
+			Roles: keyInUse.Roles, DefaultFor: agentNames(keyInUse.DefaultFor), Runs: keyInUse.Runs,
+		})
 	case errors.As(err, &inUse):
 		s.fail(w, http.StatusConflict, "cluster_in_use", clusterInUseDetail(inUse.Runs), "")
 	case errors.Is(err, store.ErrBootstrapTokenPinned):
