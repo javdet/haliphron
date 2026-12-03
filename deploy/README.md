@@ -198,6 +198,10 @@ metrics:
             kubernetes.io/metadata.name: monitoring
 ```
 
+Add `metrics.dashboard.enabled=true` for a Grafana dashboard with cost, tokens
+and durations per role, and `metrics.prometheusRule.enabled=true` for two alerts
+(set its `labels` like the ServiceMonitor's).
+
 The series are read from the database, so every replica reports the same
 numbers. Aggregate them with `max without(instance, pod)`, not `sum`. The
 runtime chart's own `serviceMonitor` scrapes the controller.

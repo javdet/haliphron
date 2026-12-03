@@ -285,7 +285,7 @@ func run() error {
 	// schedule's next_run_at inside the transaction that inserts its run, so
 	// the replica that loses has its run rolled back.
 	if cfg.Mode.Serves(config.ModeCluster) {
-		wg.Add(6)
+		wg.Add(7)
 		go func() { defer wg.Done(); service.RunSweeper(ctx, cfg.SweepInterval) }()
 		go func() { defer wg.Done(); service.RunScheduler(ctx, cfg.ScheduleInterval) }()
 		go func() { defer wg.Done(); service.RunReaper(ctx, cfg.ReapInterval) }()
@@ -297,6 +297,8 @@ func run() error {
 		// expired ones whole, which is what gives their space back. Every
 		// replica may run it; each create and drop is serialised in the store.
 		go func() { defer wg.Done(); service.RunNoteMaintenance(ctx, cfg.ReapInterval) }()
+		// Run analytics: copy ended runs, count ended attempts, drop old weeks.
+		go func() { defer wg.Done(); service.RunAnalytics(ctx, cfg.ReapInterval) }()
 		// Retention for the artifact volume. A no-op in object-store mode,
 		// where the chart generated lifecycle rules and the store applies them
 		// itself.

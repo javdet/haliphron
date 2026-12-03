@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
 import {
+  useAnalyticsSettings,
+  usePutAnalyticsSettings,
   usePutRunLimits,
   usePutRunRetention,
   usePutTokenRetention,
@@ -365,6 +367,112 @@ function RunLimitsCard() {
   )
 }
 
+const GIB = 1024 ** 3
+
+function AnalyticsCard() {
+  const current = useAnalyticsSettings()
+  const put = usePutAnalyticsSettings()
+  const [form, setForm] = useState<FormState | undefined>()
+  const [gib, setGib] = useState('')
+  const [saved, setSaved] = useState(false)
+
+  useEffect(() => {
+    if (current.data && !form) {
+      setForm(fromSeconds(current.data.retention_seconds, 180))
+      setGib(String(current.data.max_bytes / GIB))
+    }
+  }, [current.data, form])
+
+  const a = current.data
+  if (!a || !form) {
+    return (
+      <Card title="Analytics">
+        <ErrorBanner error={current.error} what="read the analytics settings" />
+        {current.isLoading && <Spinner />}
+      </Card>
+    )
+  }
+
+  const set = (next: Partial<FormState>) => {
+    setSaved(false)
+    setForm((f) => (f ? { ...f, ...next } : f))
+  }
+  const seconds = toSeconds(form)
+  const bytes = Math.round(Number(gib) * GIB)
+  const ageProblem =
+    !form.forever && (!form.amount.trim() || !Number.isFinite(seconds) || seconds < 7 * DAY)
+      ? 'At least seven days.'
+      : undefined
+  const sizeProblem =
+    !gib.trim() || !Number.isFinite(bytes) || (bytes !== 0 && bytes < GIB) ? 'At least 1 GiB, or 0 for no limit.' : undefined
+  const changed = seconds !== a.retention_seconds || bytes !== a.max_bytes
+
+  const save = () =>
+    put.mutate(
+      { retention_seconds: seconds, max_bytes: bytes },
+      {
+        onSuccess: (next) => {
+          setForm(fromSeconds(next.retention_seconds, 180))
+          setGib(String(next.max_bytes / GIB))
+          setSaved(true)
+        },
+      },
+    )
+
+  return (
+    <Card title="Analytics" actions={<span className="badge">{a.source === 'default' ? 'default' : 'saved'}</span>}>
+      <div className="stack">
+        <ErrorBanner error={put.error} what="save the analytics settings" />
+        {saved && !put.error && (
+          <div className="banner good" role="status">
+            <div className="small">Saved. Old data is removed within the reap interval (an hour by default).</div>
+          </div>
+        )}
+        <AgeField
+          form={form}
+          set={set}
+          label="Run analytics"
+          error={ageProblem}
+          hint="Cost, tokens and status of each run, kept even after the run is deleted by retention. Counted from the run's creation. Data goes a whole week at a time, so it may stay up to seven days longer. Deleting a run by hand removes its analytics too."
+        />
+        <Field
+          label="Size limit, GiB"
+          error={sizeProblem}
+          hint="When the analytics grow past this, the oldest weeks are removed early. 0 is no limit."
+        >
+          <input
+            value={gib}
+            inputMode="decimal"
+            style={{ maxWidth: 120 }}
+            onChange={(e) => {
+              setSaved(false)
+              setGib(e.target.value.replace(/[^0-9.]/g, ''))
+            }}
+          />
+        </Field>
+        <div className="row" style={{ justifyContent: 'space-between' }}>
+          <span className="small muted">
+            {a.updated_at ? (
+              <>
+                Last saved by {a.updated_by} <Time at={a.updated_at} />
+              </>
+            ) : (
+              'Never saved: the defaults of 180 days and 20 GiB apply.'
+            )}
+          </span>
+          <button
+            className="primary"
+            onClick={save}
+            disabled={!!ageProblem || !!sizeProblem || (!changed && a.source === 'database') || put.isPending}
+          >
+            {put.isPending ? 'Saving…' : 'Save'}
+          </button>
+        </div>
+      </div>
+    </Card>
+  )
+}
+
 export function SettingsPage() {
   return (
     <>
@@ -378,6 +486,7 @@ export function SettingsPage() {
         <RunRetentionCard />
         <TokenRetentionCard />
         <RunLimitsCard />
+        <AnalyticsCard />
       </div>
     </>
   )

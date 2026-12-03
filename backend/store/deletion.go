@@ -52,17 +52,23 @@ func (s *Store) DeleteRun(ctx context.Context, id runv1.ULID, actor string) erro
 			status, createdBy string
 			cost              runv1.MoneyUSD
 			finished          sql.NullTime
+			created           time.Time
 		)
 		err := tx.QueryRowContext(ctx, `
 			DELETE FROM runs
 			WHERE id = $1 AND status IN `+terminalStatuses+`
-			RETURNING status, created_by, cost_usd, finished_at`, id).
-			Scan(&status, &createdBy, &cost, &finished)
+			RETURNING status, created_by, cost_usd, finished_at, created_at`, id).
+			Scan(&status, &createdBy, &cost, &finished, &created)
 		if errors.Is(err, sql.ErrNoRows) {
 			return whyRunNotDeleted(ctx, tx, id)
 		}
 		if err != nil {
 			return fmt.Errorf("store: delete run %s: %w", id, err)
+		}
+		// An operator may be deleting the run for what it contains, so its
+		// analytics go too. Retention (deleteEndedRuns) leaves them.
+		if err := deleteAnalytics(ctx, tx, id, created); err != nil {
+			return err
 		}
 		return appendAudit(ctx, tx, AuditEntry{
 			Actor: actor, ActorKind: "user", Action: AuditRunDeleted,

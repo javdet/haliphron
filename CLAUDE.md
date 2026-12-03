@@ -247,6 +247,13 @@ a partition drop. `lineage` is written only by `InsertRun`, from the parent row 
 statement, and a trigger refuses any change to it. A note's value is never logged at any level,
 and never put into a prompt by the platform.
 
+**Run analytics never affect a run, and outlive it.** `run_analytics` is filled by a background
+loop (`backend/store/analytics.go`), never from the report path, and has no foreign key to `runs`.
+Retention leaves its rows; only the operator's `DeleteRun` removes one. Space is freed only by
+dropping a whole week (`DropAnalyticsPartitions`), which moves `analytics_state.dropped_before` in
+the same transaction. `analytics_totals` only grows, and only in the statement that sets
+`run_attempts.metered_at`, which is what counts an attempt once.
+
 **In the image, `persist` runs before the git phases** — what has been paid for is made durable
 before anything allowed to fail, so a retry never pays for the model twice.
 `TestAFailedPushLeavesTheResultAlreadyInStorage` is what keeps that true.

@@ -26,6 +26,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
 	"github.com/automagicops/haliphron/backend/app"
+	"github.com/automagicops/haliphron/backend/store"
 )
 
 // Bounds, in seconds. Runs last minutes to hours; queue waits are seconds when
@@ -85,6 +86,26 @@ var (
 			"the alert's post was found (found), the search gave up and the answer went out as a new post "+
 			"(not_found), or the search is still running (searching).",
 		[]string{"platform", "outcome"}, nil)
+	agentLabels = []string{"role", "agent", "model", "cluster"}
+
+	descAgentAttempts = prometheus.NewDesc("haliphron_agent_attempts_total",
+		"Ended run attempts, by how they ended. Lost is an attempt that never reported an end.",
+		append(agentLabels[:4:4], "status"), nil)
+	descAgentTokens = prometheus.NewDesc("haliphron_agent_tokens_total",
+		"Tokens used by ended attempts, as the agent reported them.",
+		append(agentLabels[:4:4], "type"), nil)
+	descAgentCost = prometheus.NewDesc("haliphron_agent_cost_usd_total",
+		"Cost of ended attempts in US dollars, as the agent reported it. codex reports none.", agentLabels, nil)
+	descAgentTurns = prometheus.NewDesc("haliphron_agent_turns_total",
+		"Model turns of ended attempts, as the agent reported them.", agentLabels, nil)
+	descAgentDuration = prometheus.NewDesc("haliphron_agent_duration_seconds",
+		"How long the agent worked in ended attempts.", []string{"role", "agent"}, nil)
+	descAnalyticsBytes = prometheus.NewDesc("haliphron_analytics_bytes",
+		"Disk taken by the per-run analytics.", nil, nil)
+	descAnalyticsPartitions = prometheus.NewDesc("haliphron_analytics_partitions",
+		"Weeks of per-run analytics stored.", nil, nil)
+	descAnalyticsLag = prometheus.NewDesc("haliphron_analytics_lag_seconds",
+		"How long the oldest ended run not yet copied into the analytics has been waiting.", nil, nil)
 	descUp = prometheus.NewDesc("haliphron_stats_up",
 		"1 if the run and cluster statistics were read from the database, 0 if not.", nil, nil)
 )
@@ -125,7 +146,9 @@ func (c *Collector) Describe(ch chan<- *prometheus.Desc) {
 	for _, d := range []*prometheus.Desc{descRuns, descDuration, descQueueWait, descActive,
 		descCapacity, descFree, descHeartbeat, descClusterStatus,
 		descNotePartitions, descNoteBytes, descNotes,
-		descAlertReceivers, descAlertSuppressions, descAlertDeliveries, descChatAlertThreads, descUp} {
+		descAlertReceivers, descAlertSuppressions, descAlertDeliveries, descChatAlertThreads,
+		descAgentAttempts, descAgentTokens, descAgentCost, descAgentTurns, descAgentDuration,
+		descAnalyticsBytes, descAnalyticsPartitions, descAnalyticsLag, descUp} {
 		ch <- d
 	}
 }
@@ -238,7 +261,69 @@ func (c *Collector) series(ctx context.Context) ([]prometheus.Metric, error) {
 		out = append(out, prometheus.MustNewConstMetric(descChatAlertThreads, prometheus.GaugeValue,
 			float64(t.Count), t.Platform, t.Outcome))
 	}
-	return out, nil
+
+	agents, err := c.agentSeries(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return append(out, agents...), nil
+}
+
+// agentSeries are the counters per role. They are stored, so they survive
+// restarts and the deletion of runs.
+func (c *Collector) agentSeries(ctx context.Context) ([]prometheus.Metric, error) {
+	totals, err := c.service.AnalyticsTotals(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// Tokens, cost and turns are stored per status and exported without it.
+	type key struct{ role, agent, model, cluster string }
+	sums := map[key]store.AnalyticsTotal{}
+	var out []prometheus.Metric
+	counter := func(d *prometheus.Desc, v float64, labels ...string) {
+		out = append(out, prometheus.MustNewConstMetric(d, prometheus.CounterValue, v, labels...))
+	}
+	for _, t := range totals {
+		counter(descAgentAttempts, t.Attempts, t.Role, t.Agent, t.Model, t.Cluster, t.Status)
+		k := key{t.Role, t.Agent, t.Model, t.Cluster}
+		sum := sums[k]
+		sum.CostUSD += t.CostUSD
+		sum.Turns += t.Turns
+		sum.InputTokens += t.InputTokens
+		sum.OutputTokens += t.OutputTokens
+		sum.CacheReadTokens += t.CacheReadTokens
+		sum.CacheWriteTokens += t.CacheWriteTokens
+		sums[k] = sum
+	}
+	for k, t := range sums {
+		labels := []string{k.role, k.agent, k.model, k.cluster}
+		counter(descAgentCost, t.CostUSD, labels...)
+		counter(descAgentTurns, t.Turns, labels...)
+		for kind, v := range map[string]float64{
+			"input": t.InputTokens, "output": t.OutputTokens,
+			"cache_read": t.CacheReadTokens, "cache_write": t.CacheWriteTokens,
+		} {
+			counter(descAgentTokens, v, k.role, k.agent, k.model, k.cluster, kind)
+		}
+	}
+
+	durations, err := c.service.AnalyticsDurations(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, d := range durations {
+		out = append(out, prometheus.MustNewConstHistogram(descAgentDuration, d.Histogram.Count, d.Histogram.Sum,
+			buckets(store.AnalyticsDurationBounds, d.Histogram.Buckets), d.Role, d.Agent))
+	}
+
+	usage, err := c.service.AnalyticsUsage(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return append(out,
+		prometheus.MustNewConstMetric(descAnalyticsBytes, prometheus.GaugeValue, float64(usage.Bytes)),
+		prometheus.MustNewConstMetric(descAnalyticsPartitions, prometheus.GaugeValue, float64(usage.Partitions)),
+		prometheus.MustNewConstMetric(descAnalyticsLag, prometheus.GaugeValue, usage.Lag.Seconds())), nil
 }
 
 func buckets(bounds []float64, counts []uint64) map[float64]uint64 {

@@ -557,6 +557,38 @@ export interface ModelCredentialStats {
   credentials: ModelCredentialStatsEntry[]
 }
 
+/** One role's runs on one agent. role is null for runs started without one. */
+export interface RoleStatsEntry {
+  role: string | null
+  agent: string
+  runs: number
+  counts: Partial<Record<RunStatus, number>>
+  attempts: number
+  cost_usd: string
+  input_tokens: number
+  output_tokens: number
+  cache_read_tokens: number
+  cache_write_tokens: number
+  turns: number
+  duration_seconds: Quantiles
+}
+
+export interface RoleStats {
+  since: string | null
+  roles: RoleStatsEntry[]
+}
+
+/** How long the per-run analytics are kept, and how much disk they may take. */
+export interface AnalyticsSettings {
+  /** 0 keeps them forever. */
+  retention_seconds: number
+  /** 0 is no limit. */
+  max_bytes: number
+  source: 'default' | 'database'
+  updated_by?: string
+  updated_at?: string
+}
+
 export interface BootstrapToken {
   token_id: string
   name: string

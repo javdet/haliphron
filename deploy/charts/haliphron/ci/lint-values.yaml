@@ -27,6 +27,10 @@ httpRoute:
         namespace: gateway-system
         sectionName: https
 metrics:
+  dashboard:
+    enabled: true
+  prometheusRule:
+    enabled: true
   serviceMonitor:
     # Rendered in lint so the template is exercised.
     enabled: true

@@ -1,0 +1,16 @@
+{{- if .Values.metrics.dashboard.enabled }}
+{{- /* Picked up by the Grafana sidecar of kube-prometheus-stack. */}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "haliphron.fullname" . }}-dashboard
+  {{- with .Values.metrics.dashboard.namespace }}
+  namespace: {{ . }}
+  {{- end }}
+  labels:
+    {{- include "haliphron.labels" . | nindent 4 }}
+    {{- with .Values.metrics.dashboard.labels }}{{- toYaml . | nindent 4 }}{{- end }}
+data:
+  haliphron-agents.json: |-
+    {{- .Files.Get "dashboards/agents.json" | nindent 4 }}
+{{- end }}

@@ -798,6 +798,25 @@ metrics:
     labels: {}
     relabelings: []
     metricRelabelings: []
+  # A Grafana dashboard with cost, tokens and durations per role, as a ConfigMap
+  # for the Grafana sidecar of kube-prometheus-stack.
+  dashboard:
+    enabled: false
+    # Empty installs it beside the release. The sidecar must watch that
+    # namespace.
+    namespace: ""
+    labels:
+      grafana_dashboard: "1"
+  # Two alerts: the analytics are behind, and a role became much more expensive.
+  # Needs the PrometheusRule CRD (prometheus-operator).
+  prometheusRule:
+    enabled: false
+    namespace: ""
+    # Often release: <prometheus>.
+    labels: {}
+    # Alert when a role's cost per attempt over a day is this many times the
+    # week before.
+    costJumpRatio: 2
   networkPolicy:
     # Who may scrape the health port when networkPolicy.enabled is set and
     # ingressFrom is narrowed to the ingress controller. Opens that port alone.

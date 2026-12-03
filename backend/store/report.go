@@ -537,14 +537,15 @@ func promoteAttempt(ctx context.Context, tx *sql.Tx, id runv1.ULID, epoch int64,
 			output_tokens      = totals.output_tokens,
 			cache_read_tokens  = totals.cache_read,
 			cache_write_tokens = totals.cache_write,
-			num_turns          = $12
+			num_turns          = totals.turns
 		FROM (
 			SELECT COALESCE(SUM(cost_usd), 0)           AS cost,
 			       COALESCE(SUM(input_tokens), 0)       AS input_tokens,
 			       COALESCE(SUM(output_tokens), 0)      AS output_tokens,
 			       COALESCE(SUM(cache_read_tokens), 0)  AS cache_read,
-			       COALESCE(SUM(cache_write_tokens), 0) AS cache_write
-			FROM run_attempts WHERE run_id = $1
+			       COALESCE(SUM(cache_write_tokens), 0) AS cache_write,
+			       LEAST(COALESCE(SUM(`+attemptTurnsSQL("t")+`), 0), 2147483647)::integer AS turns
+			FROM run_attempts t WHERE run_id = $1
 		) AS totals
 		WHERE r.id = $1`,
 		id, nullString(truncate(report.Summary, clusterv1.MaxSummaryBytes)),
@@ -552,8 +553,7 @@ func promoteAttempt(ctx context.Context, tx *sql.Tx, id runv1.ULID, epoch int64,
 		nullString(string(repo.PRAction)), nullString(repo.CommitSHA),
 		nullBool(repo.Pushed), nullInt32(&report.ExitCode),
 		nullString(string(report.FailureClass)),
-		nullString(truncate(report.Reason, 256)), nullString(truncate(report.Message, 1024)),
-		turns(report))
+		nullString(truncate(report.Reason, 256)), nullString(truncate(report.Message, 1024)))
 	if err != nil {
 		return fmt.Errorf("store: promote attempt %d of %s: %w", attempt, id, err)
 	}
@@ -664,13 +664,6 @@ func clusterOrHolder(caller, holder runv1.ULID) runv1.ULID {
 		return caller
 	}
 	return holder
-}
-
-func turns(report runv1.CompletionReport) int32 {
-	if report.Usage == nil {
-		return 0
-	}
-	return report.Usage.NumTurns
 }
 
 func nonZero(v int32) *int32 {

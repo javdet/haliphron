@@ -894,6 +894,29 @@ not affected. Returns the object `GET` returns. Every save appends a
 `run_limits.saved` audit record. This is the only place the limit is set — there
 is no environment variable or Helm value for it.
 
+### `GET /api/v1/analytics-settings`
+
+Scope: `runs:read`. How long the [per-role numbers](#get-apiv1statsroles) are
+kept and how much disk they may take.
+
+```json
+{"retention_seconds": 15552000, "max_bytes": 21474836480, "source": "default"}
+```
+
+- `retention_seconds` counts from the run's creation. `0` keeps the numbers
+  forever. Data is removed a whole week at a time, so it may stay up to seven
+  days longer.
+- `max_bytes` is the size limit. Past it, the oldest weeks are removed early;
+  the newest week always stays. `0` is no limit.
+- `updated_by` and `updated_at` are present once the settings were saved.
+
+### `PUT /api/v1/analytics-settings`
+
+Scope: `admin`. Body: both `retention_seconds` and `max_bytes`. The retention
+is `0` or from `604800` (seven days) to `315360000` (ten years); the size is `0`
+or at least `1073741824` (1 GiB). Anything else is `422 invalid_request`. A save
+appends an `analytics_settings.saved` audit record.
+
 ---
 
 ## Statistics
@@ -941,6 +964,16 @@ Scope: `runs:read`. Counts runs per cluster and status.
 - **`queue_wait_seconds`.** Measured from being queued, or queued again by a
   retry, to `Running`, over runs that started.
 - Both are `null` when nothing in the window was measured.
+
+### `GET /api/v1/stats/roles`
+
+Scope: `runs:read`. Finished runs per role and agent: `runs`, `counts` by status,
+`attempts`, `cost_usd`, the four token counts, `turns`, and the `p50` and `p95` of
+`duration_seconds`. `since` works as above. `role` is `null` for runs started
+without one.
+
+Runs already deleted by retention are still counted. A run deleted by hand is
+not. A finished run appears within about a minute.
 
 ### `GET /api/v1/stats/model-credentials`
 
@@ -1372,7 +1405,20 @@ with `max without(instance, pod)`, never `sum`. A scrape result is cached for
 | `haliphron_alert_receivers` | gauge | `enabled` | Alert receivers, by whether they are enabled |
 | `haliphron_alert_suppressions` | gauge | | Alerts suppressed now, across every receiver |
 | `haliphron_alert_deliveries_24h` | gauge | `receiver`, `outcome` | Alertmanager notifications received in the last 24 hours |
+| `haliphron_agent_attempts_total` | counter | `role`, `agent`, `model`, `cluster`, `status` | Ended run attempts. `status` is how the attempt ended; `Lost` never reported an end |
+| `haliphron_agent_tokens_total` | counter | `role`, `agent`, `model`, `cluster`, `type` | Tokens: `input`, `output`, `cache_read`, `cache_write` |
+| `haliphron_agent_cost_usd_total` | counter | `role`, `agent`, `model`, `cluster` | Cost as the agent reported it. codex reports none |
+| `haliphron_agent_turns_total` | counter | `role`, `agent`, `model`, `cluster` | Model turns |
+| `haliphron_agent_duration_seconds` | histogram | `role`, `agent` | How long the agent worked in an attempt |
+| `haliphron_analytics_bytes`, `haliphron_analytics_partitions` | gauge | | Disk taken by the per-run analytics, and weeks stored |
+| `haliphron_analytics_lag_seconds` | gauge | | How long the oldest finished run not yet copied has been waiting |
 | `haliphron_stats_up` | gauge | | `0` when the database could not be read. In that case the series above are absent from that scrape. |
+
+The `haliphron_agent_*` counters are stored in the database: they survive
+restarts and the deletion of runs. They count attempts, not runs, and each
+attempt once: when its report arrives, or ten minutes after it ended without
+one. A report later than that reaches `GET /stats/roles` and not the counters.
+Attempts from before migration `0026` are not counted.
 
 The Go runtime (`go_*`) and process (`process_*`) collectors are included.
 The controller exposes its own metrics, on its own metrics port.
@@ -1385,6 +1431,9 @@ sum by (cluster, status) (delta(max without(instance, pod) (haliphron_runs{statu
 
 # p95 run duration per cluster over the last day
 histogram_quantile(0.95, sum by (cluster, le) (delta(max without(instance, pod) (haliphron_run_duration_seconds_bucket)[1d:])))
+
+# cost per role over the last day
+sum by (role) (increase(max without(instance, pod) (haliphron_agent_cost_usd_total)[1d:]))
 
 # a cluster that has not heartbeated for five minutes
 time() - max without(instance, pod) (haliphron_cluster_last_heartbeat_timestamp_seconds) > 300

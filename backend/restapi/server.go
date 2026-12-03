@@ -103,6 +103,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET "+BasePath+"/token-retention", s.scoped(store.ScopeRunsRead, s.getTokenRetention))
 	mux.HandleFunc("PUT "+BasePath+"/token-retention", s.scoped(store.ScopeAdmin, s.putTokenRetention))
 	mux.HandleFunc("GET "+BasePath+"/run-limits", s.scoped(store.ScopeRunsRead, s.getRunLimits))
+	mux.HandleFunc("GET "+BasePath+"/stats/roles", s.scoped(store.ScopeRunsRead, s.roleStats))
+	mux.HandleFunc("GET "+BasePath+"/analytics-settings", s.scoped(store.ScopeRunsRead, s.getAnalyticsSettings))
+	mux.HandleFunc("PUT "+BasePath+"/analytics-settings", s.scoped(store.ScopeAdmin, s.putAnalyticsSettings))
 	mux.HandleFunc("PUT "+BasePath+"/run-limits", s.scoped(store.ScopeAdmin, s.putRunLimits))
 
 	// runs:write, like starting a run, and refused to a run's own token in

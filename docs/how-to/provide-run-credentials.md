@@ -281,6 +281,15 @@ It still has whatever access you gave it. Give it the least that opens a pull
 request on the repositories you intend runs to touch, and no more. See [the
 untrusted agent pod](../explanation/the-untrusted-agent-pod.md).
 
+Include the right to read pull requests. The analytics will use it to see
+whether a run's pull request was merged or closed:
+
+| Token | Permission |
+|---|---|
+| GitHub, fine-grained | **Pull requests: Read and write** (opening one needs write already) |
+| GitHub, classic | `repo` |
+| GitLab | `api` (opening a merge request needs it already; reading alone is `read_api`) |
+
 ## Run without a repository
 
 A run that names no `repo` gets no git token at all, and skips the git

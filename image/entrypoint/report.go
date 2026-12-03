@@ -118,12 +118,22 @@ func (r *Run) completionStatus() runv1.CompletionStatus {
 // agentVersion asks the CLI what it is. Without it, a behaviour change across a
 // fleet of clusters on different image tags is diagnosed by guesswork.
 func (r *Run) agentVersion() string {
+	if r.agentEnv == nil {
+		// The run stopped before the agent's environment was built. Without one
+		// the CLI would inherit this process's own.
+		return ""
+	}
 	var out bytes.Buffer
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
+	// The CLI's command is the agent's name, except Claude Code's.
+	path := string(r.cfg.Agent)
+	if r.cfg.Agent == runv1.AgentClaudeCode {
+		path = "claude"
+	}
 	result, err := r.commander.Run(ctx, Command{
-		Path: string(r.cfg.Agent), Args: []string{"--version"},
+		Path: path, Args: []string{"--version"},
 		Dir: r.layout.Workspace, Env: r.agentEnv, Stdout: &out, Stderr: io.Discard,
 	})
 	if err != nil || result.ExitCode != 0 {
