@@ -70,6 +70,8 @@ const (
 	AuditRunRetentionSaved    = "run_retention.saved"
 	AuditTokenRetentionSaved  = "token_retention.saved"
 	AuditRunLimitsSaved       = "run_limits.saved"
+
+	AuditAnalyticsSettingsSaved = "analytics_settings.saved"
 )
 
 // AuditEntry is one record. Actor and ActorKind are who did it — a token, a

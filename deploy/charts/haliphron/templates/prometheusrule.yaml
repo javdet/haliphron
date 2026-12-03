@@ -1,0 +1,43 @@
+{{- if .Values.metrics.prometheusRule.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ include "haliphron.fullname" . }}
+  {{- with .Values.metrics.prometheusRule.namespace }}
+  namespace: {{ . }}
+  {{- end }}
+  labels:
+    {{- include "haliphron.labels" . | nindent 4 }}
+    {{- with .Values.metrics.prometheusRule.labels }}{{- toYaml . | nindent 4 }}{{- end }}
+spec:
+  groups:
+    - name: haliphron-analytics
+      rules:
+        - alert: HaliphronAnalyticsBehind
+          expr: max without(instance, pod) (haliphron_analytics_lag_seconds) > 1800
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: Run analytics are more than 30 minutes behind
+            description: Finished runs are not being copied into the analytics. Runs deleted by retention meanwhile lose their numbers.
+        - alert: HaliphronRoleCostJump
+          # Cost per attempt over the last day against the week before it,
+          # for roles that spent at least a dollar in that day.
+          expr: |
+            (
+              sum by (role) (increase(max without(instance, pod) (haliphron_agent_cost_usd_total)[1d:]))
+              / (sum by (role) (increase(max without(instance, pod) (haliphron_agent_attempts_total)[1d:])) > 0)
+            )
+            > {{ .Values.metrics.prometheusRule.costJumpRatio }} *
+            (
+              sum by (role) (increase(max without(instance, pod) (haliphron_agent_cost_usd_total)[7d:] offset 1d))
+              / (sum by (role) (increase(max without(instance, pod) (haliphron_agent_attempts_total)[7d:] offset 1d)) > 0)
+            )
+            and sum by (role) (increase(max without(instance, pod) (haliphron_agent_cost_usd_total)[1d:])) > 1
+          for: 1h
+          labels:
+            severity: info
+          annotations:
+            summary: Role {{ "{{ $labels.role }}" }} costs much more per attempt than last week
+{{- end }}

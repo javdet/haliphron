@@ -37,11 +37,13 @@ import {
   type AgentType,
   type ModelCredential,
   type ModelCredentials,
+  type AnalyticsSettings,
   type ModelCredentialStats,
   type ModelCredentialType,
   type NamedModelCredential,
   type Role,
   type Run,
+  type RoleStats,
   type RunLimits,
   type RunList,
   type RunRetention,
@@ -91,6 +93,8 @@ export const keys = {
   gitCredential: () => ['git-credential'] as const,
   runRetention: () => ['run-retention'] as const,
   tokenRetention: () => ['token-retention'] as const,
+  roleStats: (since: string | null) => ['stats', 'roles', since ?? 'all'] as const,
+  analyticsSettings: () => ['analytics-settings'] as const,
   runLimits: () => ['run-limits'] as const,
   chatIntegration: (platform: ChatPlatform) => ['integrations', platform] as const,
   locks: (runId?: string) => ['locks', runId ?? ''] as const,
@@ -558,6 +562,16 @@ export function useModelCredentialStats(since: string | null) {
   })
 }
 
+/** Runs and spend per role, including runs already deleted by retention. */
+export function useRoleStats(since: string | null) {
+  return useQuery({
+    queryKey: keys.roleStats(since),
+    queryFn: ({ signal }) =>
+      request<RoleStats>('/stats/roles', { signal, query: since ? { since } : undefined }),
+    refetchInterval: 15000,
+  })
+}
+
 export function useRevokeCluster() {
   const qc = useQueryClient()
   return useMutation({
@@ -830,6 +844,26 @@ export function usePutTokenRetention() {
         body: { run_token_retention_seconds },
       }),
     onSuccess: (saved) => qc.setQueryData(keys.tokenRetention(), saved),
+  })
+}
+
+// ---------------------------------------------------------------------------
+// analytics settings
+// ---------------------------------------------------------------------------
+
+export function useAnalyticsSettings() {
+  return useQuery({
+    queryKey: keys.analyticsSettings(),
+    queryFn: ({ signal }) => request<AnalyticsSettings>('/analytics-settings', { signal }),
+  })
+}
+
+export function usePutAnalyticsSettings() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (body: { retention_seconds: number; max_bytes: number }) =>
+      request<AnalyticsSettings>('/analytics-settings', { method: 'PUT', body }),
+    onSuccess: (saved) => qc.setQueryData(keys.analyticsSettings(), saved),
   })
 }
 

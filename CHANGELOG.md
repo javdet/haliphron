@@ -5,7 +5,24 @@ of `VERSION`, and it is the tag of the published images.
 
 ## Unreleased
 
+### Fixed
+
+- **A run's turn count covers every attempt.** It was the last attempt's alone,
+  while tokens and cost were summed.
+- **Claude Code's version is reported.** The entrypoint asked for it by a command
+  that does not exist (`claude-code`, not `claude`), so it was always empty.
+
 ### Added
+
+- **Run analytics.** The cost, tokens, turns, duration and status of every run
+  are kept for 180 days, even after the run is deleted by retention (migration
+  `0026`). A run deleted by hand takes its analytics with it. Retention and a size
+  limit (20 GiB) are under **Settings → Analytics**; **Statistics** shows the sums
+  per role, and `GET /stats/roles` returns them.
+- **Prometheus counters per role.** `haliphron_agent_attempts_total`,
+  `_tokens_total`, `_cost_usd_total`, `_turns_total` and
+  `haliphron_agent_duration_seconds`. The chart gains an optional Grafana
+  dashboard (`metrics.dashboard`) and two alerts (`metrics.prometheusRule`).
 
 - **Agent environments.** A role's `environments` (`["go-1.24",
   "terraform-1.9"]`) names prepared toolchains that every run under it mounts

@@ -1,5 +1,5 @@
 import { useSearchParams, Link } from 'react-router-dom'
-import { useClusters, useModelCredentialStats, useRunStats } from '../api/hooks'
+import { useClusters, useModelCredentialStats, useRoleStats, useRunStats } from '../api/hooks'
 import type { Cluster, ClusterRunStats, Quantiles, RunStatus } from '../api/types'
 import { ClusterBadge, StatusBadge } from '../components/StatusBadge'
 import { Card, Empty, ErrorBanner, Spinner, Time, duration, money, tokens } from '../components/ui'
@@ -90,6 +90,7 @@ export function StatsPage() {
   const since = sinceFor(range)
   const stats = useRunStats(since)
   const keyStats = useModelCredentialStats(since)
+  const roleStats = useRoleStats(since)
   const clusters = useClusters()
 
   const rows = stats.data?.clusters ?? []
@@ -131,6 +132,7 @@ export function StatsPage() {
         <ErrorBanner error={stats.error} what="load the statistics" />
         <ErrorBanner error={clusters.error} what="load the clusters" />
         <ErrorBanner error={keyStats.error} what="load the spend per model key" />
+        <ErrorBanner error={roleStats.error} what="load the spend per role" />
 
         <Card tight title="Runs by cluster">
           {rows.length === 0 ? (
@@ -239,6 +241,55 @@ export function StatsPage() {
             </div>
           )}
         </Card>
+
+        <Card tight title="Finished runs by role">
+          {(roleStats.data?.roles.length ?? 0) === 0 ? (
+            !roleStats.isLoading && <Empty>No runs finished in this window.</Empty>
+          ) : (
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Role</th>
+                    <th>Agent</th>
+                    <th className="num">Runs</th>
+                    <th className="num" title="Exited 0. Not proof that the task was solved.">Succeeded</th>
+                    <th className="num">Cost</th>
+                    <th className="num">Cost per run</th>
+                    <th className="num">Input tokens</th>
+                    <th className="num">Output tokens</th>
+                    <th className="num">Cache read</th>
+                    <th className="num">Cache write</th>
+                    <th className="num">Turns per run</th>
+                    <th className="num">Duration p50 / p95</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {roleStats.data?.roles.map((r) => (
+                    <tr key={`${r.role ?? ''}/${r.agent}`}>
+                      <td>{r.role ? <span className="mono">{r.role}</span> : <span className="faint">no role</span>}</td>
+                      <td>{r.agent}</td>
+                      <td className="num">{r.runs}</td>
+                      <td className="num">{r.counts.Succeeded ?? 0}</td>
+                      <td className="num">{money(r.cost_usd)}</td>
+                      <td className="num">{money((Number(r.cost_usd) / r.runs).toFixed(6))}</td>
+                      <td className="num">{tokens(r.input_tokens)}</td>
+                      <td className="num">{tokens(r.output_tokens)}</td>
+                      <td className="num">{tokens(r.cache_read_tokens)}</td>
+                      <td className="num">{tokens(r.cache_write_tokens)}</td>
+                      <td className="num">{(r.turns / r.runs).toFixed(1)}</td>
+                      <td className="num"><QuantileCell q={r.duration_seconds} /></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Card>
+        <p className="small muted" style={{ margin: 0 }}>
+          Runs already deleted by retention are still counted here. codex reports no cost. New runs
+          appear within about a minute of finishing.
+        </p>
 
         <Card tight title="Spend by model key">
           {(keyStats.data?.credentials.length ?? 0) === 0 ? (

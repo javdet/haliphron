@@ -239,6 +239,7 @@ let slack = {
 let runRetention = { failed_retention_seconds: 3 * 86400, retention_seconds: 0, source: 'default' }
 
 // Never saved: the backend's default of ten repositories per run.
+let analyticsSettings = { retention_seconds: 180 * 86400, max_bytes: 20 * 1024 ** 3, source: 'default' }
 let runLimits = { max_repos_per_run: 10, default_max_repos_per_run: 10, max_repos_per_run_ceiling: 32, source: 'default' }
 
 // The rules runFields applies to a run template's repositories, and the shape a
@@ -776,6 +777,22 @@ const routes = [
         cache_read_tokens: 1_400_000, cache_write_tokens: 120_000 },
     ],
   })],
+  ['GET', /^\/api\/v1\/stats\/roles$/, () => ({
+    since: null,
+    roles: [
+      { role: 'reviewer', agent: 'claude-code', runs: 31, counts: { Succeeded: 28, Failed: 3 }, attempts: 33,
+        cost_usd: '14.200000', input_tokens: 4_100_000, output_tokens: 480_000, cache_read_tokens: 9_000_000,
+        cache_write_tokens: 700_000, turns: 620, duration_seconds: { p50: 310, p95: 1240 } },
+      { role: null, agent: 'codex', runs: 11, counts: { Succeeded: 11 }, attempts: 11,
+        cost_usd: '0.000000', input_tokens: 900_000, output_tokens: 120_000, cache_read_tokens: 0,
+        cache_write_tokens: 0, turns: 88, duration_seconds: { p50: 95, p95: 400 } },
+    ],
+  })],
+  ['GET', /^\/api\/v1\/analytics-settings$/, () => analyticsSettings],
+  ['PUT', /^\/api\/v1\/analytics-settings$/, (_m, _url, _fx, payload) => {
+    analyticsSettings = { ...payload, source: 'database', updated_by: 'maria-admin', updated_at: iso(0) }
+    return analyticsSettings
+  }],
   ['GET', /^\/api\/v1\/run-retention$/, () => runRetention],
   ['PUT', /^\/api\/v1\/run-retention$/, (_m, _url, _fx, payload) => {
     const seconds = payload?.failed_retention_seconds

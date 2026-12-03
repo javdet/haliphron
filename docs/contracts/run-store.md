@@ -495,6 +495,26 @@ cache, so a value saved on one replica applies to the next admission on all of
 them. A lower limit does not touch runs already admitted: their spec is frozen.
 A save appends a `run_limits.saved` audit record in its own transaction.
 
+**Run analytics outlive their run** (0026). `run_analytics` holds one row per
+ended run, copied from `runs` about once a minute and again whenever
+`runs.updated_at` differs from the copy. The rules:
+
+- The copying is separate from the report path. Its failure never affects a run.
+- There is no foreign key to `runs`. Retention leaves the row; `DeleteRun`, the
+  operator's delete, removes it in the same transaction. The copy locks its runs
+  `FOR KEY SHARE`, so a deleted run's row cannot reappear.
+- The table is partitioned by the run's `created_at`, one UTC week each. Space is
+  freed only by dropping a week, under `analyticsPartitionKey` with
+  `lock_timeout`, and `analytics_state.dropped_before` moves in the same
+  transaction so that the week is not copied back.
+- `analytics_settings` holds the retention (default 180 days) and the size limit
+  (default 20 GiB). A save appends `analytics_settings.saved` to the audit log.
+- `analytics_totals` and `analytics_durations` are the Prometheus counters and
+  only grow. `run_attempts.metered_at` is set in the statement that adds the
+  attempt to them, so each attempt is counted once across replicas.
+
+`runs.num_turns` is the sum over the run's attempts, like its tokens and cost.
+
 `api_tokens.last_used_at` is written on authentication, which means every read of
 this table is potentially a write. Update it no more than once a minute
 (`WHERE last_used_at IS NULL OR last_used_at < now() - interval '1 minute'`): the

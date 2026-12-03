@@ -362,10 +362,16 @@ The chart writes routes and never writes a Gateway.
 | `metrics.serviceMonitor.interval` | `30s` |
 | `metrics.serviceMonitor.scrapeTimeout` | `10s` |
 | `metrics.serviceMonitor.labels`, `.relabelings` | `{}` / `[]` |
+| `metrics.dashboard.enabled` | `false` |
+| `metrics.dashboard.namespace` | `""` |
+| `metrics.dashboard.labels` | `grafana_dashboard: "1"` |
+| `metrics.prometheusRule.enabled` | `false` |
+| `metrics.prometheusRule.namespace` | `""` |
+| `metrics.prometheusRule.labels` | `{}` |
+| `metrics.prometheusRule.costJumpRatio` | `2` |
 
-The backend serves no Prometheus metrics. Enabling this ServiceMonitor points
-Prometheus at a 404. The template ships so that the day the endpoint lands it
-is a value change rather than a chart change.
+The backend serves Prometheus metrics at `/metrics` on the health port. The
+series are listed in [the REST API reference](rest-api.md).
 
 ### Subcharts
 
@@ -570,4 +576,4 @@ The CRD ships in `templates/` with `helm.sh/resource-policy: keep`, not in
 `crds/`. `helm uninstall` therefore leaves the CRD and the agents' namespace
 in place.
 
-Unlike the backend, the controller does serve Prometheus metrics.
+The controller serves Prometheus metrics too.

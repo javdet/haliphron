@@ -265,6 +265,12 @@ func (s *Service) ReapRuns(ctx context.Context, interval time.Duration) {
 }
 
 func (s *Service) reapRunsOnce(ctx context.Context) {
+	// Copy what is about to be deleted. Normally it was copied within a minute
+	// of ending; this covers a backlog, such as the first pass after an
+	// upgrade. A failure does not stop retention.
+	if err := s.CollectAnalytics(ctx); err != nil && !ctxDone(ctx) {
+		s.log.Error("collecting run analytics before retention failed", "error", err)
+	}
 	keep, err := s.RunRetention(ctx)
 	if err != nil {
 		// The deployment's age does not depend on the read; the failed-run
