@@ -20,8 +20,12 @@ import (
 
 const testToken = "bot-token-0123456789abcdef"
 
-// server is the smallest Mattermost the listener can talk to: users/me and a
-// WebSocket that sends one posted event per connection and then hangs up.
+// server is the smallest Mattermost the listener can talk to: users/me,
+// users/ids and a WebSocket that sends one posted event per connection and
+// then hangs up.
+//
+// The event's sender_name is a display name, as a server whose "teammate name
+// display" shows full names sends it; the username is only in the account.
 type server struct {
 	t *testing.T
 	*httptest.Server
@@ -40,6 +44,21 @@ func newServer(t *testing.T) *server {
 			return
 		}
 		_ = json.NewEncoder(w).Encode(bot)
+	})
+	mux.HandleFunc("POST /api/v4/users/ids", func(w http.ResponseWriter, r *http.Request) {
+		if !s.authorised(w, r) {
+			return
+		}
+		var ids []string
+		_ = json.NewDecoder(r.Body).Decode(&ids)
+		var out []map[string]string
+		for _, id := range ids {
+			if id == "u1" {
+				out = append(out, map[string]string{"id": "u1", "username": "alice",
+					"first_name": "Alice", "last_name": "Smith", "email": "alice@example.com"})
+			}
+		}
+		_ = json.NewEncoder(w).Encode(out)
 	})
 	mux.HandleFunc("GET /api/v4/websocket", func(w http.ResponseWriter, r *http.Request) {
 		if !s.authorised(w, r) {
@@ -63,7 +82,7 @@ func newServer(t *testing.T) *server {
 		})
 		mentions, _ := json.Marshal([]string{bot.ID})
 		_ = writeJSON(ctx, conn, map[string]any{"event": "posted", "data": map[string]any{
-			"channel_type": "O", "sender_name": "@alice", "post": string(post), "mentions": string(mentions),
+			"channel_type": "O", "sender_name": "Alice S.", "post": string(post), "mentions": string(mentions),
 		}})
 		_ = writeJSON(ctx, conn, map[string]any{"event": "typing", "data": map[string]any{}})
 		// Hang up, so the listener has to come back.
@@ -146,8 +165,14 @@ func TestTheListenerHandsPostsOverAndReconnectsAfterTheServerDropsIt(t *testing.
 	if rec.seen[0].ID == rec.seen[1].ID {
 		t.Errorf("both connections delivered %s", rec.seen[0].ID)
 	}
-	if m := rec.seen[0]; !m.MentionsBot || m.Text != "hello" || m.Username != "alice" {
+	if m := rec.seen[0]; !m.MentionsBot || m.Text != "hello" {
 		t.Errorf("first post decoded as %+v", m)
+	}
+	// The sender is named from the account, not from the event's display name.
+	if m := rec.seen[0]; m.Username != "alice" || m.UserFullName != "Alice Smith" ||
+		m.UserEmail != "alice@example.com" {
+		t.Errorf("sender is %q %q %q, want the account's alice, Alice Smith, alice@example.com",
+			m.Username, m.UserFullName, m.UserEmail)
 	}
 }
 

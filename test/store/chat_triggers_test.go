@@ -37,6 +37,31 @@ func TestAChatMessageCanBeClaimedOnlyOnce(t *testing.T) {
 	}
 }
 
+func TestASendersNameAndEmailDefaultToEmptyAndAreBounded(t *testing.T) {
+	t.Parallel()
+	conn := newDB(t)
+	claimMessage(t, conn, "post-1")
+
+	var name, email string
+	if err := conn.QueryRow(`SELECT user_full_name, user_email FROM chat_triggers
+		WHERE message_id = 'post-1'`).Scan(&name, &email); err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if name != "" || email != "" {
+		t.Errorf("a claim without a profile reads %q %q, want both empty", name, email)
+	}
+	if _, err := conn.Exec(`UPDATE chat_triggers SET user_full_name = repeat('a', 256),
+		user_email = repeat('b', 256) WHERE message_id = 'post-1'`); err != nil {
+		t.Errorf("256 characters each refused: %v", err)
+	}
+	for _, col := range []string{"user_full_name", "user_email"} {
+		if _, err := conn.Exec(`UPDATE chat_triggers SET ` + col + ` = repeat('a', 257)
+			WHERE message_id = 'post-1'`); err == nil {
+			t.Errorf("%s took 257 characters", col)
+		}
+	}
+}
+
 func TestATriggerCannotCarryBothARunAndARefusal(t *testing.T) {
 	t.Parallel()
 	conn := newDB(t)

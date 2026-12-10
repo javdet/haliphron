@@ -290,9 +290,21 @@ Every prompt from chat opens with a block the system writes:
 platform: mattermost
 channel: town-square (Town Square), type O
 sender: @alice
+sender_name: Alice Smith
+sender_email: alice@example.com
 Your final answer is posted in the thread as the reply, exactly as you write it, and nothing else about this run is. Write it for the person who asked. If you start another run with run_agent, that run's answer follows yours: make yours one short sentence saying who will handle the request and what they will do. Do not post in the chat yourself.
 --- end of chat message ---
 ```
+
+`sender` is the Mattermost username, read from the account, whatever the
+server's **Teammate Name Display** setting shows in the post. `sender_name` is
+the account's first and last name and `sender_email` its email address: they
+are how the same person is found in other systems, where the username means
+nothing. Both lines are always there, and empty when the account has no value
+or the server hides it from the bot: the name needs **System Console → Site
+Configuration → Users and Teams → Show Full Name** on, and the email
+needs **Show Email Address** on, or a bot account allowed to read users'
+emails.
 
 Everything after it is the sender's text. Each value is flattened onto its
 line, control characters removed and runs of dashes collapsed, so a display

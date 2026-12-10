@@ -84,7 +84,7 @@ type Client struct {
 
 	mu       sync.Mutex
 	self     Identity
-	users    map[string]string // user id → name
+	users    map[string]user // user id → profile
 	channels map[string]channel
 }
 
@@ -114,7 +114,7 @@ func NewClient(cfg Config) *Client {
 		appToken: cfg.AppToken,
 		http:     h,
 		maxRunes: maxRunes,
-		users:    make(map[string]string),
+		users:    make(map[string]user),
 		channels: make(map[string]channel),
 	}
 }
@@ -359,37 +359,59 @@ func (c *Client) Thread(ctx context.Context, rootID string) ([]app.ChatThreadPos
 	return posts, nil
 }
 
-// username resolves one author, from the cache when it can.
+// user is a workspace member as a prompt names them: the handle, and the
+// profile's full name and email address. The email is empty without the
+// users:read.email scope, and for a bot.
+type user struct {
+	name     string
+	fullName string
+	email    string
+}
+
+// username resolves a member's handle, from the cache when it can.
 func (c *Client) username(ctx context.Context, userID string) (string, error) {
+	u, err := c.user(ctx, userID)
+	return u.name, err
+}
+
+// user resolves a member, from the cache when it can.
+func (c *Client) user(ctx context.Context, userID string) (user, error) {
 	c.mu.Lock()
-	name, ok := c.users[userID]
+	u, ok := c.users[userID]
 	c.mu.Unlock()
 	if ok {
-		return name, nil
+		return u, nil
 	}
 	var out struct {
 		User struct {
-			Name    string `json:"name"`
-			Profile struct {
+			Name     string `json:"name"`
+			RealName string `json:"real_name"`
+			Profile  struct {
 				DisplayName string `json:"display_name"`
 				RealName    string `json:"real_name"`
+				Email       string `json:"email"`
 			} `json:"profile"`
 		} `json:"user"`
 	}
 	if err := c.call(ctx, c.botToken, "users.info", url.Values{"user": {userID}}, &out); err != nil {
-		return "", err
+		return user{}, err
 	}
-	name = out.User.Name
-	if name == "" {
-		name = out.User.Profile.DisplayName
+	u.name = out.User.Name
+	if u.name == "" {
+		u.name = out.User.Profile.DisplayName
 	}
-	if name == "" {
-		name = out.User.Profile.RealName
+	if u.name == "" {
+		u.name = out.User.Profile.RealName
 	}
+	u.fullName = strings.TrimSpace(out.User.Profile.RealName)
+	if u.fullName == "" {
+		u.fullName = strings.TrimSpace(out.User.RealName)
+	}
+	u.email = strings.TrimSpace(out.User.Profile.Email)
 	c.mu.Lock()
-	remember(c.users, userID, name)
+	remember(c.users, userID, u)
 	c.mu.Unlock()
-	return name, nil
+	return u, nil
 }
 
 // channelInfo resolves a conversation's name and type, from the cache when it

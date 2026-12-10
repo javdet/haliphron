@@ -189,12 +189,12 @@ func (s *Supervisor) handleWebhook(ctx context.Context, rt *running, p webhookPa
 			return
 		}
 	}
-	username, err := rt.client.username(ctx, post.UserID)
-	if err != nil || username == "" {
-		username = p.UserName
+	sender, err := rt.client.user(ctx, post.UserID)
+	if err != nil || sender.Username == "" {
+		sender = User{Username: p.UserName}
 	}
 
-	m := webhookMessage(post, p, self, username)
+	m := webhookMessage(post, p, self, sender)
 	outcome, err := rt.chat.Handle(ctx, m)
 	switch {
 	case err != nil:
@@ -211,7 +211,7 @@ func (s *Supervisor) handleWebhook(ctx context.Context, rt *running, p webhookPa
 // webhook at it, on a trigger word or on a channel. The trigger word is taken
 // off the front of the text the way a mention is, and a mention of the bot is
 // taken off as well, so "@bot help" and "triage: help" are both "help".
-func webhookMessage(post wirePost, p webhookPayload, self User, username string) app.ChatMessage {
+func webhookMessage(post wirePost, p webhookPayload, self User, sender User) app.ChatMessage {
 	text := strings.TrimSpace(post.Message)
 	if word := strings.TrimSpace(p.TriggerWord); word != "" &&
 		len(text) >= len(word) && strings.EqualFold(text[:len(word)], word) {
@@ -224,17 +224,19 @@ func webhookMessage(post wirePost, p webhookPayload, self User, username string)
 		ChannelID:   post.ChannelID,
 		ChannelName: p.ChannelName,
 		// Outgoing webhooks fire in public channels only.
-		ChannelType: "O",
-		RootID:      post.RootID,
-		UserID:      post.UserID,
-		Username:    username,
-		Text:        text,
-		CreatedAt:   time.UnixMilli(post.CreateAt),
-		MentionsBot: true,
-		FromSelf:    self.ID != "" && post.UserID == self.ID,
-		FromBot:     fromBot(post),
-		FromWebhook: truthy(post.Props["from_webhook"]),
-		System:      post.system() || post.DeleteAt != 0,
+		ChannelType:  "O",
+		RootID:       post.RootID,
+		UserID:       post.UserID,
+		Username:     sender.Username,
+		UserFullName: sender.FullName(),
+		UserEmail:    sender.Email,
+		Text:         text,
+		CreatedAt:    time.UnixMilli(post.CreateAt),
+		MentionsBot:  true,
+		FromSelf:     self.ID != "" && post.UserID == self.ID,
+		FromBot:      fromBot(post),
+		FromWebhook:  truthy(post.Props["from_webhook"]),
+		System:       post.system() || post.DeleteAt != 0,
 		// Read from the post the server returned, not from the delivery's
 		// own comma-separated file_ids: the post carries names and sizes too.
 		Files: post.files(),

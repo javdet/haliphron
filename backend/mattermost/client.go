@@ -67,7 +67,7 @@ type Client struct {
 
 	mu    sync.Mutex
 	self  User
-	users map[string]string // user id → username
+	users map[string]User // user id → account
 }
 
 var _ app.ChatPlatform = (*Client)(nil)
@@ -89,14 +89,26 @@ func NewClient(cfg Config) *Client {
 		token:    cfg.Token,
 		http:     h,
 		maxRunes: maxRunes,
-		users:    make(map[string]string),
+		users:    make(map[string]User),
 	}
 }
 
 // User is an account as the bot needs one.
+//
+// The server sanitises what it returns by its privacy settings: the name is
+// empty unless "Show Full Name" is on, and the email unless "Show Email
+// Address" is, or the bot's account may manage users.
 type User struct {
-	ID       string `json:"id"`
-	Username string `json:"username"`
+	ID        string `json:"id"`
+	Username  string `json:"username"`
+	FirstName string `json:"first_name"`
+	LastName  string `json:"last_name"`
+	Email     string `json:"email"`
+}
+
+// FullName is the profile's first and last name, empty when it has neither.
+func (u User) FullName() string {
+	return strings.TrimSpace(strings.TrimSpace(u.FirstName) + " " + strings.TrimSpace(u.LastName))
 }
 
 // APIError is a request the server refused.
@@ -136,7 +148,7 @@ func (c *Client) Me(ctx context.Context) (User, error) {
 	}
 	c.mu.Lock()
 	c.self = u
-	c.remember(u.ID, u.Username)
+	c.remember(u)
 	c.mu.Unlock()
 	return u, nil
 }
@@ -270,35 +282,54 @@ func (c *Client) getPost(ctx context.Context, id string) (wirePost, error) {
 	return p, nil
 }
 
-// username resolves one author.
-func (c *Client) username(ctx context.Context, userID string) (string, error) {
-	names, err := c.usernames(ctx, []wirePost{{UserID: userID}})
+// user resolves one author. An account the server does not return is the
+// zero User with no error.
+func (c *Client) user(ctx context.Context, userID string) (User, error) {
+	users, err := c.accounts(ctx, []string{userID})
 	if err != nil {
-		return "", err
+		return User{}, err
 	}
-	return names[userID], nil
+	return users[userID], nil
 }
 
 // usernames resolves the authors of posts, asking the server only for the ones
 // not already known.
 func (c *Client) usernames(ctx context.Context, posts []wirePost) (map[string]string, error) {
-	names := make(map[string]string)
+	ids := make([]string, 0, len(posts))
+	for _, p := range posts {
+		ids = append(ids, p.UserID)
+	}
+	users, err := c.accounts(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	names := make(map[string]string, len(users))
+	for id, u := range users {
+		names[id] = u.Username
+	}
+	return names, nil
+}
+
+// accounts resolves accounts by id, asking the server only for the ones not
+// already known. An id the server does not return maps to the zero User.
+func (c *Client) accounts(ctx context.Context, ids []string) (map[string]User, error) {
+	out := make(map[string]User)
 	var missing []string
 	c.mu.Lock()
-	for _, p := range posts {
-		if _, seen := names[p.UserID]; seen || p.UserID == "" {
+	for _, id := range ids {
+		if _, seen := out[id]; seen || id == "" {
 			continue
 		}
-		if name, ok := c.users[p.UserID]; ok {
-			names[p.UserID] = name
+		if u, ok := c.users[id]; ok {
+			out[id] = u
 			continue
 		}
-		names[p.UserID] = ""
-		missing = append(missing, p.UserID)
+		out[id] = User{}
+		missing = append(missing, id)
 	}
 	c.mu.Unlock()
 	if len(missing) == 0 {
-		return names, nil
+		return out, nil
 	}
 
 	var users []User
@@ -307,26 +338,29 @@ func (c *Client) usernames(ctx context.Context, posts []wirePost) (map[string]st
 	}
 	c.mu.Lock()
 	for _, u := range users {
-		names[u.ID] = u.Username
-		c.remember(u.ID, u.Username)
+		if _, asked := out[u.ID]; !asked {
+			continue
+		}
+		out[u.ID] = u
+		c.remember(u)
 	}
 	c.mu.Unlock()
-	return names, nil
+	return out, nil
 }
 
-// remember caches a username. The cache is a bound rather than an eviction
-// policy: names change rarely, and a full cache is simply emptied.
-func (c *Client) remember(id, username string) {
-	if id == "" || username == "" {
+// remember caches an account. The cache is a bound rather than an eviction
+// policy: profiles change rarely, and a full cache is simply emptied.
+func (c *Client) remember(u User) {
+	if u.ID == "" || u.Username == "" {
 		return
 	}
 	if len(c.users) >= userCacheSize {
 		clear(c.users)
 		if c.self.ID != "" {
-			c.users[c.self.ID] = c.self.Username
+			c.users[c.self.ID] = c.self
 		}
 	}
-	c.users[id] = username
+	c.users[u.ID] = u
 }
 
 // Post implements app.ChatPlatform.

@@ -91,9 +91,17 @@ type ChatMessage struct {
 	ChannelType        string
 	// RootID is the thread the message was posted in, empty when it started
 	// none.
-	RootID   string
-	UserID   string
-	Username string
+	RootID string
+	// UserID is the sender's account and Username its handle, as the
+	// platform's users API reports it. UserFullName and UserEmail are the
+	// person's name and address from the same profile, empty when the profile
+	// has none or the platform does not show it to the bot. They are what
+	// lets an agent find the same person in other systems, where the chat
+	// handle means nothing.
+	UserID       string
+	Username     string
+	UserFullName string
+	UserEmail    string
 	// Text is the message with the bot's mention removed.
 	Text      string
 	CreatedAt time.Time
@@ -314,6 +322,8 @@ func (c *Chat) Handle(ctx context.Context, m ChatMessage) (ChatOutcome, error) {
 		ThreadID:       thread,
 		UserID:         m.UserID,
 		Username:       m.Username,
+		UserFullName:   cutBytes(m.UserFullName, store.ChatSenderValueBytes),
+		UserEmail:      cutBytes(m.UserEmail, store.ChatSenderValueBytes),
 		ChannelName:    chatChannelName(m),
 		ChannelType:    m.ChannelType,
 	}, chatOrphanAfter)

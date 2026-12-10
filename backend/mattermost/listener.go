@@ -202,7 +202,9 @@ func (l *Listener) dispatch(ctx context.Context, m app.ChatMessage) {
 		// The handler outlives a shutdown that starts mid-message: a claim
 		// abandoned halfway is one the reply loop answers five minutes later
 		// with "ask again", and finishing is cheaper than that.
-		outcome, err := l.handler.Handle(context.WithoutCancel(ctx), m)
+		ctx := context.WithoutCancel(ctx)
+		l.describe(ctx, &m)
+		outcome, err := l.handler.Handle(ctx, m)
 		switch {
 		case err != nil:
 			l.log.Error("a post could not be handled", "message", m.ID, "error", err)
@@ -210,6 +212,40 @@ func (l *Listener) dispatch(ctx context.Context, m app.ChatMessage) {
 			l.log.Debug("post handled", "message", m.ID, "outcome", outcome.String())
 		}
 	}()
+}
+
+// describe fills in who the sender is, from their account, for a post that may
+// be a request.
+//
+// The event's sender_name is not the handle: the server renders it by its
+// "teammate name display" setting, so it is as often a full name or a
+// nickname. The account is read instead — cached, so a person who keeps
+// talking costs one request — and it also carries the profile's name and
+// email address. It is best effort: when the read fails the post keeps the
+// event's name, and a header without a full name is still a header.
+//
+// A reply in a thread may be a request without naming the bot, so it is
+// described too; a top-level post that names nobody is not looked at.
+func (l *Listener) describe(ctx context.Context, m *app.ChatMessage) {
+	if m.FromSelf || m.FromBot || m.FromWebhook || m.System || m.UserID == "" {
+		return
+	}
+	if !(m.MentionsBot || m.Direct) && (m.RootID == "" || m.MentionsOthers) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
+	defer cancel()
+	u, err := l.client.user(ctx, m.UserID)
+	if err != nil {
+		l.log.Warn("could not read the sender of a post", "message", m.ID, "error", err)
+		return
+	}
+	if u.Username == "" {
+		return
+	}
+	m.Username = u.Username
+	m.UserFullName = u.FullName()
+	m.UserEmail = u.Email
 }
 
 // keepAlive pings the server, and ends the session when a ping goes
