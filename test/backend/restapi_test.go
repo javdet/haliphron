@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	runv1 "github.com/automagicops/haliphron/api/run/v1"
+	"github.com/automagicops/haliphron/backend/app"
 	"github.com/automagicops/haliphron/backend/run"
 	"github.com/automagicops/haliphron/backend/store"
 )
@@ -343,7 +344,7 @@ func TestTheRunListFiltersAndPages(t *testing.T) {
 	second := h.Submit(func(r *run.SubmitRequest) {
 		r.RepoURL = "https://gitlab.com/example/other"
 	})
-	if _, err := h.App.Cancel(context.Background(), first.ID, "operator", "not needed"); err != nil {
+	if _, err := h.App.Cancel(context.Background(), first.ID, "operator", "not needed", app.Unlimited); err != nil {
 		t.Fatalf("cancel: %v", err)
 	}
 

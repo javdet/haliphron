@@ -190,6 +190,10 @@ func (s *Server) Handler() http.Handler {
 
 	mux.HandleFunc("POST "+BasePath+"/tokens", s.scoped(store.ScopeAdmin, s.createToken))
 	mux.HandleFunc("GET "+BasePath+"/tokens", s.scoped(store.ScopeAdmin, s.listTokens))
+	mux.HandleFunc("PATCH "+BasePath+"/tokens/{id}", s.scoped(store.ScopeAdmin, s.patchToken))
+	// The caller's own token: what the UI reads to know which of its pages
+	// and choices apply. Any scope may ask about itself.
+	mux.HandleFunc("GET "+BasePath+"/token", s.authenticated(s.currentToken))
 	mux.HandleFunc("DELETE "+BasePath+"/tokens/{id}", s.scoped(store.ScopeAdmin, s.revokeToken))
 	mux.HandleFunc("POST "+BasePath+"/tokens/{id}/remove", s.scoped(store.ScopeAdmin, s.removeToken))
 
@@ -220,6 +224,10 @@ func (c caller) Name() string {
 	return "token:" + c.token.Name
 }
 
+// Access is what the caller's role limit reaches: its token's, or for a
+// per-run token its run's.
+func (c caller) Access() app.Access { return app.AccessOf(c.token, c.Parent) }
+
 // Via is how the run arrived, which is the value the depth and parent
 // accounting hang off.
 func (c caller) Via() string {
@@ -229,7 +237,13 @@ func (c caller) Via() string {
 	return "api"
 }
 
-// scoped authenticates and checks a scope before handing over.
+// authenticated authenticates and hands over, whatever the token's scopes.
+func (s *Server) authenticated(next func(http.ResponseWriter, *http.Request, caller)) http.HandlerFunc {
+	return s.scoped("", next)
+}
+
+// scoped authenticates and checks a scope before handing over. An empty scope
+// checks none.
 func (s *Server) scoped(scope string, next func(http.ResponseWriter, *http.Request, caller)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		presented, ok := bearer(r)
@@ -249,7 +263,7 @@ func (s *Server) scoped(scope string, next func(http.ResponseWriter, *http.Reque
 			s.internal(w, r, err)
 			return
 		}
-		if !token.Allows(scope) {
+		if scope != "" && !token.Allows(scope) {
 			s.fail(w, http.StatusForbidden, "forbidden", "this token does not carry "+scope, "")
 			return
 		}
@@ -292,6 +306,8 @@ func (s *Server) failFor(w http.ResponseWriter, r *http.Request, err error) {
 		tooLarge *run.PromptTooLargeError
 		inUse    *store.ClusterInUseError
 		keyInUse *store.ModelCredentialInUseError
+		// notAllowed is a role the caller's limit does not reach.
+		notAllowed *app.RoleNotPermittedError
 	)
 	switch {
 	case errors.As(err, &invalid):
@@ -311,6 +327,8 @@ func (s *Server) failFor(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, app.ErrLockFromAgent):
 		s.fail(w, http.StatusForbidden, "forbidden",
 			"a run's own token cannot remove another run's lock", "")
+	case errors.As(err, &notAllowed):
+		s.fail(w, http.StatusForbidden, "forbidden", notAllowed.Error(), "role")
 	case errors.Is(err, app.ErrDeferredNotYours):
 		s.fail(w, http.StatusForbidden, "forbidden",
 			"a run's own token cancels only the deferred runs that run created", "")

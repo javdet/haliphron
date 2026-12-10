@@ -54,6 +54,13 @@ type SubmitRequest struct {
 	CreatedBy  string
 	CreatedVia string
 
+	// AllowedRoles is the role limit of the caller admitting the run, nil
+	// for none. Admission refuses a Role it does not reach, a run without a
+	// role included, and a root run records it as its own limit; a child
+	// records its parent's instead, whatever this says. A transport sets it
+	// from the caller's token, and nothing stores it in a template.
+	AllowedRoles []string
+
 	// Inputs are files sent with the request — today the files attached to a
 	// chat message — that the agent finds under runv1.DirInputs. Admission
 	// checks them against the installation's caps, sniffs their type, stores

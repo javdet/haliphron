@@ -623,6 +623,12 @@ export interface ApiToken {
   scopes: Scope[]
   subject?: string
   run_id?: string
+  /**
+   * The roles the token is limited to: it reaches only the runs admitted under
+   * one of them, and never a run without a role. Null is every role; absent is
+   * a backend from before role limits, which is every role too.
+   */
+  allowed_roles?: string[] | null
   expires_at?: string
   created_at: string
   revoked_at?: string
@@ -634,8 +640,15 @@ export interface ApiTokenSecret {
   name: string
   token: string
   scopes: Scope[]
+  allowed_roles?: string[] | null
   expires_at?: string
 }
+
+/**
+ * The caller's own token, from GET /token. For a run's own token,
+ * allowed_roles is its run's limit.
+ */
+export type CurrentToken = ApiToken
 
 export interface Secret {
   name: string

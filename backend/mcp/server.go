@@ -214,6 +214,10 @@ type Caller struct {
 	Parent *store.Run
 }
 
+// Access is what the caller's role limit reaches: its token's, or for a
+// per-run token its run's.
+func (c Caller) Access() app.Access { return app.AccessOf(c.Token, c.Parent) }
+
 func (s *Server) authenticate(r *http.Request) (Caller, *rpcError) {
 	presented, ok := bearer(r)
 	if !ok {

@@ -20,7 +20,7 @@ POST /mcp
 | Server name | `haliphron`, version `1` |
 | Capabilities | `tools`; plus `tasks` under `2025-11-25` — see [Tasks](#tasks) |
 | Maximum request body | 8 MiB |
-| Authentication | `Authorization: Bearer <token>`, same tokens and scopes as the REST API |
+| Authentication | `Authorization: Bearer <token>`, same tokens, scopes and [role limits](rest-api.md#role-limits) as the REST API |
 
 There is no SSE and no long-lived session. A run that takes ten minutes is
 waited for by the caller, not pushed to it.
@@ -76,6 +76,15 @@ Every tool returns the same envelope:
 
 `structuredContent` is the answer. The text block beside it is the same thing
 rendered for a model to read.
+
+## Role limits
+
+A token limited to roles reaches through these tools what it reaches through
+the [REST API](rest-api.md#role-limits). `list_runs`, `list_roles` and
+`get_role` answer only for its roles. `get_run_result` and `cancel_run` answer
+`no such run` for a run of another role or without a role. `run_agent` under
+another role, or without one, is refused with a tool error that names the
+token's roles.
 
 ---
 
@@ -164,7 +173,8 @@ nothing else of its spec. The structured content is:
 
 A role saved without a description has `""`. The text block has one line per
 role, `name — description`, or just the name when there is no description.
-With no roles it is `(none)`.
+With no roles it is `(none)`. A token, or a run, limited to roles is offered
+only those roles.
 
 Pass the chosen `name` as `run_agent`'s `role`.
 
@@ -601,6 +611,11 @@ that does not exist.
 An agent pod holds a `run-mcp` token, scoped to the life of one run. A run it
 starts with `run_agent` is bound to the calling run as its parent, is one level
 deeper, and inherits the parent's `role` and `repo` when it names neither.
+
+A run started by a token limited to roles records that limit, and its own
+token is held to it: the agent can start, list and read only runs of those
+roles, and its children record the same limit. A run started without a limit
+gives its token none.
 
 The maximum depth is 8.
 

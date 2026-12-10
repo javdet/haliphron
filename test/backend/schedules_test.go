@@ -41,7 +41,7 @@ func (h *harness) newSchedule(opts ...func(*app.ScheduleInput)) app.Schedule {
 	for _, opt := range opts {
 		opt(&in)
 	}
-	sch, err := h.App.CreateSchedule(context.Background(), in, "test", "api")
+	sch, err := h.App.CreateSchedule(context.Background(), in, "test", "api", app.Unlimited)
 	if err != nil {
 		h.t.Fatalf("create schedule: %v", err)
 	}
@@ -51,7 +51,7 @@ func (h *harness) newSchedule(opts ...func(*app.ScheduleInput)) app.Schedule {
 // Schedule reads a schedule's current state.
 func (h *harness) Schedule(id runv1.ULID) app.Schedule {
 	h.t.Helper()
-	sch, err := h.App.Schedule(context.Background(), id)
+	sch, err := h.App.Schedule(context.Background(), id, app.Unlimited)
 	if err != nil {
 		h.t.Fatalf("read schedule %s: %v", id, err)
 	}
@@ -255,7 +255,7 @@ func TestForbidSkipsWhileAPreviousRunIsLive(t *testing.T) {
 		t.Errorf("a skip moved last_run_id to %s", skipped.LastRunID)
 	}
 
-	if _, err := h.App.Cancel(context.Background(), first, "test", "done"); err != nil {
+	if _, err := h.App.Cancel(context.Background(), first, "test", "done", app.Unlimited); err != nil {
 		t.Fatal(err)
 	}
 	if got := h.FireAt(due.Add(2*time.Hour + time.Second)); got.Submitted != 1 {
@@ -328,7 +328,7 @@ func TestAFireFencedOnAStaleRevisionAdmitsNothing(t *testing.T) {
 
 	prompt := "a different task"
 	edited, err := h.App.UpdateSchedule(ctx, sch.ID, app.SchedulePatch{
-		Run: &run.SubmitRequest{Prompt: prompt}}, "test", "api")
+		Run: &run.SubmitRequest{Prompt: prompt}}, "test", "api", app.Unlimited)
 	if err != nil {
 		t.Fatal(err)
 	}

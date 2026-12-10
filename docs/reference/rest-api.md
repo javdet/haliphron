@@ -48,6 +48,29 @@ Tokens have three kinds: `user`, `service` and `run-mcp`. A `run-mcp` token is
 issued to an agent pod for the life of one run; requests made with it record
 the run as the parent of anything it creates.
 
+### Role limits
+
+A token without `admin` may also be limited to a list of roles
+(`allowed_roles`). A limited token reaches only the runs admitted under one of
+those roles. It never reaches a run without a role.
+
+| What | A limited token |
+|---|---|
+| `GET /runs`, `GET /stats/runs`, `GET /stats/roles`, `GET /deferred-runs` | lists or counts only the runs of its roles; a `role` filter outside them lists nothing |
+| `GET /runs/{id}` and its `result`, `logs`, `attempts` and `inputs`; `POST /runs/{id}/cancel` and `/retry` | `404 not_found` for a run of another role or without a role |
+| `GET /roles`, `GET /roles/{name}` | only its roles; another role is `404 not_found` |
+| `POST /runs` | `403 forbidden`, `field` `role`, for a role outside the limit or no role |
+| `/schedules`, `/alert-receivers` (reads) | only those whose template names one of its roles |
+
+A run records the limit it was admitted under. Its `run-mcp` token is held to
+that limit, not to anything on the token's own row: an agent started by a
+limited token reaches the same roles as the token, and so do the children it
+starts. A schedule records the limit of whoever last saved it, and its fires
+are admitted under that limit. "Run now" is admitted under the caller's limit.
+
+Locks, clusters, model credentials and the installation's settings are not
+limited by role.
+
 ## Errors
 
 Every failure returns this envelope:
@@ -68,7 +91,7 @@ Every failure returns this envelope:
 |---|---|---|
 | 400 | `invalid_request` | the body could not be read or is not valid JSON |
 | 401 | `unauthenticated` | no bearer token, or the token is not usable |
-| 403 | `forbidden` | the token does not carry the required scope |
+| 403 | `forbidden` | the token does not carry the required scope, or its [role limit](#role-limits) does not reach the role asked for |
 | 404 | `not_found` | no such object |
 | 409 | `run_terminal` | the run has already ended |
 | 409 | `run_live` | the run has not ended, so it cannot be deleted |
@@ -1331,15 +1354,24 @@ Scope: `admin`.
 | `scopes` | array of string | yes | `runs:read`, `runs:write`, `admin`; an unknown scope or an empty array is refused |
 | `subject` | string | no | |
 | `ttl_seconds` | integer | no | omitted or zero means no expiry |
+| `allowed_roles` | array of string, or null | no | the [role limit](#role-limits); omitted or `null` means every role |
 
-Returns `201` with `token_id`, `name`, `token`, `scopes` and `expires_at`.
+Returns `201` with `token_id`, `name`, `token`, `scopes`, `allowed_roles` and
+`expires_at`.
 
 `token` is returned once.
+
+`allowed_roles` is refused with `422 invalid_request` and `field`
+`allowed_roles` when it is empty, when it names a role that does not exist, or
+when `scopes` include `admin`. Duplicates are dropped and the list is returned
+in name order. A role deleted later stays in the limit.
 
 ### `GET /api/v1/tokens`
 
 Scope: `admin`. Returns `token_id`, `name`, `kind`, `scopes`, `subject`,
-`run_id`, `expires_at`, `created_at` and `revoked_at` per token, newest first.
+`run_id`, `allowed_roles`, `expires_at`, `created_at` and `revoked_at` per
+token, newest first. `allowed_roles` is `null` for a token without a role
+limit, and for every `run-mcp` token, whose limit is its run's.
 
 | Query | Notes |
 |---|---|
@@ -1347,6 +1379,28 @@ Scope: `admin`. Returns `token_id`, `name`, `kind`, `scopes`, `subject`,
 | `run_id` | keeps the per-run tokens of one run |
 
 Without either, every token is listed. A per-run token is deleted with its run.
+
+### `PATCH /api/v1/tokens/{id}`
+
+Scope: `admin`. Replaces the token's role limit. The secret and the scopes do
+not change.
+
+| Field | Type | Required | Notes |
+|---|---|---|---|
+| `allowed_roles` | array of string, or null | yes | the new limit; `null` lifts it. A body without the field is refused, so that it is never read as "lift the limit" |
+
+Returns `200` with the token as `GET /tokens` shows it. The same refusals as
+`POST /tokens` apply. A `run-mcp` token, or an unknown one, is `404`.
+
+The new limit applies from the token's next request. Runs the token already
+started keep the limit they were admitted under. Every change writes a
+`token.roles_changed` audit record with the old and the new limit.
+
+### `GET /api/v1/token`
+
+Any scope. Returns the caller's own token as `GET /tokens` shows it, without
+its secret. For a `run-mcp` token, `allowed_roles` is its run's limit. The UI
+reads it to know which choices apply.
 
 ### `DELETE /api/v1/tokens/{id}`
 

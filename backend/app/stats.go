@@ -11,9 +11,10 @@ import (
 // that the page and the dashboard cannot disagree about what a number means.
 
 // RunStats counts runs per cluster and reported status since a point in time,
-// or over every run when since is nil.
-func (s *Service) RunStats(ctx context.Context, since *time.Time) ([]store.ClusterRunStats, error) {
-	return s.store.RunStats(ctx, since)
+// or over every run when since is nil, counting only the runs the access
+// reaches.
+func (s *Service) RunStats(ctx context.Context, since *time.Time, access Access) ([]store.ClusterRunStats, error) {
+	return s.store.RunStats(ctx, since, access.Roles)
 }
 
 // RunHistograms buckets run duration and queue wait per cluster over every run.

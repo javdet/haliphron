@@ -6,6 +6,7 @@ import (
 
 	clusterv1 "github.com/automagicops/haliphron/api/cluster/v1"
 	runv1 "github.com/automagicops/haliphron/api/run/v1"
+	"github.com/automagicops/haliphron/backend/app"
 	"github.com/automagicops/haliphron/backend/store"
 	"github.com/automagicops/haliphron/fake/controller"
 )
@@ -187,7 +188,7 @@ func TestAReassignedRunIsAbandonedByItsFormerHolder(t *testing.T) {
 	}
 
 	// An operator retries the run: ownership is revoked and the epoch rises.
-	if _, err := h.App.Retry(ctx, admitted.ID, "operator"); err != nil {
+	if _, err := h.App.Retry(ctx, admitted.ID, "operator", app.Unlimited); err != nil {
 		t.Fatalf("retry: %v", err)
 	}
 	before := len(c.SentFor(admitted.ID))

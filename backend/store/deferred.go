@@ -118,6 +118,9 @@ type DeferredFilter struct {
 	Parent runv1.ULID
 	// RunID finds the row a run was fired from.
 	RunID runv1.ULID
+	// Roles keeps the rows whose run will be admitted under one of these
+	// roles, for a caller limited to them. Nil keeps every row.
+	Roles []string
 	Limit int
 }
 
@@ -143,6 +146,11 @@ func (s *Store) ListDeferred(ctx context.Context, f DeferredFilter) ([]DeferredR
 	}
 	if f.RunID != "" {
 		add("d.run_id = $%d", f.RunID)
+	}
+	if f.Roles != nil {
+		// The template's role is its parent's, and the row's run is admitted
+		// under it.
+		add("d.template->>'role' = ANY($%d::text[])", textArray(f.Roles))
 	}
 	query := deferredColumns
 	if len(where) > 0 {

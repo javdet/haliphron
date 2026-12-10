@@ -41,16 +41,21 @@ const TokenPrefix = "hlt_"
 
 // Token is an issued credential. Secret is set only by Create, and only once.
 type Token struct {
-	ID        runv1.ULID
-	Name      string
-	Kind      string
-	Scopes    []string
-	Subject   string
-	RunID     runv1.ULID
-	ExpiresAt *time.Time
-	CreatedBy string
-	CreatedAt time.Time
-	RevokedAt *time.Time
+	ID      runv1.ULID
+	Name    string
+	Kind    string
+	Scopes  []string
+	Subject string
+	RunID   runv1.ULID
+	// AllowedRoles limits the token to runs admitted under these roles. Nil
+	// is every role, and runs without one; a token limited to roles never
+	// reaches a run without a role. A per-run token carries none of its own:
+	// it is held to its run's runs.allowed_roles instead.
+	AllowedRoles []string
+	ExpiresAt    *time.Time
+	CreatedBy    string
+	CreatedAt    time.Time
+	RevokedAt    *time.Time
 
 	Secret string
 }
@@ -60,6 +65,27 @@ type Token struct {
 // nobody remembers and everybody works around by granting all three.
 func (t Token) Allows(scope string) bool {
 	return slices.Contains(t.Scopes, ScopeAdmin) || slices.Contains(t.Scopes, scope)
+}
+
+// RoleAllowed reports whether a role limit reaches a role. A nil limit reaches
+// every role and the runs without one; a limit that is set reaches only the
+// roles it names, and never the empty role.
+func RoleAllowed(limit []string, role string) bool {
+	if limit == nil {
+		return true
+	}
+	return role != "" && slices.Contains(limit, role)
+}
+
+// rolesArray renders a role limit for a nullable text[] column: NULL for no
+// limit, a literal for a list. An empty list that is not nil is written as
+// '{}' and refused by the column's CHECK rather than read as "every role".
+// Read back with pgArray, NULL is nil and a list a non-nil slice.
+func rolesArray(roles []string) any {
+	if roles == nil {
+		return nil
+	}
+	return textArray(roles)
 }
 
 // ErrTokenInvalid is an unknown, revoked or expired credential. The three are
@@ -87,11 +113,12 @@ func (s *Store) CreateToken(ctx context.Context, t Token, ttl time.Duration) (To
 
 	err = s.db.QueryRowContext(ctx, `
 		INSERT INTO api_tokens (id, name, kind, token_sha256, scopes, subject, run_id,
-		                        expires_at, created_by)
-		VALUES ($1, $2, $3, $4, $5::text[], $6, $7, $8, $9)
+		                        expires_at, created_by, allowed_roles)
+		VALUES ($1, $2, $3, $4, $5::text[], $6, $7, $8, $9, $10::text[])
 		RETURNING created_at`,
 		t.ID, t.Name, t.Kind, digest[:], textArray(t.Scopes), nullString(t.Subject),
-		nullString(string(t.RunID)), nullTime(t.ExpiresAt), t.CreatedBy).Scan(&t.CreatedAt)
+		nullString(string(t.RunID)), nullTime(t.ExpiresAt), t.CreatedBy,
+		rolesArray(t.AllowedRoles)).Scan(&t.CreatedAt)
 	if err != nil {
 		return Token{}, fmt.Errorf("store: create token %s: %w", t.Name, err)
 	}
@@ -116,10 +143,11 @@ func (s *Store) AuthenticateToken(ctx context.Context, presented string) (Token,
 		revoked sql.NullTime
 	)
 	err := s.db.QueryRowContext(ctx, `
-		SELECT id, name, kind, scopes, subject, run_id, expires_at, created_by, created_at, revoked_at
+		SELECT id, name, kind, scopes, subject, run_id, expires_at, created_by, created_at, revoked_at,
+		       allowed_roles
 		FROM api_tokens WHERE token_sha256 = $1`, digest[:]).Scan(
 		&t.ID, &t.Name, &t.Kind, pgArray(&t.Scopes), &subject, &runID,
-		&expires, &t.CreatedBy, &t.CreatedAt, &revoked)
+		&expires, &t.CreatedBy, &t.CreatedAt, &revoked, pgArray(&t.AllowedRoles))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Token{}, ErrTokenInvalid
 	}
@@ -160,7 +188,8 @@ type TokenFilter struct {
 // ListTokens returns the issued credentials, without a secret among them.
 func (s *Store) ListTokens(ctx context.Context, filter TokenFilter) ([]Token, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, name, kind, scopes, subject, run_id, expires_at, created_by, created_at, revoked_at
+		SELECT id, name, kind, scopes, subject, run_id, expires_at, created_by, created_at, revoked_at,
+		       allowed_roles
 		FROM api_tokens
 		WHERE (cardinality($1::text[]) = 0 OR kind = ANY($1::text[]))
 		  AND ($2::text IS NULL OR run_id = $2::text)
@@ -180,7 +209,7 @@ func (s *Store) ListTokens(ctx context.Context, filter TokenFilter) ([]Token, er
 			revoked sql.NullTime
 		)
 		if err := rows.Scan(&t.ID, &t.Name, &t.Kind, pgArray(&t.Scopes), &subject, &runID,
-			&expires, &t.CreatedBy, &t.CreatedAt, &revoked); err != nil {
+			&expires, &t.CreatedBy, &t.CreatedAt, &revoked, pgArray(&t.AllowedRoles)); err != nil {
 			return nil, fmt.Errorf("store: scan token: %w", err)
 		}
 		t.Subject = subject.String
@@ -190,6 +219,76 @@ func (s *Store) ListTokens(ctx context.Context, filter TokenFilter) ([]Token, er
 		out = append(out, t)
 	}
 	return out, rows.Err()
+}
+
+// SetTokenRoles replaces the role limit of a user or service token, live or
+// not, and records the change in the same transaction. Nil lifts the limit.
+//
+// It is the one thing about a token that changes after it is issued. A team's
+// roles change more often than its people do, and reissuing a token means
+// handing a new secret to everybody who holds the old one; the scopes stay
+// fixed, because widening what a secret already in circulation can do is the
+// change worth a new secret.
+//
+// A per-run token's limit is its run's and is not stored on the token, and an
+// admin token is never limited: the first is refused as not found, and the
+// second with ErrAdminTokenUnlimited.
+func (s *Store) SetTokenRoles(ctx context.Context, id runv1.ULID, roles []string, actor string) (Token, error) {
+	var t Token
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		var (
+			subject  sql.NullString
+			runID    sql.NullString
+			expires  sql.NullTime
+			revoked  sql.NullTime
+			previous []string
+			scopes   []string
+		)
+		err := tx.QueryRowContext(ctx, `
+			SELECT allowed_roles, scopes FROM api_tokens
+			WHERE id = $1 AND kind <> $2 FOR UPDATE`, id, TokenKindRunMCP).Scan(pgArray(&previous), pgArray(&scopes))
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("store: read token %s: %w", id, err)
+		}
+		if roles != nil && slices.Contains(scopes, ScopeAdmin) {
+			return ErrAdminTokenUnlimited
+		}
+		err = tx.QueryRowContext(ctx, `
+			UPDATE api_tokens SET allowed_roles = $2::text[]
+			WHERE id = $1
+			RETURNING id, name, kind, scopes, subject, run_id, expires_at, created_by, created_at,
+			          revoked_at, allowed_roles`, id, rolesArray(roles)).Scan(
+			&t.ID, &t.Name, &t.Kind, pgArray(&t.Scopes), &subject, &runID,
+			&expires, &t.CreatedBy, &t.CreatedAt, &revoked, pgArray(&t.AllowedRoles))
+		if err != nil {
+			return fmt.Errorf("store: set roles of token %s: %w", id, err)
+		}
+		t.Subject = subject.String
+		t.RunID = runv1.ULID(runID.String)
+		t.ExpiresAt = timePtr(expires)
+		t.RevokedAt = timePtr(revoked)
+		return appendAudit(ctx, tx, AuditEntry{
+			Actor: actor, ActorKind: "user", Action: AuditTokenRolesChanged,
+			SubjectKind: "token", SubjectID: string(id),
+			Payload: map[string]any{"name": t.Name, "from": rolesPayload(previous), "to": rolesPayload(roles)},
+		})
+	})
+	return t, err
+}
+
+// ErrAdminTokenUnlimited is a role limit asked of an admin token. admin writes
+// roles, so a limit on it would be one it could lift itself.
+var ErrAdminTokenUnlimited = errors.New("store: an admin token cannot be limited to roles")
+
+// rolesPayload is a role limit as the audit log records it: null for none.
+func rolesPayload(roles []string) any {
+	if roles == nil {
+		return nil
+	}
+	return roles
 }
 
 // RevokeToken ends a credential.

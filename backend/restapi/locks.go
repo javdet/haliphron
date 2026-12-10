@@ -117,14 +117,14 @@ func deferredView(d app.DeferredRun) deferredResponse {
 	}
 }
 
-func (s *Server) listDeferred(w http.ResponseWriter, r *http.Request, _ caller) {
+func (s *Server) listDeferred(w http.ResponseWriter, r *http.Request, c caller) {
 	q := r.URL.Query()
 	rows, err := s.app.DeferredRuns(r.Context(), store.DeferredFilter{
 		State:  q.Get("state"),
 		Parent: runv1.ULID(q.Get("parent_run_id")),
 		RunID:  runv1.ULID(q.Get("run_id")),
 		Limit:  intParam(r, "limit", 100),
-	})
+	}, c.Access())
 	if err != nil {
 		s.failFor(w, r, err)
 		return
@@ -136,8 +136,8 @@ func (s *Server) listDeferred(w http.ResponseWriter, r *http.Request, _ caller) 
 	s.write(w, http.StatusOK, map[string]any{"deferred_runs": items})
 }
 
-func (s *Server) getDeferred(w http.ResponseWriter, r *http.Request, _ caller) {
-	d, err := s.app.DeferredRun(r.Context(), runv1.ULID(r.PathValue("id")))
+func (s *Server) getDeferred(w http.ResponseWriter, r *http.Request, c caller) {
+	d, err := s.app.DeferredRun(r.Context(), runv1.ULID(r.PathValue("id")), c.Access())
 	if err != nil {
 		s.failFor(w, r, err)
 		return
@@ -146,7 +146,8 @@ func (s *Server) getDeferred(w http.ResponseWriter, r *http.Request, _ caller) {
 }
 
 func (s *Server) cancelDeferred(w http.ResponseWriter, r *http.Request, c caller) {
-	d, err := s.app.CancelDeferred(r.Context(), runv1.ULID(r.PathValue("id")), c.Parent, c.Name(), c.Via())
+	d, err := s.app.CancelDeferred(r.Context(), runv1.ULID(r.PathValue("id")), c.Parent, c.Name(), c.Via(),
+		c.Access())
 	if err != nil {
 		s.failFor(w, r, err)
 		return

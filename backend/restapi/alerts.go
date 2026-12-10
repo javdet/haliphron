@@ -192,8 +192,8 @@ func alertReceiverView(r app.AlertReceiver) alertReceiverResponse {
 	}
 }
 
-func (s *Server) listAlertReceivers(w http.ResponseWriter, r *http.Request, _ caller) {
-	receivers, err := s.app.AlertReceivers(r.Context())
+func (s *Server) listAlertReceivers(w http.ResponseWriter, r *http.Request, c caller) {
+	receivers, err := s.app.AlertReceivers(r.Context(), c.Access())
 	if err != nil {
 		s.failFor(w, r, err)
 		return
@@ -206,8 +206,8 @@ func (s *Server) listAlertReceivers(w http.ResponseWriter, r *http.Request, _ ca
 	s.write(w, http.StatusOK, map[string]any{"alert_receivers": items})
 }
 
-func (s *Server) getAlertReceiver(w http.ResponseWriter, r *http.Request, _ caller) {
-	rc, err := s.app.AlertReceiver(r.Context(), runv1.ULID(r.PathValue("id")))
+func (s *Server) getAlertReceiver(w http.ResponseWriter, r *http.Request, c caller) {
+	rc, err := s.app.AlertReceiver(r.Context(), runv1.ULID(r.PathValue("id")), c.Access())
 	if err != nil {
 		s.failFor(w, r, err)
 		return
@@ -326,9 +326,9 @@ func (s *Server) writeAlertReceiver(w http.ResponseWriter, r *http.Request, stat
 	s.write(w, status, view)
 }
 
-func (s *Server) listAlertDeliveries(w http.ResponseWriter, r *http.Request, _ caller) {
+func (s *Server) listAlertDeliveries(w http.ResponseWriter, r *http.Request, c caller) {
 	deliveries, err := s.app.AlertDeliveries(r.Context(), runv1.ULID(r.PathValue("id")),
-		runv1.ULID(r.URL.Query().Get("before")), intParam(r, "limit", 50))
+		runv1.ULID(r.URL.Query().Get("before")), intParam(r, "limit", 50), c.Access())
 	if err != nil {
 		s.failFor(w, r, err)
 		return
@@ -348,8 +348,8 @@ func (s *Server) listAlertDeliveries(w http.ResponseWriter, r *http.Request, _ c
 	s.write(w, http.StatusOK, map[string]any{"deliveries": items})
 }
 
-func (s *Server) listAlertSuppressions(w http.ResponseWriter, r *http.Request, _ caller) {
-	suppressions, err := s.app.AlertSuppressions(r.Context(), runv1.ULID(r.PathValue("id")))
+func (s *Server) listAlertSuppressions(w http.ResponseWriter, r *http.Request, c caller) {
+	suppressions, err := s.app.AlertSuppressions(r.Context(), runv1.ULID(r.PathValue("id")), c.Access())
 	if err != nil {
 		s.failFor(w, r, err)
 		return

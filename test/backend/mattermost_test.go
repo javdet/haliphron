@@ -894,7 +894,7 @@ func TestDeletingARunDeletesTheReplyItOwed(t *testing.T) {
 		t.Fatalf("handle: %v", err)
 	}
 	id := h.runs(t)[0].ID
-	if _, err := h.App.Cancel(ctx, id, "test", "not needed"); err != nil {
+	if _, err := h.App.Cancel(ctx, id, "test", "not needed", app.Unlimited); err != nil {
 		t.Fatalf("cancel: %v", err)
 	}
 	if err := h.App.Delete(ctx, id, "test"); err != nil {

@@ -72,6 +72,40 @@ curl -sX POST https://haliphron.example.com/api/v1/tokens \
 
 Omitting `ttl_seconds` means the token does not expire.
 
+## Give a team a token limited to its roles
+
+A token without `admin` can be limited to a list of roles. The team holding it
+sees and starts only runs of those roles, and sees only those roles in the
+lists. Runs of other roles, and runs without a role, are hidden from it.
+
+```sh
+curl -sX POST https://haliphron.example.com/api/v1/tokens \
+  -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"name":"payments-team","scopes":["runs:read","runs:write"],
+       "allowed_roles":["payments-coder","payments-reviewer"]}'
+```
+
+Every role named must already exist.
+
+**Include the roles its agents start.** A run started with a limited token
+keeps that limit, and so does the agent's own token. If `payments-coder`
+starts `payments-reviewer` through `run_agent`, both have to be in the list.
+Otherwise the child is refused.
+
+To change the list later, keep the token and send the whole new list. `null`
+lifts the limit:
+
+```sh
+curl -sX PATCH https://haliphron.example.com/api/v1/tokens/$TOKEN_ID \
+  -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"allowed_roles":["payments-coder","payments-reviewer","payments-docs"]}'
+```
+
+The change applies from the token's next request. Runs already started keep
+the limit they were started under. In the UI, the same choice is under
+**Settings → API tokens**: when you mint a token, or with **Roles** on an
+existing token.
+
 ## Install a fresh bootstrap token
 
 A spent token stays spent, and `helm upgrade` does not rotate one: the

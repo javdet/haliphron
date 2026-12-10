@@ -153,8 +153,9 @@ type AlertPayloadError struct{ Detail string }
 
 func (e *AlertPayloadError) Error() string { return "alert payload: " + e.Detail }
 
-// AlertReceivers lists every receiver.
-func (s *Service) AlertReceivers(ctx context.Context) ([]AlertReceiver, error) {
+// AlertReceivers lists the receivers whose template's role the access
+// reaches.
+func (s *Service) AlertReceivers(ctx context.Context, access Access) ([]AlertReceiver, error) {
 	rows, err := s.store.ListAlertReceivers(ctx)
 	if err != nil {
 		return nil, err
@@ -165,18 +166,28 @@ func (s *Service) AlertReceivers(ctx context.Context) ([]AlertReceiver, error) {
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, r)
+		if access.AllowsRole(r.Template.Role) {
+			out = append(out, r)
+		}
 	}
 	return out, nil
 }
 
-// AlertReceiver reads one receiver.
-func (s *Service) AlertReceiver(ctx context.Context, id runv1.ULID) (AlertReceiver, error) {
+// AlertReceiver reads one receiver. A receiver whose template's role the
+// access does not reach is not found.
+func (s *Service) AlertReceiver(ctx context.Context, id runv1.ULID, access Access) (AlertReceiver, error) {
 	row, err := s.store.AlertReceiverByID(ctx, id)
 	if err != nil {
 		return AlertReceiver{}, err
 	}
-	return decodeAlertReceiver(row)
+	r, err := decodeAlertReceiver(row)
+	if err != nil {
+		return AlertReceiver{}, err
+	}
+	if !access.AllowsRole(r.Template.Role) {
+		return AlertReceiver{}, store.ErrNotFound
+	}
+	return r, nil
 }
 
 // CreateAlertReceiver validates and stores a receiver, and returns it with its
@@ -226,7 +237,7 @@ func (s *Service) UpdateAlertReceiver(ctx context.Context, id runv1.ULID, patch 
 	if via == "agent" {
 		return AlertReceiver{}, ErrAlertReceiverFromAgent
 	}
-	current, err := s.AlertReceiver(ctx, id)
+	current, err := s.AlertReceiver(ctx, id, Unlimited)
 	if err != nil {
 		return AlertReceiver{}, err
 	}
@@ -326,16 +337,17 @@ func (s *Service) RotateAlertReceiverToken(ctx context.Context, id runv1.ULID, b
 }
 
 // AlertSuppressions lists the alerts a receiver currently suppresses.
-func (s *Service) AlertSuppressions(ctx context.Context, id runv1.ULID) ([]store.AlertSuppression, error) {
-	if _, err := s.store.AlertReceiverByID(ctx, id); err != nil {
+func (s *Service) AlertSuppressions(ctx context.Context, id runv1.ULID, access Access) ([]store.AlertSuppression, error) {
+	if _, err := s.AlertReceiver(ctx, id, access); err != nil {
 		return nil, err
 	}
 	return s.store.SuppressedAlerts(ctx, id, nil)
 }
 
 // AlertDeliveries pages through a receiver's delivery log, newest first.
-func (s *Service) AlertDeliveries(ctx context.Context, id, before runv1.ULID, limit int) ([]store.AlertDelivery, error) {
-	if _, err := s.store.AlertReceiverByID(ctx, id); err != nil {
+func (s *Service) AlertDeliveries(ctx context.Context, id, before runv1.ULID, limit int,
+	access Access) ([]store.AlertDelivery, error) {
+	if _, err := s.AlertReceiver(ctx, id, access); err != nil {
 		return nil, err
 	}
 	return s.store.AlertDeliveries(ctx, id, before, limit)

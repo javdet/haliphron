@@ -7,6 +7,7 @@ import (
 
 	clusterv1 "github.com/automagicops/haliphron/api/cluster/v1"
 	runv1 "github.com/automagicops/haliphron/api/run/v1"
+	"github.com/automagicops/haliphron/backend/app"
 )
 
 // Under reportComplete the absence of a run means something: the controller is
@@ -150,7 +151,7 @@ func TestCancelIsRedeliveredUntilThePhaseIsTerminal(t *testing.T) {
 		t.Fatalf("report running: %+v", problem)
 	}
 
-	if _, err := h.App.Cancel(context.Background(), admitted.ID, "operator", "changed my mind"); err != nil {
+	if _, err := h.App.Cancel(context.Background(), admitted.ID, "operator", "changed my mind", app.Unlimited); err != nil {
 		t.Fatalf("cancel: %v", err)
 	}
 
@@ -189,7 +190,7 @@ func TestACancellationInTheMaterialisationWindowRidesOnTheAck(t *testing.T) {
 	admitted := h.Submit()
 
 	lease := p.LeaseOne()
-	if _, err := h.App.Cancel(context.Background(), admitted.ID, "operator", "too expensive"); err != nil {
+	if _, err := h.App.Cancel(context.Background(), admitted.ID, "operator", "too expensive", app.Unlimited); err != nil {
 		t.Fatalf("cancel: %v", err)
 	}
 
@@ -207,7 +208,7 @@ func TestCancellingAQueuedRunEndsItImmediately(t *testing.T) {
 	p := newProbe(t, h, "east")
 	admitted := h.Submit()
 
-	if _, err := h.App.Cancel(context.Background(), admitted.ID, "operator", "wrong repo"); err != nil {
+	if _, err := h.App.Cancel(context.Background(), admitted.ID, "operator", "wrong repo", app.Unlimited); err != nil {
 		t.Fatalf("cancel: %v", err)
 	}
 

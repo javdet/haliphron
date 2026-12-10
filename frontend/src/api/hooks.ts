@@ -18,6 +18,7 @@ import {
   type AlertSuppression,
   type ApiToken,
   type ApiTokenSecret,
+  type CurrentToken,
   type Attempt,
   type RunInput,
   type BootstrapToken,
@@ -86,6 +87,7 @@ export const keys = {
   runStats: (since: string | null) => ['stats', 'runs', since ?? 'all'] as const,
   bootstrapTokens: () => ['bootstrap-tokens'] as const,
   tokens: (filter?: TokenFilter) => (filter ? (['tokens', filter] as const) : (['tokens'] as const)),
+  currentToken: () => ['token'] as const,
   secrets: () => ['secrets'] as const,
   modelCredential: () => ['model-credential'] as const,
   modelCredentials: () => ['model-credentials'] as const,
@@ -641,9 +643,45 @@ export function useTokens(filter: TokenFilter, enabled = true) {
 export function useCreateToken() {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: (body: { name: string; scopes: string[]; subject?: string; ttl_seconds?: number }) =>
-      request<ApiTokenSecret>('/tokens', { method: 'POST', body }),
+    mutationFn: (body: {
+      name: string
+      scopes: string[]
+      subject?: string
+      ttl_seconds?: number
+      allowed_roles?: string[]
+    }) => request<ApiTokenSecret>('/tokens', { method: 'POST', body }),
     onSuccess: () => void qc.invalidateQueries({ queryKey: keys.tokens() }),
+  })
+}
+
+/** Replaces a token's role limit; null lifts it. Admin only. */
+export function useSetTokenRoles() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, roles }: { id: string; roles: string[] | null }) =>
+      request<ApiToken>(`/tokens/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        body: { allowed_roles: roles },
+      }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: keys.tokens() })
+      // The browser may hold the very token whose limit changed.
+      void qc.invalidateQueries({ queryKey: keys.currentToken() })
+    },
+  })
+}
+
+/**
+ * The token this browser signed in with: its scopes and its role limit. Read
+ * once a session; a limit changed meanwhile shows on the next reload, and the
+ * backend applies it from the next request whatever this says.
+ */
+export function useCurrentToken() {
+  return useQuery({
+    queryKey: keys.currentToken(),
+    queryFn: ({ signal }) => request<CurrentToken>('/token', { signal }),
+    staleTime: Infinity,
+    retry: false,
   })
 }
 
