@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"strings"
 	"testing"
 )
 
@@ -182,5 +183,57 @@ func TestAnAlertRowMayLackAThreadOnlyWhileItHasASearchWindow(t *testing.T) {
 	if _, err := conn.Exec(`UPDATE chat_triggers SET thread_id = 'post-1', thread_found_at = now()
 		WHERE message_id = $1`, "alert:"+f.runID); err != nil {
 		t.Errorf("an alert row could not be given its thread: %v", err)
+	}
+}
+
+func TestATelegramMessageIsClaimedUnderItsOwnPlatformAndPollsAsItsOwnTransport(t *testing.T) {
+	t.Parallel()
+	conn := newDB(t)
+	if _, err := conn.Exec(`
+		INSERT INTO chat_triggers (platform, message_id, channel_id, thread_id, user_id, username,
+		                           next_attempt_at)
+		VALUES ('telegram', '-1001234567890:42', '-1001234567890', '-1001234567890:t12',
+		        '5', 'alice', now())`); err != nil {
+		t.Fatalf("a Telegram message could not be claimed: %v", err)
+	}
+	if _, err := conn.Exec(`
+		INSERT INTO chat_integrations (platform, transport, allowed_chats, updated_by)
+		VALUES ('telegram', 'polling', '{-1001234567890}', 'test')`); err != nil {
+		t.Errorf("a Telegram integration could not be saved: %v", err)
+	}
+	if _, err := conn.Exec(`
+		INSERT INTO chat_integrations (platform, transport, updated_by)
+		VALUES ('mattermost', 'carrier-pigeon', 'test')`); err == nil {
+		t.Error("an unknown transport was accepted")
+	}
+	var allowed []byte
+	if err := conn.QueryRow(`SELECT allowed_chats FROM chat_integrations WHERE platform = 'telegram'`).
+		Scan(&allowed); err != nil || string(allowed) != "{-1001234567890}" {
+		t.Errorf("allowed_chats = %s %v", allowed, err)
+	}
+}
+
+func TestTheChatJournalKeysAMessageByPlatformAndBoundsWhatItHolds(t *testing.T) {
+	t.Parallel()
+	conn := newDB(t)
+	insert := func(id, text string) error {
+		_, err := conn.Exec(`
+			INSERT INTO chat_journal (platform, message_id, channel_id, thread_id, text, created_at)
+			VALUES ('telegram', $1, '-1001', '-1001:t12', $2, now())`, id, text)
+		return err
+	}
+	if err := insert("-1001:13", "hello"); err != nil {
+		t.Fatalf("journal a message: %v", err)
+	}
+	if err := insert("-1001:13", "again"); err == nil {
+		t.Error("the same message was journalled twice")
+	}
+	if err := insert("-1001:14", strings.Repeat("x", 65537)); err == nil {
+		t.Error("a text past 64 KiB was journalled")
+	}
+	if _, err := conn.Exec(`
+		INSERT INTO chat_journal (platform, message_id, channel_id, thread_id, created_at)
+		VALUES ('slack', 'C1:1.0', 'C1', 'C1:1.0', now())`); err == nil {
+		t.Error("a platform with a history API was journalled")
 	}
 }

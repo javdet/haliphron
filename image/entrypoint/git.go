@@ -353,6 +353,10 @@ func phaseClone(ctx context.Context, r *Run) error {
 		}
 	}
 
+	// Before the run's branch, so that a target named like the default branch
+	// still ends up where it always did: on the base.
+	r.ensureDefaultBranch(ctx, r.primaryRepo())
+
 	// The clone is the first moment .git exists, and the agent must not start
 	// before the run's own directory is excluded from it — otherwise the forced
 	// commit of the commit phase commits the run's output into the pull request.
@@ -373,6 +377,78 @@ func phaseClone(ctx context.Context, r *Run) error {
 		}
 	}
 	return nil
+}
+
+// ensureDefaultBranch gives a clone of a base other than the remote's default
+// branch a local branch of the default as well, with its remote-tracking ref and
+// origin/HEAD.
+//
+// `git clone --branch <base>` leaves only <base> local, and with a depth it is
+// also single-branch: no origin/<default>, no origin/HEAD, and a fetch refspec
+// that will never bring them. Anything the agent runs that names the default
+// branch — `git diff main...`, `git log origin/HEAD..`, a role's own script or
+// skill — then fails on a ref that does not exist, in every role alike.
+//
+// Best effort: a repository whose default branch cannot be fetched is still
+// the repository the run asked for, so a failure is logged and the run goes on.
+func (r *Run) ensureDefaultBranch(ctx context.Context, w *repoWork) {
+	if w.BaseBranch == "" {
+		return // cloned the default branch itself
+	}
+	out, code, err := r.gitAt(ctx, w.Dir, w, "ls-remote", "--symref", "origin", "HEAD")
+	if err != nil || code != 0 {
+		r.logf("could not ask %s for its default branch; %s has only %s", w.URL, w.label(), w.BaseBranch)
+		return
+	}
+	def := remoteDefaultBranch(out)
+	if def == "" || def == w.BaseBranch {
+		return
+	}
+	if _, code, err := r.gitAt(ctx, w.Dir, w, "rev-parse", "--verify", "--quiet", "refs/heads/"+def); err == nil && code == 0 {
+		return
+	}
+
+	var steps [][]string
+	// A full clone already fetched every branch; a single-branch one did not.
+	if _, code, err := r.gitAt(ctx, w.Dir, w, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/"+def); err != nil || code != 0 {
+		fetch := []string{"fetch", "--quiet", "--no-tags"}
+		if w.Depth > 0 {
+			fetch = append(fetch, "--depth", strconv.Itoa(w.Depth))
+		}
+		fetch = append(fetch, "origin", "+refs/heads/"+def+":refs/remotes/origin/"+def)
+		steps = append(steps,
+			// So that a later `git fetch` by the agent keeps origin/<default> current.
+			[]string{"remote", "set-branches", "--add", "origin", def},
+			fetch)
+	}
+	steps = append(steps,
+		[]string{"remote", "set-head", "origin", def},
+		[]string{"branch", "--track", def, "origin/" + def})
+	for _, args := range steps {
+		if _, code, err := r.gitAt(ctx, w.Dir, w, args...); err != nil || code != 0 {
+			r.logf("could not create the default branch %s in %s (git %s failed)", def, w.label(), args[0])
+			return
+		}
+	}
+	r.logf("created the default branch %s in %s beside the base %s", def, w.label(), w.BaseBranch)
+}
+
+// remoteDefaultBranch reads the branch HEAD points at from the output of
+// `git ls-remote --symref origin HEAD` ("ref: refs/heads/main\tHEAD"). A name
+// git would take for an option is not a branch name and is ignored.
+func remoteDefaultBranch(lsRemote string) string {
+	for _, line := range strings.Split(lsRemote, "\n") {
+		ref, ok := strings.CutPrefix(strings.TrimSpace(line), "ref: refs/heads/")
+		if !ok {
+			continue
+		}
+		name, rest, _ := strings.Cut(ref, "\t")
+		if strings.TrimSpace(rest) != "HEAD" || name == "" || strings.HasPrefix(name, "-") {
+			continue
+		}
+		return name
+	}
+	return ""
 }
 
 // phaseCloneExtra clones the extra repositories beside the workspace, each onto
@@ -415,6 +491,7 @@ func phaseCloneExtra(ctx context.Context, r *Run) error {
 				return gitFailure("SubmodulesFailed", out, "cloning the submodules of %s", w.URL)
 			}
 		}
+		r.ensureDefaultBranch(ctx, w)
 		if out, code, err := r.gitAt(ctx, w.Dir, w, "checkout", "-B", r.cfg.TargetBranch); err != nil {
 			return failWrap(runv1.ExitGit, "BranchFailed", err, "creating %s in %s", r.cfg.TargetBranch, w.Dir)
 		} else if code != 0 {

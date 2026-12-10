@@ -538,6 +538,79 @@ slack:
   threadWindowMinutes: 240
 
 # -----------------------------------------------------------------------------
+# The Telegram bot
+# -----------------------------------------------------------------------------
+#
+# Like the other two bots, it can be configured here or in the UI (Integrations
+# → Telegram), and the UI is the usual answer. Set `enabled` here only to pin
+# the configuration to the release; while it is set the UI shows it read-only.
+#
+# A bot made with @BotFather. A mention of the bot, or a reply to one of its
+# messages, in a chat listed in allowedChats starts a run under `role` below. The
+# topic the message was posted in is quoted into the prompt as context, and the
+# bot acknowledges the request, then posts the result of the run and of every
+# run it started, in the same topic.
+#
+# The bot long-polls the Bot API: the backend needs an outbound connection to
+# api.telegram.org (or to apiURL), and nothing needs to reach the backend. With
+# networkPolicy.enabled, allow that egress. Telegram lets one client poll a bot
+# at a time, so only one API replica polls; the others stand by and take over
+# when it goes away.
+#
+# Make the bot an administrator of a supergroup with Topics enabled (enabling
+# Topics is what turns a group into a supergroup, and gives it a new chat id).
+# An administrator sees every message; a plain member, with privacy mode on,
+# sees only mentions and commands, so the topic quoted as context would have
+# holes. The bot knows only the messages it has seen since it was added.
+#
+# Anyone who can reach the bot can use the role, and anyone can find a bot and
+# message it. That is why allowedChats is mandatory: the bot answers only in the
+# chats listed. Make the role a least-privilege one all the same.
+#
+# The bot runs beside the public API (backend.mode all or api).
+#
+# See docs/how-to/connect-a-telegram-bot.md.
+telegram:
+  enabled: false
+
+  # The Bot API's base address. Empty is https://api.telegram.org; set it only
+  # for a local Bot API server or a proxy.
+  apiURL: ""
+
+  # The role every run from the bot is admitted under. Required. The UI seeds
+  # `classificator`; with the chart, create the role you name here.
+  role: ""
+
+  # The repository runs are pointed at, and its base branch. Empty suits the
+  # classificator, which starts the runs that need one.
+  repo: ""
+  baseBranch: ""
+
+  # The chats the bot answers in, as Telegram chat ids: a supergroup's is
+  # negative and starts with -100, a private chat's is the user's own id.
+  # Required, at least one. A message from any other chat is ignored, and the
+  # backend logs that chat's id at info level, which is the easy way to learn
+  # the id to put here.
+  #   allowedChats: ["-1001234567890"]
+  allowedChats: []
+
+  # The bot token from @BotFather (123456:ABC-...). existingSecret is the
+  # better answer, for the reason it is for Mattermost. Read once at startup.
+  botToken: ""
+  existingSecret: ""
+  existingSecretBotTokenKey: botToken
+
+  # The longest reply posted; a longer answer is cut. Telegram refuses a
+  # message over 4096 characters, and so does the backend for this value.
+  maxPostRunes: 4000
+  # How much of a topic is quoted into the prompt as context.
+  maxThreadBytes: 65536
+  # Once the bot has been asked in a topic, the person talking to it can go on
+  # without a mention for this many minutes after the last exchange, until
+  # someone else posts in the topic. 0 always needs a mention.
+  threadWindowMinutes: 240
+
+# -----------------------------------------------------------------------------
 # The UI
 # -----------------------------------------------------------------------------
 #

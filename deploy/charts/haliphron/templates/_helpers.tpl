@@ -156,6 +156,38 @@ way.
 {{- end -}}
 
 {{/*
+The Telegram bot's one token, the same way again.
+*/}}
+{{- define "haliphron.telegramEnabled" -}}
+{{- if and .Values.telegram.enabled (include "haliphron.servesAPI" .) -}}true{{- end -}}
+{{- end -}}
+{{- define "haliphron.telegramSecretName" -}}
+{{- default (include "haliphron.secretName" .) .Values.telegram.existingSecret -}}
+{{- end -}}
+{{- define "haliphron.telegramBotTokenKey" -}}
+{{- if .Values.telegram.existingSecret -}}{{ .Values.telegram.existingSecretBotTokenKey }}{{- else -}}telegramBotToken{{- end -}}
+{{- end -}}
+{{/*
+allowedChats, comma-joined for HALIPHRON_TELEGRAM_ALLOWED_CHATS. An id written
+unquoted in a values file arrives as a float64, which toString would print in
+exponent form (-1.00123456789e+12); it is printed as an integer instead. A chat
+id fits in 52 bits, so the float holds it exactly.
+*/}}
+{{- define "haliphron.telegramAllowedChats" -}}
+{{- $ids := list -}}
+{{- range .Values.telegram.allowedChats -}}
+{{- if kindIs "string" . -}}
+{{- $ids = append $ids (trim .) -}}
+{{- else if or (kindIs "float64" .) (kindIs "int64" .) (kindIs "int" .) -}}
+{{- $ids = append $ids (printf "%d" (int64 .)) -}}
+{{- else -}}
+{{- $ids = append $ids (toString .) -}}
+{{- end -}}
+{{- end -}}
+{{- join "," $ids -}}
+{{- end -}}
+
+{{/*
 Which half of the ArtifactStore port is in force. Empty means relay, which is
 what an installation gets without configuration.
 */}}
@@ -521,6 +553,42 @@ The Slack bot, refused here for whatever the backend would refuse at startup.
 {{- end -}}
 {{- if and .Values.slack.baseBranch (not .Values.slack.repo) -}}
 {{- fail "slack.baseBranch is set without slack.repo" -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+The Telegram bot, the same way. allowedChats is checked here too: the backend
+refuses to start an enabled bot without one, and a chat id is an integer.
+*/}}
+{{- if .Values.telegram.enabled -}}
+{{- if not (include "haliphron.servesAPI" .) -}}
+{{- fail (printf "telegram.enabled needs the public API listener, and backend.mode is %q: the bot runs beside it. Set backend.mode to all or api, or enable the bot in the release that serves the API" .Values.backend.mode) -}}
+{{- end -}}
+{{- if and .Values.telegram.apiURL (not (regexMatch "^https?://[^/]+" .Values.telegram.apiURL)) -}}
+{{- fail (printf "telegram.apiURL is %q; it is the Bot API's http(s) address, or empty for api.telegram.org" .Values.telegram.apiURL) -}}
+{{- end -}}
+{{- if not .Values.telegram.role -}}
+{{- fail "telegram.role is empty: every run the bot starts is admitted under it, and anyone who can reach the bot can use it. Name a role, and make it a least-privilege one" -}}
+{{- end -}}
+{{- if and .Values.telegram.botToken .Values.telegram.existingSecret -}}
+{{- fail "telegram.botToken and telegram.existingSecret are both set; the pods read the existing Secret, so the token would be written and never used. Keep one." -}}
+{{- end -}}
+{{- if not (or .Values.telegram.botToken .Values.telegram.existingSecret) -}}
+{{- fail "telegram.enabled needs the bot token: set telegram.existingSecret (preferred) or telegram.botToken" -}}
+{{- end -}}
+{{- if and .Values.telegram.baseBranch (not .Values.telegram.repo) -}}
+{{- fail "telegram.baseBranch is set without telegram.repo" -}}
+{{- end -}}
+{{- if not .Values.telegram.allowedChats -}}
+{{- fail "telegram.allowedChats is empty: anyone can find a bot and message it, so the bot answers only in the chats listed. Name at least one chat id, such as \"-1001234567890\"" -}}
+{{- end -}}
+{{- range splitList "," (include "haliphron.telegramAllowedChats" .) -}}
+{{- if not (regexMatch "^-?[0-9]+$" .) -}}
+{{- fail (printf "telegram.allowedChats has %q; a chat id is an integer, such as \"-1001234567890\"" .) -}}
+{{- end -}}
+{{- end -}}
+{{- if gt (int .Values.telegram.maxPostRunes) 4096 -}}
+{{- fail (printf "telegram.maxPostRunes is %v; Telegram refuses a message over 4096 characters" .Values.telegram.maxPostRunes) -}}
 {{- end -}}
 {{- end -}}
 

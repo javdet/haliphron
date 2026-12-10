@@ -235,6 +235,14 @@ another path; the only other writes are deletes (an operator's "clear suppressio
 rows long expired), which can cause an extra run and never a lost one. The delivery endpoint is the
 one REST route outside `scoped`: it authenticates with the receiver's own `hla_` credential in app.
 
+**Telegram has one poller, a journal instead of history, and an allow-list.** Telegram refuses a
+second concurrent `getUpdates`, so one API replica polls, holding a session advisory lock
+(`HoldChatPoller`); correctness never rests on it — a batch's offset is confirmed only after every
+message in it is journalled and handled, and the claim dedupes a redelivery. The Bot API cannot read
+history, so `backend/telegram` records what it is shown in `chat_journal` and `Thread` reads that;
+record only chats `Chat.Allows`, never log a journalled text. A Telegram integration cannot be
+enabled with an empty `allowed_chats`: anyone on Telegram can message a bot.
+
 **Run notes are never deleted row by row to bound their size, and `runs.lineage` has one writer.**
 `run_notes` is partitioned by the owner run's `created_at`, one UTC day each, and space is reclaimed
 only by dropping a whole partition (`DropExpiredNotePartitions` in `backend/store/notes.go`); a

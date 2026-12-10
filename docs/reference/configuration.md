@@ -261,6 +261,34 @@ The process refuses to start when the bot is enabled and either token or the
 role is missing, or when a value is not one of its values. See [connect a Slack
 bot](../how-to/connect-a-slack-bot.md).
 
+### Telegram bot
+
+The Telegram bot follows the same rule: configured here or from the UI
+(Integrations → Telegram), never both. When `HALIPHRON_TELEGRAM_ENABLED` is
+`true`, these variables are the configuration and the UI shows it read-only. It
+runs only in a process that serves the public API. The bot long-polls the Bot
+API, a connection the backend opens, so nothing has to reach the backend; one
+API replica polls at a time and the others stand by. Anyone can message a bot,
+so it answers only in the chats listed in `HALIPHRON_TELEGRAM_ALLOWED_CHATS`.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `HALIPHRON_TELEGRAM_ENABLED` | `false` | turns the bot on |
+| `HALIPHRON_TELEGRAM_API_URL` | — | the Bot API's base address; empty is `https://api.telegram.org`. Set it only for a local Bot API server or a proxy |
+| `HALIPHRON_TELEGRAM_BOT_TOKEN_FILE` | — | path to the bot token from @BotFather (`123456:ABC-…`); checked first |
+| `HALIPHRON_TELEGRAM_BOT_TOKEN` | — | the bot token itself |
+| `HALIPHRON_TELEGRAM_ROLE` | — | required; the role every run from the bot is admitted under |
+| `HALIPHRON_TELEGRAM_REPO` | — | the repository runs are pointed at; empty runs without one |
+| `HALIPHRON_TELEGRAM_BASE_BRANCH` | — | needs `HALIPHRON_TELEGRAM_REPO` |
+| `HALIPHRON_TELEGRAM_ALLOWED_CHATS` | — | required; the chat ids the bot answers in, comma separated (`-1001234567890`; a private chat's id is the user's id). A message from another chat is ignored, and its chat id is logged at info level |
+| `HALIPHRON_TELEGRAM_MAX_POST_RUNES` | `4000` | the longest reply; at most 4096, Telegram's own limit |
+| `HALIPHRON_TELEGRAM_MAX_THREAD_BYTES` | `65536` | how much topic history is quoted into a prompt |
+| `HALIPHRON_TELEGRAM_THREAD_WINDOW_MINUTES` | `240` | how long a topic keeps listening without a mention while one person talks to the bot; between 0 (never) and 10080 |
+
+The process refuses to start when the bot is enabled and the token, the role or
+the allowed chats are missing, or when a value is not one of its values. See
+[connect a Telegram bot](../how-to/connect-a-telegram-bot.md).
+
 ---
 
 ## Controller

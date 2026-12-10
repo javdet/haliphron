@@ -221,7 +221,8 @@ const modelCredential = () => {
 let mattermost = {
   platform: 'mattermost', source: 'none', enabled: false, transport: 'websocket', url: '',
   role: 'classificator', repo: '', base_branch: '',
-  max_post_runes: 16383, max_thread_bytes: 65536, thread_window_minutes: 240, bot_token_configured: false,
+  max_post_runes: 16383, max_thread_bytes: 65536, thread_window_minutes: 240, allowed_chats: [],
+  bot_token_configured: false,
   webhook_token_configured: false, webhook_path: '/api/v1/integrations/mattermost/webhook',
   bot_token_secret: 'mattermost-bot-token', webhook_token_secret: 'mattermost-webhook-token',
   app_token_configured: false, app_token_secret: '',
@@ -229,9 +230,19 @@ let mattermost = {
 let slack = {
   platform: 'slack', source: 'none', enabled: false, transport: 'websocket', url: '',
   role: 'classificator', repo: '', base_branch: '',
-  max_post_runes: 4000, max_thread_bytes: 65536, thread_window_minutes: 240, bot_token_configured: false,
+  max_post_runes: 4000, max_thread_bytes: 65536, thread_window_minutes: 240, allowed_chats: [],
+  bot_token_configured: false,
   webhook_token_configured: false, app_token_configured: false, webhook_path: '',
   bot_token_secret: 'slack-bot-token', webhook_token_secret: '', app_token_secret: 'slack-app-token',
+}
+// Long polling is Telegram's one transport; there is no webhook and no app token.
+let telegram = {
+  platform: 'telegram', source: 'none', enabled: false, transport: 'polling', url: '',
+  role: 'classificator', repo: '', base_branch: '',
+  max_post_runes: 4000, max_thread_bytes: 65536, thread_window_minutes: 240, allowed_chats: [],
+  bot_token_configured: false,
+  webhook_token_configured: false, app_token_configured: false, webhook_path: '',
+  bot_token_secret: 'telegram-bot-token', webhook_token_secret: '', app_token_secret: '',
 }
 
 // Never saved: the backend's default of three days for failed runs, and no
@@ -836,6 +847,22 @@ const routes = [
       app_token_configured: slack.app_token_configured || !!app_token,
     }
     return slack
+  }],
+  ['GET', /^\/api\/v1\/integrations\/telegram$/, () => telegram],
+  ['PUT', /^\/api\/v1\/integrations\/telegram$/, (_m, _url, _fx, payload) => {
+    const { bot_token, app_token: _a, webhook_tokens: _w, ...rest } = payload ?? {}
+    const chats = Array.isArray(rest.allowed_chats) ? rest.allowed_chats.map((c) => String(c).trim()).filter(Boolean) : []
+    const bad = chats.find((c) => !/^-?\d+$/.test(c))
+    if (bad) return invalid('allowed_chats', `allowed_chats has ${JSON.stringify(bad)}; a Telegram chat id is an integer`)
+    if (rest.enabled && chats.length === 0) return invalid('allowed_chats', 'an enabled Telegram integration needs at least one allowed chat')
+    if (rest.transport !== undefined && rest.transport !== 'polling') return invalid('transport', 'the transport for telegram is polling')
+    if (Number(rest.max_post_runes) > 4096) return invalid('max_post_runes', 'max_post_runes is at most 4096 for telegram')
+    if (rest.enabled && !telegram.bot_token_configured && !bot_token) return invalid('bot_token', 'an enabled integration needs the bot token')
+    telegram = {
+      ...telegram, ...rest, allowed_chats: chats, transport: 'polling', source: 'database', updated_by: 'maria-admin', updated_at: iso(0),
+      bot_token_configured: telegram.bot_token_configured || !!bot_token,
+    }
+    return telegram
   }],
   ['GET', /^\/api\/v1\/git-credential$/, () => gitCredential()],
   ['PUT', /^\/api\/v1\/git-credential$/, (_m, _url, _fx, payload) => {

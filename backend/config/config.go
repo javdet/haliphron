@@ -14,6 +14,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/url"
@@ -89,6 +90,76 @@ type Config struct {
 	Mattermost MattermostConfig
 	// Slack is the Slack bot. Off unless switched on.
 	Slack SlackConfig
+	// Telegram is the Telegram bot. Off unless switched on.
+	Telegram TelegramConfig
+}
+
+// TelegramConfig is the installation's Telegram bot: one bot from @BotFather,
+// long-polled by one API replica at a time, whose mentions in the allowed
+// chats become runs under one role.
+type TelegramConfig struct {
+	On bool
+	// APIURL is the Bot API's address; empty is api.telegram.org.
+	APIURL string
+	// BotToken is read from a file in a deployment. It is part of every Bot
+	// API URL, so it is never logged.
+	BotToken string
+	// AllowedChats are the chat ids the bot serves. Required: anyone on
+	// Telegram can message a bot.
+	AllowedChats []string
+	Role         string
+	RepoURL      string
+	BaseBranch   string
+
+	MaxPostRunes        int
+	MaxThreadBytes      int
+	ThreadWindowMinutes int
+}
+
+// Enabled reports whether the bot is configured.
+func (t TelegramConfig) Enabled() bool { return t.On }
+
+// LogValue keeps the token out of any log line the configuration ends up in.
+func (t TelegramConfig) LogValue() slog.Value {
+	return slog.GroupValue(
+		slog.Bool("enabled", t.On),
+		slog.String("api_url", t.APIURL),
+		slog.String("role", t.Role),
+		slog.String("repo", t.RepoURL),
+		slog.Int("allowed_chats", len(t.AllowedChats)),
+		slog.Bool("bot_token_set", t.BotToken != ""),
+	)
+}
+
+// Integration is the configuration as the app's rules validate and run it.
+func (t TelegramConfig) Integration() store.ChatIntegration {
+	return store.ChatIntegration{
+		Platform:            app.ChatPlatformTelegram,
+		Enabled:             true,
+		Transport:           store.ChatTransportPolling,
+		URL:                 t.APIURL,
+		Role:                t.Role,
+		RepoURL:             t.RepoURL,
+		BaseBranch:          t.BaseBranch,
+		MaxPostRunes:        t.MaxPostRunes,
+		MaxThreadBytes:      t.MaxThreadBytes,
+		ThreadWindowMinutes: t.ThreadWindowMinutes,
+		AllowedChats:        t.AllowedChats,
+	}
+}
+
+func (t TelegramConfig) validate() error {
+	if !t.Enabled() {
+		return nil
+	}
+	if err := app.ValidateChatIntegration(t.Integration(), app.ChatCredentials{Bot: t.BotToken != ""}); err != nil {
+		var invalid *run.InvalidRequestError
+		if errors.As(err, &invalid) {
+			return fmt.Errorf("config: the Telegram bot (HALIPHRON_TELEGRAM_*): %s: %s", invalid.Field, invalid.Detail)
+		}
+		return fmt.Errorf("config: the Telegram bot: %w", err)
+	}
+	return nil
 }
 
 // SlackConfig is the installation's Slack bot: one Slack app in Socket Mode,
@@ -355,6 +426,19 @@ func Load() (Config, error) {
 			ThreadWindowMinutes: intEnv("HALIPHRON_SLACK_THREAD_WINDOW_MINUTES",
 				app.DefaultChatThreadWindowMinutes),
 		},
+
+		Telegram: TelegramConfig{
+			On:             boolEnv("HALIPHRON_TELEGRAM_ENABLED", false),
+			APIURL:         strings.TrimRight(strings.TrimSpace(os.Getenv("HALIPHRON_TELEGRAM_API_URL")), "/"),
+			AllowedChats:   app.SplitChatAllowList(os.Getenv("HALIPHRON_TELEGRAM_ALLOWED_CHATS")),
+			Role:           os.Getenv("HALIPHRON_TELEGRAM_ROLE"),
+			RepoURL:        os.Getenv("HALIPHRON_TELEGRAM_REPO"),
+			BaseBranch:     os.Getenv("HALIPHRON_TELEGRAM_BASE_BRANCH"),
+			MaxPostRunes:   intEnv("HALIPHRON_TELEGRAM_MAX_POST_RUNES", app.DefaultTelegramPostRunes),
+			MaxThreadBytes: intEnv("HALIPHRON_TELEGRAM_MAX_THREAD_BYTES", app.DefaultChatThreadBytes),
+			ThreadWindowMinutes: intEnv("HALIPHRON_TELEGRAM_THREAD_WINDOW_MINUTES",
+				app.DefaultChatThreadWindowMinutes),
+		},
 	}
 
 	if raw := os.Getenv("HALIPHRON_TOOL_DENY"); raw != "" {
@@ -405,6 +489,11 @@ func Load() (Config, error) {
 			return Config{}, err
 		}
 		if cfg.Slack.AppToken, err = loadSecret("HALIPHRON_SLACK_APP_TOKEN"); err != nil {
+			return Config{}, err
+		}
+	}
+	if cfg.Telegram.Enabled() {
+		if cfg.Telegram.BotToken, err = loadSecret("HALIPHRON_TELEGRAM_BOT_TOKEN"); err != nil {
 			return Config{}, err
 		}
 	}
@@ -561,6 +650,9 @@ func (c Config) validate() error {
 		return err
 	}
 	if err := c.Slack.validate(); err != nil {
+		return err
+	}
+	if err := c.Telegram.validate(); err != nil {
 		return err
 	}
 	if c.Timings.MaxWaitSeconds > 30 {

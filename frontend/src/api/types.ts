@@ -785,14 +785,18 @@ export interface ErrorBody {
   error: { code: string; message: string; field?: string }
 }
 
-/** How Mattermost messages reach the bot. */
-export type ChatTransport = 'websocket' | 'webhook' | 'both'
+/**
+ * How messages reach the bot. Mattermost: websocket, webhook or both; Slack:
+ * websocket (Socket Mode); Telegram: polling (long polling of getUpdates).
+ */
+export type ChatTransport = 'websocket' | 'webhook' | 'both' | 'polling'
 
-export type ChatPlatform = 'mattermost' | 'slack'
+export type ChatPlatform = 'mattermost' | 'slack' | 'telegram'
 
 /**
  * A chat integration, tokens excluded: they are write-only. A field the
- * platform has no use for — Mattermost's app token, Slack's webhook — is empty.
+ * platform has no use for — Mattermost's app token, Slack's webhook, both for
+ * Telegram — is empty.
  */
 export interface ChatIntegration {
   platform: ChatPlatform
@@ -808,6 +812,12 @@ export interface ChatIntegration {
   max_thread_bytes: number
   /** How long a thread keeps listening without a mention while one person talks to the bot. 0 is never. */
   thread_window_minutes: number
+  /**
+   * The chats the bot answers in. Empty is any chat for Mattermost and Slack;
+   * Telegram needs at least one while enabled. Telegram chat ids are integers
+   * written as strings ("-1001234567890").
+   */
+  allowed_chats: string[]
   bot_token_configured: boolean
   webhook_token_configured: boolean
   /** Slack's app-level token, which opens its Socket Mode connection. */
@@ -832,6 +842,8 @@ export interface ChatIntegrationRequest {
   max_thread_bytes: number
   /** Absent is the default, 240. */
   thread_window_minutes?: number
+  /** See ChatIntegration.allowed_chats. Sent always by this UI. */
+  allowed_chats?: string[]
   /** Absent keeps the stored token. */
   bot_token?: string
   /** One per line. Absent keeps the stored tokens. */

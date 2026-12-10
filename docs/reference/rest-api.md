@@ -328,7 +328,7 @@ when it is set.
 | `schedule_id` | ULID | the schedule that fired the run or was run now; omitted otherwise, and cleared when the schedule is deleted |
 | `alert_receiver_id` | ULID | the alert receiver whose Alertmanager notification started the run; omitted otherwise, and cleared when the receiver is deleted |
 | `created_by` | string | the token subject, its name, `run:<id>`, `mattermost:<username>`, `schedule:<id>` for a scheduled fire, or `alert-receiver:<id>` for an Alertmanager notification |
-| `created_via` | string | `api`, `mcp`, `agent`, `mattermost`, `slack`, `schedule` or `alertmanager` |
+| `created_via` | string | `api`, `mcp`, `agent`, `mattermost`, `slack`, `telegram`, `schedule` or `alertmanager` |
 | `created_at`, `started_at`, `finished_at` | timestamp | the last two omitted until they exist |
 
 `status` is the reported status, not the stored one. A terminal run whose
@@ -1259,6 +1259,7 @@ Scope: `admin`. The configuration in force, without its tokens.
 | `max_post_runes` | integer | the server's post length limit |
 | `max_thread_bytes` | integer | how much of a thread is quoted into a prompt |
 | `thread_window_minutes` | integer | how long a thread keeps listening without a mention while one person talks to the bot; `0` is never |
+| `allowed_chats` | string array | the chats the bot answers in; empty is any channel. Never null |
 | `bot_token_configured` | boolean | whether the bot's token is stored |
 | `webhook_token_configured` | boolean | whether at least one webhook token is stored |
 | `webhook_path` | string | `/api/v1/integrations/mattermost/webhook`, the callback path to give Mattermost |
@@ -1274,8 +1275,8 @@ The tokens are never returned.
 Scope: `admin`. Saves the configuration, and every API replica restarts the bot
 within 15 seconds.
 
-The body takes every field of the `GET` from `enabled` to
-`thread_window_minutes`, plus two write-only ones:
+The body takes every field of the `GET` from `enabled` to `allowed_chats`, plus
+two write-only ones:
 
 | Field | Type | Meaning |
 |---|---|---|
@@ -1318,6 +1319,32 @@ the Mattermost endpoints above, and these differences:
 - `max_post_runes` defaults to `4000`.
 
 Each save is audited as `chat_integration.saved`, without the tokens.
+
+### `GET` and `PUT /api/v1/integrations/telegram`
+
+Scope: `admin`. The Telegram bot's configuration, with the shape and the rules
+of the Mattermost endpoints above, and these differences:
+
+- `platform` is `telegram`, and `source` is `environment` when
+  `HALIPHRON_TELEGRAM_ENABLED` is set.
+- `transport` is always `polling`: long polling of the Bot API, which the
+  backend does, from one API replica at a time. `webhook_path`,
+  `webhook_token_secret`, `webhook_token_configured`, `app_token_secret` and
+  `app_token_configured` are empty, and a `PUT` with `webhook_tokens` or
+  `app_token` is refused.
+- `url` is the Bot API's base address and optional; empty is
+  `https://api.telegram.org`.
+- `bot_token_secret` is `telegram-bot-token`; `bot_token` is the token from
+  @BotFather (`123456:ABC-…`).
+- `allowed_chats` holds Telegram chat ids, integers written as strings
+  (`"-1001234567890"`; a private chat's id is the user's id). An enabled
+  configuration needs at least one: anyone can message a bot. A message from a
+  chat not listed is ignored, and that chat's id is logged at info level.
+- `max_post_runes` defaults to `4000`, and is at most `4096`, Telegram's own
+  limit.
+
+Each save is audited as `chat_integration.saved`, without the tokens. See
+[connect a Telegram bot](../how-to/connect-a-telegram-bot.md).
 
 ### `POST /api/v1/integrations/mattermost/webhook`
 

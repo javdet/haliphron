@@ -337,7 +337,7 @@ func actorKindFor(via string) string {
 	switch via {
 	case "agent":
 		return "agent"
-	case "ui", "slack", "mattermost":
+	case "ui", "slack", "mattermost", "telegram":
 		return "user"
 	case "schedule", "alertmanager":
 		// The fire is the scheduler's own, or the alert receiver's; the

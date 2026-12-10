@@ -21,3 +21,10 @@ slack:
   role: classificator
   botToken: xoxb-lint-token
   appToken: xapp-lint-token
+telegram:
+  enabled: true
+  role: classificator
+  botToken: "123456:lint-telegram-token"
+  # One quoted, one not: the unquoted id arrives as a float64 and must still
+  # render as an integer.
+  allowedChats: ["-1001234567890", 123456789]

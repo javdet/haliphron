@@ -3,6 +3,24 @@
 All notable changes to Haliphron are recorded here. The version is the content
 of `VERSION`, and it is the tag of the published images.
 
+## Unreleased
+
+### Added
+
+- **A Telegram bot.** A mention of the bot in a Telegram group — best one with
+  **Topics** turned on, where each topic is a thread — becomes a run, and the
+  answer is posted in the same topic; in a group without topics a chain of
+  replies is the thread, and a reply to the bot needs no mention. Configure it
+  under **Integrations → Telegram** or with the chart's `telegram` values. Anyone
+  on Telegram can message a bot, so it acts only in the chats listed in
+  **Allowed chats** and cannot be enabled without them. Telegram lets a bot
+  neither read history nor share its updates between consumers, so one API
+  replica polls Telegram while the others stand by, and the backend keeps what
+  the bot is shown in the allowed chats for 14 days to read threads from
+  (migration `0029`). See `docs/how-to/connect-a-telegram-bot.md`.
+- **`allowed_chats` on every chat integration.** Empty, the default, keeps
+  Mattermost and Slack answering in every channel the bot is in.
+
 ## 0.7.4 — 2026-12-10
 
 ### Added

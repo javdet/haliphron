@@ -34,6 +34,7 @@ import (
 	"github.com/automagicops/haliphron/backend/restapi"
 	"github.com/automagicops/haliphron/backend/slack"
 	"github.com/automagicops/haliphron/backend/store"
+	"github.com/automagicops/haliphron/backend/telegram"
 	"github.com/automagicops/haliphron/backend/version"
 )
 
@@ -198,6 +199,12 @@ func run() error {
 			AppToken: cfg.Slack.AppToken,
 		})
 	}
+	if cfg.Telegram.Enabled() {
+		service.UseEnvironmentChat(app.ResolvedChatIntegration{
+			ChatIntegration: cfg.Telegram.Integration(),
+			BotToken:        cfg.Telegram.BotToken,
+		})
+	}
 
 	var wg sync.WaitGroup
 	serve := func(name, addr string, handler http.Handler) {
@@ -239,15 +246,19 @@ func run() error {
 	// store makes that one run per message. Its webhook is served on the
 	// public listener, because that is the one a chat server can reach.
 	//
-	// The Slack bot needs nothing served: Socket Mode is a connection the
-	// backend opens, and Slack never calls in.
+	// The Slack and Telegram bots need nothing served: Socket Mode and the
+	// long poll are connections the backend opens, and neither calls in.
+	// Telegram hands its updates to one consumer, so one API replica at a
+	// time polls; every replica runs its reply loop.
 	var (
-		bot      *mattermost.Supervisor
-		slackBot *slack.Supervisor
+		bot         *mattermost.Supervisor
+		slackBot    *slack.Supervisor
+		telegramBot *telegram.Supervisor
 	)
 	if cfg.Mode.Serves(config.ModeAPI) {
 		bot = mattermost.NewSupervisor(service, log, nil)
 		slackBot = slack.NewSupervisor(service, log, nil)
+		telegramBot = telegram.NewSupervisor(service, log, nil)
 		serve("public", cfg.PublicAddr, restapi.New(service, log).
 			Mount("POST "+restapi.BasePath+"/integrations/mattermost/webhook", bot).
 			Handler())
@@ -258,6 +269,10 @@ func run() error {
 		}
 		if cfg.Slack.Enabled() {
 			log.Warn("the Slack bot is configured but this process does not serve the public API; "+
+				"it is not started here", "mode", cfg.Mode)
+		}
+		if cfg.Telegram.Enabled() {
+			log.Warn("the Telegram bot is configured but this process does not serve the public API; "+
 				"it is not started here", "mode", cfg.Mode)
 		}
 	}
@@ -320,9 +335,10 @@ func run() error {
 		} else if len(created) > 0 {
 			log.Info("seeded default roles", "roles", created)
 		}
-		wg.Add(2)
+		wg.Add(3)
 		go func() { defer wg.Done(); bot.Run(ctx) }()
 		go func() { defer wg.Done(); slackBot.Run(ctx) }()
+		go func() { defer wg.Done(); telegramBot.Run(ctx) }()
 	}
 
 	<-ctx.Done()

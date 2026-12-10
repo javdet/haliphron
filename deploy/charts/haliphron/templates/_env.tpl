@@ -274,6 +274,38 @@ encryption key is not even that: it is a file, because a variable is visible in
   value: {{ .Values.slack.threadWindowMinutes | quote }}
 {{- end }}
 
+{{- if (include "haliphron.telegramEnabled" .) }}
+{{- /*
+  The Telegram bot. Its token is a file, for the reason the Mattermost one is.
+*/}}
+- name: HALIPHRON_TELEGRAM_ENABLED
+  value: "true"
+{{- with .Values.telegram.apiURL }}
+- name: HALIPHRON_TELEGRAM_API_URL
+  value: {{ . | quote }}
+{{- end }}
+- name: HALIPHRON_TELEGRAM_BOT_TOKEN_FILE
+  value: /haliphron/telegram/{{ include "haliphron.telegramBotTokenKey" . }}
+- name: HALIPHRON_TELEGRAM_ROLE
+  value: {{ .Values.telegram.role | quote }}
+{{- with .Values.telegram.repo }}
+- name: HALIPHRON_TELEGRAM_REPO
+  value: {{ . | quote }}
+{{- end }}
+{{- with .Values.telegram.baseBranch }}
+- name: HALIPHRON_TELEGRAM_BASE_BRANCH
+  value: {{ . | quote }}
+{{- end }}
+- name: HALIPHRON_TELEGRAM_ALLOWED_CHATS
+  value: {{ include "haliphron.telegramAllowedChats" . | quote }}
+- name: HALIPHRON_TELEGRAM_MAX_POST_RUNES
+  value: {{ .Values.telegram.maxPostRunes | quote }}
+- name: HALIPHRON_TELEGRAM_MAX_THREAD_BYTES
+  value: {{ .Values.telegram.maxThreadBytes | quote }}
+- name: HALIPHRON_TELEGRAM_THREAD_WINDOW_MINUTES
+  value: {{ .Values.telegram.threadWindowMinutes | quote }}
+{{- end }}
+
 - name: HALIPHRON_SWEEP_INTERVAL
   value: {{ .Values.backend.sweepInterval | quote }}
 - name: HALIPHRON_REAP_INTERVAL

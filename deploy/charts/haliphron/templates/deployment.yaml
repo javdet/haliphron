@@ -140,6 +140,11 @@ spec:
               mountPath: /haliphron/slack
               readOnly: true
             {{- end }}
+            {{- if (include "haliphron.telegramEnabled" .) }}
+            - name: telegram
+              mountPath: /haliphron/telegram
+              readOnly: true
+            {{- end }}
             {{- if not (include "haliphron.objectStore" .) }}
             # The artifact volume. readOnlyRootFilesystem is on, so this is one
             # of exactly two writable paths the process has — and the one that
@@ -208,6 +213,15 @@ spec:
                 path: {{ include "haliphron.slackBotTokenKey" . }}
               - key: {{ include "haliphron.slackAppTokenKey" . }}
                 path: {{ include "haliphron.slackAppTokenKey" . }}
+        {{- end }}
+        {{- if (include "haliphron.telegramEnabled" .) }}
+        - name: telegram
+          secret:
+            secretName: {{ include "haliphron.telegramSecretName" . }}
+            defaultMode: 0400
+            items:
+              - key: {{ include "haliphron.telegramBotTokenKey" . }}
+                path: {{ include "haliphron.telegramBotTokenKey" . }}
         {{- end }}
         {{- with .Values.backend.extraVolumes }}
         {{- toYaml . | nindent 8 }}

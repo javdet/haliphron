@@ -113,3 +113,67 @@ func TestWebhookTokensAreOnePerLineOrCommaSeparated(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+func validTelegram() store.ChatIntegration {
+	c := defaultChatIntegration(ChatPlatformTelegram)
+	c.Enabled, c.AllowedChats = true, []string{"-1001234567890"}
+	return c
+}
+
+func TestAnEnabledTelegramIntegrationNeedsAnAllowListOfChatIDsAndPolling(t *testing.T) {
+	have := ChatCredentials{Bot: true}
+	if err := ValidateChatIntegration(validTelegram(), have); err != nil {
+		t.Fatalf("a complete Telegram integration was refused: %v", err)
+	}
+	for name, tc := range map[string]struct {
+		field  string
+		mutate func(*store.ChatIntegration)
+	}{
+		"no allowed chats":    {"allowed_chats", func(c *store.ChatIntegration) { c.AllowedChats = nil }},
+		"a chat name":         {"allowed_chats", func(c *store.ChatIntegration) { c.AllowedChats = []string{"@ops"} }},
+		"a websocket":         {"transport", func(c *store.ChatIntegration) { c.Transport = store.ChatTransportWebSocket }},
+		"past Telegram's cap": {"max_post_runes", func(c *store.ChatIntegration) { c.MaxPostRunes = 4097 }},
+	} {
+		c := validTelegram()
+		tc.mutate(&c)
+		var invalid *run.InvalidRequestError
+		if err := ValidateChatIntegration(c, have); !errors.As(err, &invalid) || invalid.Field != tc.field {
+			t.Errorf("%s: got %v, want %s refused", name, err, tc.field)
+		}
+	}
+
+	// A switched-off integration may be saved before its list exists.
+	c := validTelegram()
+	c.Enabled, c.AllowedChats = false, nil
+	if err := ValidateChatIntegration(c, ChatCredentials{}); err != nil {
+		t.Errorf("a disabled integration without a list was refused: %v", err)
+	}
+}
+
+func TestPollingIsTelegramsTransportAlone(t *testing.T) {
+	c := validIntegration()
+	c.Transport = store.ChatTransportPolling
+	var invalid *run.InvalidRequestError
+	if err := ValidateChatIntegration(c, ChatCredentials{Bot: true, Webhook: true}); !errors.As(err, &invalid) ||
+		invalid.Field != "transport" {
+		t.Errorf("got %v", err)
+	}
+}
+
+func TestAnAllowListIsTrimmedAndDeduplicatedInOrder(t *testing.T) {
+	got := SplitChatAllowList(" -100200, 42\n-100200 \n\n7")
+	if want := []string{"-100200", "42", "7"}; !slices.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+}
+
+func TestAnEmptyAllowListAllowsEveryChannelAndAListOnlyItsOwn(t *testing.T) {
+	open := &Chat{}
+	if !open.Allows("anything") {
+		t.Error("an empty list refused a channel")
+	}
+	listed := &Chat{cfg: ChatConfig{AllowedChats: []string{"-1001"}}}
+	if !listed.Allows("-1001") || listed.Allows("-1002") {
+		t.Error("a list does not decide by its entries")
+	}
+}

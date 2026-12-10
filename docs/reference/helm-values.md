@@ -258,6 +258,34 @@ tokens are mounted as files at `/haliphron/slack/` and read once at startup.
 Socket Mode needs egress to `slack.com` and `wss-*.slack.com`; nothing calls
 in.
 
+### Telegram bot
+
+| Value | Default | Notes |
+|---|---|---|
+| `telegram.enabled` | `false` | needs `backend.mode` `all` or `api` |
+| `telegram.apiURL` | `""` | the Bot API's base address; empty is `https://api.telegram.org`. Set it only for a local Bot API server or a proxy |
+| `telegram.role` | `""` | required when enabled; anyone who can reach the bot can use it |
+| `telegram.repo` | `""` | empty runs without a repository |
+| `telegram.baseBranch` | `""` | needs `telegram.repo` |
+| `telegram.allowedChats` | `[]` | required when enabled, at least one; Telegram chat ids such as `"-1001234567890"` (a private chat's id is the user's id). Quote them |
+| `telegram.botToken` | `""` | from @BotFather, `123456:ABC-…`; written to the credentials Secret |
+| `telegram.existingSecret` | `""` | preferred over the literal |
+| `telegram.existingSecretBotTokenKey` | `botToken` | |
+| `telegram.maxPostRunes` | `4000` | at most `4096`, Telegram's own limit |
+| `telegram.maxThreadBytes` | `65536` | |
+| `telegram.threadWindowMinutes` | `240` | how long a topic keeps listening without a mention; `0` is never |
+
+As with the other bots, the UI (Integrations → Telegram) is the other way to
+configure it, and is read-only while `telegram.enabled` is on. Either
+`telegram.existingSecret` or `telegram.botToken` must be set, never both. The
+token is mounted as a file at `/haliphron/telegram/` and read once at startup.
+The chart refuses an enabled bot with an empty `telegram.allowedChats`, an entry
+that is not an integer, or a `maxPostRunes` over 4096. The bot long-polls the
+Bot API: it needs egress to `api.telegram.org` (or `telegram.apiURL`), and
+nothing calls in. Only one API replica polls at a time; the others stand by.
+Make the bot an administrator of a supergroup with Topics enabled, so it sees
+every message. See [connect a Telegram bot](../how-to/connect-a-telegram-bot.md).
+
 ### Frontend
 
 | Value | Default |
