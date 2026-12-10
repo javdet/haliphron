@@ -71,7 +71,10 @@ type PluginMarketplace struct {
 	Name string `json:"name,omitempty"`
 	// URL is `owner/repo` or an https git URL.
 	URL string `json:"url"`
-	// Ref is a branch or tag. Empty means the default branch.
+	// Ref is a branch, a tag or a full commit SHA (40 hex digits, or 64 for a
+	// SHA-256 repository). Empty means the default branch. A SHA pins the
+	// catalogue: a branch or a tag can be moved under a role that names it, a
+	// commit cannot — see IsCommitSHA.
 	Ref string `json:"ref,omitempty"`
 }
 
@@ -119,6 +122,8 @@ var (
 	pluginRepoPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$`)
 	// A git ref, without the ways one can be made to mean something else.
 	pluginRefPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]*$`)
+	// A full object name, SHA-1 or SHA-256, in the lower case git prints.
+	commitSHAPattern = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
 	// A host, optionally with a port. It must start and end with a letter or
 	// digit, which is what stops "..", "." and a bare dotted run from passing
 	// for one — and those, further down, become a directory name.
@@ -157,7 +162,8 @@ func PluginMarketplaceURL(raw string) (string, error) {
 	return "", fmt.Errorf("%q is neither owner/repo nor an https:// url", url)
 }
 
-// PluginRef checks a git ref.
+// PluginRef checks a git ref and returns it trimmed. A full commit SHA in
+// upper or mixed case comes back in lower case, so that IsCommitSHA sees it.
 func PluginRef(raw string) (string, error) {
 	ref := strings.TrimSpace(raw)
 	switch {
@@ -170,7 +176,22 @@ func PluginRef(raw string) (string, error) {
 	case !pluginRefPattern.MatchString(ref):
 		return "", fmt.Errorf("%q is not a usable ref", ref)
 	}
+	if lower := strings.ToLower(ref); IsCommitSHA(lower) {
+		return lower, nil
+	}
 	return ref, nil
+}
+
+// IsCommitSHA reports whether a ref, as PluginRef returns it, names a commit
+// rather than a branch or a tag.
+//
+// Only a full object name counts. An abbreviated one cannot be fetched — a
+// server resolves only whole names — and is indistinguishable from a branch
+// called "deadbeef", so it stays a branch-or-tag name and fails at the clone if
+// no such branch exists. The entrypoint fetches a SHA rather than cloning it,
+// because `git clone --branch` takes only a branch or a tag.
+func IsCommitSHA(ref string) bool {
+	return commitSHAPattern.MatchString(ref)
 }
 
 // PluginID checks a `plugin@marketplace` identifier and returns its halves.

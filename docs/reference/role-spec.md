@@ -85,7 +85,7 @@ Every field is optional.
 |---|---|---|
 | `name` | string | the name the catalogue declares for itself — the `@suffix` in `enabled` |
 | `url` | string | `owner/repo` or an `https://` git URL. Required |
-| `ref` | string | branch or tag; empty means the default branch |
+| `ref` | string | branch, tag or full commit SHA; empty means the default branch. See [Pinning a marketplace](#pinning-a-marketplace) |
 
 The marketplace name is **not** derivable from the repository: a catalogue in
 `playneta/claude-plugin` may well call itself `playneta`, and that is the half
@@ -96,6 +96,29 @@ the role is refused with a 422 naming the entry. The resolution chain picks one
 source and that source is the only one that speaks, so a plugin whose catalogue
 is declared somewhere else would never have it registered: the install could only
 fail in the pod, after the lease was cut.
+
+#### Pinning a marketplace
+
+A branch or a tag can be moved after the role is saved; a commit cannot. Set
+`ref` to a full commit SHA — 40 hexadecimal digits, or 64 for a SHA-256
+repository; upper case is accepted and stored in lower case — and every run
+uses the catalogue exactly as it was at that commit. The pod fetches that one
+commit at depth 1 and checks that `HEAD` is the commit before it registers the
+catalogue. If the commit cannot be fetched (it was force-pushed away, or no
+branch or tag reaches it any more) or the checkout ends up anywhere else, the
+marketplace is reported as unavailable and the run goes on without its plugins,
+like any other marketplace that fails.
+
+- An abbreviated SHA (`7c3f1a9`) is **not** a pin. A server only serves a
+  commit by its full name, and a short one reads the same as a branch name, so
+  it is cloned as a branch and fails unless a branch of that name exists.
+- The pin covers the catalogue repository: its `marketplace.json` and every
+  plugin it carries by relative path. A plugin whose catalogue entry points at
+  another repository is fetched as that entry says; pin it in the catalogue
+  itself, with a full SHA as its source's `ref`, if it must not move.
+- A catalogue that declares a name claude-code reserves for Anthropic's own
+  marketplaces is registered by the CLI from its own clone of the default
+  branch. Pinned, it is refused instead, since the pin would silently not apply.
 
 Only `owner/repo` and `https://` are accepted. The pod authenticates to git with
 an https token and has no key, so an `ssh://` or `git@` source could not be

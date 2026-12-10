@@ -20,6 +20,11 @@ of `VERSION`, and it is the tag of the published images.
   (migration `0029`). See `docs/how-to/connect-a-telegram-bot.md`.
 - **`allowed_chats` on every chat integration.** Empty, the default, keeps
   Mattermost and Slack answering in every channel the bot is in.
+- **A marketplace pinned to a commit.** A role's marketplace `ref` may now be
+  a full commit SHA as well as a branch or a tag. The pod fetches exactly that
+  commit and checks it before registering the catalogue, so a moved branch or
+  tag can no longer change what a role installs. A short SHA is not a pin. See
+  `docs/reference/role-spec.md`.
 
 ## 0.7.4 — 2026-12-10
 

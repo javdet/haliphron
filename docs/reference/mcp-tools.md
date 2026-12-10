@@ -264,7 +264,7 @@ token. Use it to fill a role's `plugins` before `put_role`.
 | Argument | Type | Required | Notes |
 |---|---|---|---|
 | `url` | string | yes | `owner/repo` or an https git URL, as `plugins.marketplaces[].url` takes it |
-| `ref` | string | no | a branch or tag; default branch when omitted |
+| `ref` | string | no | a branch, a tag or a full commit SHA (pins the catalogue); default branch when omitted |
 
 The structured content is the same as `POST /api/v1/plugin-marketplaces/inspect`:
 `url`, `found`, `plugins` (`name`, and `version` and `description` when the

@@ -379,7 +379,7 @@ export interface PluginMarketplace {
   name?: string
   /** `owner/repo` or an https git URL. */
   url: string
-  /** A branch or tag; empty means the default branch. */
+  /** A branch, a tag or a full commit SHA, which pins the catalogue; empty means the default branch. */
   ref?: string
 }
 
