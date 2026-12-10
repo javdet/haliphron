@@ -53,3 +53,46 @@ func AgentEnvName(name string) error {
 	}
 	return nil
 }
+
+// claudeSettingPrefix starts the names Claude Code reads its own settings from.
+const claudeSettingPrefix = "CLAUDE_CODE_"
+
+// ClaudeSettingName reports whether a container variable is a Claude Code
+// setting the entrypoint passes on to the CLI: a timeout, an output limit, a
+// feature switch.
+//
+// These names stay refused by AgentEnvName, so they never travel in
+// SecretKeyAgentEnv: an older image fails the pod on one that does. They need
+// no file. The role's env is already on the container, and it is not secret.
+//
+// What is left out decides who the CLI authenticates as, or where it sends the
+// model key. Those are the lease's to decide. They are matched by shape, not
+// listed, because the CLI adds names faster than a list here would follow.
+// Names are case-sensitive, as the CLI's own are.
+func ClaudeSettingName(name string) bool {
+	if len(name) > 128 || !agentEnvNamePattern.MatchString(name) {
+		return false
+	}
+	rest, ok := strings.CutPrefix(name, claudeSettingPrefix)
+	if !ok || rest == "" || rest == "DISABLE_NONESSENTIAL_TRAFFIC" {
+		return false
+	}
+	for _, part := range []string{"OAUTH", "API_KEY", "CREDENTIAL"} {
+		if strings.Contains(rest, part) {
+			return false
+		}
+	}
+	for _, prefix := range []string{"USE_", "SKIP_"} {
+		// USE_BEDROCK and the like choose another provider; SKIP_*_AUTH
+		// leaves that provider's authentication out.
+		if strings.HasPrefix(rest, prefix) {
+			return false
+		}
+	}
+	for _, suffix := range []string{"_URL", "_TOKEN", "_AUTH"} {
+		if strings.HasSuffix(rest, suffix) {
+			return false
+		}
+	}
+	return true
+}

@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -146,6 +148,11 @@ type Config struct {
 	ArtifactMode  runv1.ArtifactMode
 	StoragePrefix string
 	ImageVersion  string
+
+	// ClaudeSettings are the container's variables runv1.ClaudeSettingName
+	// admits, as NAME=value, sorted. They come from the role's env, or from an
+	// image built on this one.
+	ClaudeSettings []string
 }
 
 // HasRepo reports whether this run has a repository at all. A run without one
@@ -166,8 +173,22 @@ const defaultLogChunkInterval = 10 * time.Second
 // The contract check comes first and on its own: an image a major behind, asked
 // to parse variables whose meaning has changed underneath it, produces a
 // confident wrong answer. With the check it produces ContractMismatch.
-func LoadConfig(env func(string) string) (*Config, error) {
+//
+// It takes the whole environment, in os.Environ's form, because the Claude Code
+// settings are recognised by the shape of their names and not listed here.
+func LoadConfig(environ []string) (*Config, error) {
 	c := &Config{}
+
+	vars := make(map[string]string, len(environ))
+	for _, pair := range environ {
+		// The first of two wins, as it does for os.Getenv.
+		if name, value, ok := strings.Cut(pair, "="); ok {
+			if _, seen := vars[name]; !seen {
+				vars[name] = value
+			}
+		}
+	}
+	env := func(name string) string { return vars[name] }
 
 	raw := env(runv1.EnvContract)
 	if raw == "" {
@@ -277,6 +298,11 @@ func LoadConfig(env func(string) string) (*Config, error) {
 			runv1.EnvArtifactMode, mode, runv1.ArtifactModeRelay, runv1.ArtifactModeObjectStore)
 	}
 	c.ImageVersion = env(runv1.EnvImageVersion)
+	for _, name := range slices.Sorted(maps.Keys(vars)) {
+		if runv1.ClaudeSettingName(name) {
+			c.ClaudeSettings = append(c.ClaudeSettings, name+"="+vars[name])
+		}
+	}
 	c.MaxTurns = atoiOr(env(runv1.EnvMaxTurns), 0)
 	c.CloneDepth = atoiOr(env(runv1.EnvCloneDepth), 0)
 
@@ -384,7 +410,7 @@ func parseExtraRepos(raw string) ([]runv1.ExtraRepoSpec, error) {
 }
 
 // LoadConfigFromEnv reads the process environment.
-func LoadConfigFromEnv() (*Config, error) { return LoadConfig(os.Getenv) }
+func LoadConfigFromEnv() (*Config, error) { return LoadConfig(os.Environ()) }
 
 func seconds(name, raw string) (time.Duration, error) {
 	n, err := strconv.Atoi(raw)

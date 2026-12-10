@@ -143,7 +143,7 @@ func (h *harness) executeRun() (*entrypoint.Run, int32) {
 
 func (h *harness) build() *entrypoint.Run {
 	h.t.Helper()
-	cfg, err := entrypoint.LoadConfig(h.env)
+	cfg, err := entrypoint.LoadConfig(h.environ())
 	if err != nil {
 		h.t.Fatalf("the harness produced a configuration the entrypoint rejects: %v", err)
 	}
@@ -169,7 +169,7 @@ func (h *harness) build() *entrypoint.Run {
 // checked: a run that never gets built cannot have made one.
 func (h *harness) loadFails() *entrypoint.Failure {
 	h.t.Helper()
-	cfg, err := entrypoint.LoadConfig(h.env)
+	cfg, err := entrypoint.LoadConfig(h.environ())
 	if err == nil {
 		_, err = entrypoint.LoadSecrets(h.layout.Secrets, cfg)
 	}
@@ -183,7 +183,13 @@ func (h *harness) loadFails() *entrypoint.Failure {
 	return f
 }
 
-func (h *harness) env(name string) string { return h.prepared.Env[name] }
+func (h *harness) environ() []string {
+	out := make([]string, 0, len(h.prepared.Env))
+	for name, value := range h.prepared.Env {
+		out = append(out, name+"="+value)
+	}
+	return out
+}
 
 // runID is the prefix everything in storage hangs under.
 func (h *harness) prefix() string { return h.prepared.Prefix }

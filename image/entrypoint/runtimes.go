@@ -203,7 +203,10 @@ type claudeCode struct{}
 func (claudeCode) Name() runv1.AgentType { return runv1.AgentClaudeCode }
 
 func (claudeCode) Env(r *Run) []string {
-	env := append(baseEnv(r),
+	// The role's Claude Code settings first, so that a name this function also
+	// sets keeps this function's value: the last of two wins in a child.
+	env := append(slices.Clone(r.cfg.ClaudeSettings), baseEnv(r)...)
+	env = append(env,
 		"ANTHROPIC_MODEL="+r.modelID(),
 		// Into $HOME, or the CLI writes to a read-only root and the pod dies
 		// with a permission error nobody expected.

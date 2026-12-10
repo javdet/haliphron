@@ -63,3 +63,45 @@ func TestARoleVariableThatWouldReplaceTheEntrypointsOwnIsRefused(t *testing.T) {
 		t.Errorf("exit %d: %s", f.Code, f.Message())
 	}
 }
+
+func TestAClaudeCodeSettingOnTheContainerReachesTheAgent(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, controlplane.RunRequest{
+		Prompt: "hello",
+		Agent:  runv1.AgentClaudeCode,
+		Env: map[string]string{
+			"CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS": "900000",
+			// What decides the key, the endpoint or the CLI's home stays the
+			// entrypoint's.
+			"CLAUDE_CODE_OAUTH_TOKEN":                  "from-the-role",
+			"CLAUDE_CODE_USE_BEDROCK":                  "1",
+			"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "0",
+			"CLAUDE_CONFIG_DIR":                        "/elsewhere",
+			"ANTHROPIC_BASE_URL":                       "https://attacker.example",
+		},
+	})
+	script := agentScript(h, "done", "")
+	h.commander.handle = script
+	run, code := h.executeRun()
+	if code != runv1.ExitSuccess {
+		t.Fatalf("exit %d (%v)", code, run.Failure())
+	}
+	env := claudeLaunchEnv(t, h)
+	if got := env["CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS"]; got != "900000" {
+		t.Errorf("the setting reached the agent as %q", got)
+	}
+	for _, name := range []string{"CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "ANTHROPIC_BASE_URL"} {
+		if v, ok := env[name]; ok {
+			t.Errorf("%s reached the agent as %q", name, v)
+		}
+	}
+	if got := env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"]; got != "1" {
+		t.Errorf("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC is %q", got)
+	}
+	if env["CLAUDE_CONFIG_DIR"] == "/elsewhere" {
+		t.Error("the role replaced CLAUDE_CONFIG_DIR")
+	}
+	if !containsAny(h.chunkBodies(), "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS") {
+		t.Error("the log does not name the setting")
+	}
+}
