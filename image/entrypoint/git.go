@@ -56,6 +56,11 @@ func isPermanentGitRefusal(output string) bool {
 		"pre-receive hook declined",
 		"you are not allowed to push",
 		"refusing to allow",
+		// A commit fetched by its SHA that the server does not have, or will
+		// not serve: a pinned marketplace whose commit is gone, or a forge
+		// that admits only advertised refs.
+		"not our ref",
+		"unadvertised object",
 	}
 	for _, needle := range permanent {
 		if strings.Contains(lower, needle) {

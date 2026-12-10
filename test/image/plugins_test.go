@@ -804,3 +804,204 @@ func TestARunWithoutARepositoryBindsItsGitTokenToTheRolesMarketplace(t *testing.
 		t.Errorf("the helper is not bound to the marketplace's host:\n%s", helper)
 	}
 }
+
+// pinnedSHA is the commit gitWithChanges answers every rev-parse with, so a
+// marketplace pinned to it is found at its pin unless a test says otherwise.
+const pinnedSHA = "7c3f1a9b2d4e5f60718293a4b5c6d7e8f9012345"
+
+// marketplaceGit returns the git commands the run issued inside the
+// marketplace directory dir, or that name it, as strings.
+func marketplaceGit(h *harness, dir string) []string {
+	var out []string
+	for _, c := range h.commander.invocations("git") {
+		line := strings.Join(c.Args, " ")
+		if c.Dir == dir || strings.Contains(line, dir) {
+			out = append(out, line)
+		}
+	}
+	return out
+}
+
+// headOfMarketplaces makes rev-parse inside the marketplaces directory answer
+// head, and leaves every other command to the run's usual script.
+func headOfMarketplaces(h *harness, head string) {
+	inner := h.commander.handle
+	h.commander.handle = func(c entrypoint.Command) (entrypoint.CommandResult, error) {
+		if c.Path == "git" && gitSubcommand(c.Args) == "rev-parse" &&
+			strings.HasPrefix(c.Dir, h.layout.Marketplaces) {
+			fmt.Fprintln(c.Stdout, head)
+			return entrypoint.CommandResult{}, nil
+		}
+		return inner(c)
+	}
+}
+
+func TestAMarketplacePinnedToACommitIsFetchedAtThatCommitAndNotCloned(t *testing.T) {
+	t.Parallel()
+	h := pluginRun(t, controlplane.RunRequest{
+		RoleConfig: pluginConfig(t, runv1.PluginSpec{
+			Marketplaces: []runv1.PluginMarketplace{{Name: "playneta", URL: "playneta/claude-plugin", Ref: pinnedSHA}},
+			Enabled:      []string{"playneta-infra-coder@playneta"},
+		}),
+	})
+
+	run, code := h.executeRun()
+	if code != 0 {
+		t.Fatalf("exit %d, want 0 (%v)", code, run.Failure())
+	}
+
+	// `git clone --branch` takes a branch or a tag; handed a SHA it fails, so a
+	// pinned catalogue must never reach it.
+	for _, c := range gitClones(h) {
+		if strings.Contains(c, "playneta/claude-plugin") {
+			t.Errorf("a pinned marketplace was cloned: %s", c)
+		}
+	}
+	dir := filepath.Join(h.layout.Marketplaces, "playneta")
+	cmds := strings.Join(marketplaceGit(h, dir), " | ")
+	for _, want := range []string{
+		"init --quiet " + dir,
+		"fetch --quiet --depth 1 --no-tags https://github.com/playneta/claude-plugin " + pinnedSHA,
+		"checkout --quiet --detach " + pinnedSHA,
+		"rev-parse HEAD",
+	} {
+		if !strings.Contains(cmds, want) {
+			t.Errorf("the pinned fetch did not run %q; it ran %s", want, cmds)
+		}
+	}
+	if got := pluginCommands(h); !containsAll(got, "plugin install playneta-infra-coder@playneta") {
+		t.Errorf("the plugin was not installed from the pinned marketplace: %v", got)
+	}
+}
+
+func TestAMarketplaceThatIsNotAtItsPinIsRefusedAndNotLeftBehind(t *testing.T) {
+	t.Parallel()
+	h := pluginRun(t, controlplane.RunRequest{
+		RoleConfig: pluginConfig(t, runv1.PluginSpec{
+			Marketplaces: []runv1.PluginMarketplace{{Name: "playneta", URL: "playneta/claude-plugin", Ref: pinnedSHA}},
+			Enabled:      []string{"playneta-infra-coder@playneta"},
+		}),
+	})
+	headOfMarketplaces(h, "0000000000000000000000000000000000000000")
+
+	// An unavailable marketplace is reported and the run goes on without it,
+	// as for any other; what matters is that nothing from it is installed.
+	run, code := h.executeRun()
+	if code != 0 {
+		t.Fatalf("exit %d, want 0 (%v)", code, run.Failure())
+	}
+	for _, c := range pluginCommands(h) {
+		if strings.Contains(c, "marketplace add") || strings.Contains(c, "install") {
+			t.Errorf("a marketplace at the wrong commit was used: %s", c)
+		}
+	}
+	// A resumed attempt reuses whatever has a .git, so a refused checkout must
+	// not survive as one.
+	if _, err := os.Stat(filepath.Join(h.layout.Marketplaces, "playneta")); !os.IsNotExist(err) {
+		t.Errorf("the refused checkout was left behind (%v)", err)
+	}
+}
+
+func TestAResumedAttemptReusesAPinnedMarketplaceOnlyAtItsCommit(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		head    string
+		refetch bool
+	}{
+		{"at the pin", pinnedSHA, false},
+		{"elsewhere", "1111111111111111111111111111111111111111", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			h := pluginRun(t, controlplane.RunRequest{
+				RoleConfig: pluginConfig(t, runv1.PluginSpec{
+					Marketplaces: []runv1.PluginMarketplace{{Name: "playneta", URL: "playneta/claude-plugin", Ref: pinnedSHA}},
+				}),
+			})
+			dir := filepath.Join(h.layout.Marketplaces, "playneta")
+			if err := os.MkdirAll(filepath.Join(dir, ".git"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			// What an earlier attempt left: the head it got to, and once the
+			// entrypoint fetches again, the pin.
+			fetched := false
+			inner := h.commander.handle
+			h.commander.handle = func(c entrypoint.Command) (entrypoint.CommandResult, error) {
+				if c.Path == "git" && strings.HasPrefix(c.Dir, dir) {
+					switch gitSubcommand(c.Args) {
+					case "fetch":
+						fetched = true
+					case "rev-parse":
+						if fetched {
+							fmt.Fprintln(c.Stdout, pinnedSHA)
+						} else {
+							fmt.Fprintln(c.Stdout, tc.head)
+						}
+						return entrypoint.CommandResult{}, nil
+					}
+				}
+				return inner(c)
+			}
+
+			run, code := h.executeRun()
+			if code != 0 {
+				t.Fatalf("exit %d, want 0 (%v)", code, run.Failure())
+			}
+			if fetched != tc.refetch {
+				t.Errorf("fetched again: %v, want %v; git ran %v", fetched, tc.refetch, marketplaceGit(h, dir))
+			}
+		})
+	}
+}
+
+func TestAMarketplaceAtABranchIsStillClonedAtThatBranch(t *testing.T) {
+	t.Parallel()
+	h := pluginRun(t, controlplane.RunRequest{
+		RoleConfig: pluginConfig(t, runv1.PluginSpec{
+			Marketplaces: []runv1.PluginMarketplace{{Name: "playneta", URL: "playneta/claude-plugin", Ref: "v1.2.0"}},
+		}),
+	})
+
+	run, code := h.executeRun()
+	if code != 0 {
+		t.Fatalf("exit %d, want 0 (%v)", code, run.Failure())
+	}
+	if clones := gitClones(h); !containsAll(clones, "--branch v1.2.0 https://github.com/playneta/claude-plugin") {
+		t.Errorf("a tag was not cloned with --branch: %v", clones)
+	}
+}
+
+func TestAPinnedMarketplaceWithAReservedNameIsNotRegisteredBySource(t *testing.T) {
+	t.Parallel()
+	h := pluginRun(t, controlplane.RunRequest{
+		RoleConfig: pluginConfig(t, runv1.PluginSpec{
+			Marketplaces: []runv1.PluginMarketplace{{Name: "official", URL: "anthropics/claude-code", Ref: pinnedSHA}},
+			Enabled:      []string{"some-plugin@official"},
+		}),
+	})
+	var offered []string
+	inner := h.commander.handle
+	h.commander.handle = func(c entrypoint.Command) (entrypoint.CommandResult, error) {
+		if c.Path == "claude" && len(c.Args) > 3 && c.Args[1] == "marketplace" && c.Args[2] == "add" {
+			offered = append(offered, c.Args[3])
+			c.Stdout.Write([]byte("Failed to add marketplace: The name 'claude-code-plugins' " +
+				"is reserved for official Anthropic marketplaces.\n"))
+			return entrypoint.CommandResult{ExitCode: 1}, nil
+		}
+		return inner(c)
+	}
+
+	run, code := h.executeRun()
+	if code != 0 {
+		t.Fatalf("exit %d, want 0 (%v)", code, run.Failure())
+	}
+	// By source the CLI would clone the default branch, and the pin would be
+	// gone without a word.
+	if len(offered) != 1 || strings.Contains(offered[0], "anthropics/claude-code") {
+		t.Errorf("the CLI was offered %v, want only the pinned local checkout", offered)
+	}
+	if got := pluginCommands(h); containsAll(got, "plugin install some-plugin@official") {
+		t.Errorf("a plugin was installed from a marketplace that could not be held at its pin: %v", got)
+	}
+}

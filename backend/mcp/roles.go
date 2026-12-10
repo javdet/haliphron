@@ -105,7 +105,7 @@ func roleToolDefinitions(c Caller) []tool {
 					"properties": map[string]any{
 						"url": map[string]any{"type": "string",
 							"description": "The marketplace source, as plugins.marketplaces[].url takes it."},
-						"ref": map[string]any{"type": "string", "description": "A branch or tag. Omit for the default."},
+						"ref": map[string]any{"type": "string", "description": "A branch, a tag, or a full 40-character commit SHA to pin the catalogue. Omit for the default branch."},
 					},
 					"required": []string{"url"},
 				},

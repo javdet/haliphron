@@ -175,6 +175,13 @@ func (r *Run) addMarketplace(ctx context.Context, installer PluginInstaller, m r
 			"registering the marketplace from %s: %s", m.URL, firstLines(out, 6))
 	}
 
+	// By source the CLI clones the default branch itself, and a pin it is
+	// never told about is a pin silently dropped.
+	if runv1.IsCommitSHA(m.Ref) {
+		return fail(runv1.ExitConfig, "MarketplaceUnusable",
+			"the marketplace from %s declares a reserved name, which the CLI registers only from its "+
+				"own clone of the default branch; it cannot be held at %s", m.URL, m.Ref)
+	}
 	r.logf("plugins: %s declares a reserved marketplace name; registering it by source", m.URL)
 	if out, err := r.runPluginCommand(ctx, installer.AddMarketplace(r, m.URL)); err != nil {
 		return fail(runv1.ExitConfig, "MarketplaceUnusable",
@@ -357,9 +364,16 @@ func (r *Run) fetchMarketplace(ctx context.Context, m runv1.PluginMarketplace) (
 	// The marker is .git rather than .claude-plugin: this process did the
 	// clone, so .git is always present, whereas a catalogue is free to keep its
 	// manifest in a subdirectory and several do.
+	//
+	// A pinned catalogue is reused only if it is at its commit. Its fetch is
+	// three commands, not one, and an attempt cut short between them leaves a
+	// .git with nothing, or something else, checked out.
 	if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
-		r.logf("plugins: %s is already fetched", m.URL)
-		return dir, nil
+		if !runv1.IsCommitSHA(m.Ref) || r.marketplaceAt(ctx, dir, m.Ref) {
+			r.logf("plugins: %s is already fetched", m.URL)
+			return dir, nil
+		}
+		r.logf("plugins: %s is not at %s; fetching it again", m.URL, m.Ref)
 	}
 	if err := os.MkdirAll(r.layout.Marketplaces, 0o700); err != nil {
 		return "", failWrap(runv1.ExitConfig, "LayoutUnwritable", err,
@@ -367,6 +381,16 @@ func (r *Run) fetchMarketplace(ctx context.Context, m runv1.PluginMarketplace) (
 	}
 	if err := os.RemoveAll(dir); err != nil {
 		return "", failWrap(runv1.ExitConfig, "LayoutUnwritable", err, "clearing %s", dir)
+	}
+
+	if runv1.IsCommitSHA(m.Ref) {
+		if err := r.fetchMarketplaceCommit(ctx, m, dir); err != nil {
+			// Nothing half-made is left for the check above to mistake for
+			// a finished fetch.
+			_ = os.RemoveAll(dir)
+			return "", err
+		}
+		return dir, nil
 	}
 
 	args := []string{"clone", "--depth", "1"}
@@ -384,6 +408,48 @@ func (r *Run) fetchMarketplace(ctx context.Context, m runv1.PluginMarketplace) (
 			"cloning the marketplace %s (git exited %d)", m.URL, code)
 	}
 	return dir, nil
+}
+
+// fetchMarketplaceCommit fetches a catalogue pinned to a commit.
+//
+// `git clone --branch` takes a branch or a tag and nothing else, so a commit is
+// fetched into an empty repository instead: by its full name, which GitHub,
+// GitLab and Gitea all serve for any commit reachable from a ref, at depth 1
+// like the clone. The URL is given to fetch directly, so no remote — and no
+// URL — is written to the checkout's configuration. HEAD is read back
+// afterwards: the pin is the point of the feature, and a checkout that is not
+// at it is refused rather than used.
+func (r *Run) fetchMarketplaceCommit(ctx context.Context, m runv1.PluginMarketplace, dir string) error {
+	steps := []struct {
+		at   string
+		args []string
+	}{
+		{r.layout.Marketplaces, []string{"init", "--quiet", dir}},
+		{dir, []string{"fetch", "--quiet", "--depth", "1", "--no-tags", marketplaceCloneURL(m.URL), m.Ref}},
+		{dir, []string{"checkout", "--quiet", "--detach", m.Ref}},
+	}
+	for _, step := range steps {
+		out, code, err := r.gitAt(ctx, step.at, r.primaryRepo(), step.args...)
+		if err != nil {
+			return gitFailure("MarketplaceUnreachable", out,
+				"fetching the marketplace %s at %s", m.URL, m.Ref)
+		}
+		if code != 0 {
+			return gitFailure("MarketplaceUnreachable", out,
+				"fetching the marketplace %s at %s (git %s exited %d)", m.URL, m.Ref, step.args[0], code)
+		}
+	}
+	if !r.marketplaceAt(ctx, dir, m.Ref) {
+		return fail(runv1.ExitGit, "MarketplaceUnreachable",
+			"the marketplace %s was fetched but is not at %s", m.URL, m.Ref)
+	}
+	return nil
+}
+
+// marketplaceAt reports whether the checkout in dir is at commit sha.
+func (r *Run) marketplaceAt(ctx context.Context, dir, sha string) bool {
+	out, code, err := r.gitAt(ctx, dir, r.primaryRepo(), "rev-parse", "HEAD")
+	return err == nil && code == 0 && strings.TrimSpace(out) == sha
 }
 
 // marketplaceCloneURL expands the owner/repo shorthand both CLIs accept.

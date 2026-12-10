@@ -76,7 +76,7 @@ function sourceError(url: string): string | undefined {
 
 function refError(ref: string): string | undefined {
   if (!ref) return undefined
-  if (ref.includes('..') || !REF.test(ref)) return `${ref} is not a usable branch or tag`
+  if (ref.includes('..') || !REF.test(ref)) return `${ref} is not a usable branch, tag or commit`
   return undefined
 }
 
@@ -274,7 +274,7 @@ function MarketplaceCard({
           />
         </div>
         <div className="field">
-          <label>Branch or tag</label>
+          <label>Branch, tag or commit</label>
           <input
             value={row.ref ?? ''}
             placeholder="default branch"

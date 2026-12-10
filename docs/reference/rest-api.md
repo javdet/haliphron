@@ -716,7 +716,7 @@ validated on save exactly as without it.
 | Field | Type | Meaning |
 |---|---|---|
 | `url` | string | required: `owner/repo` or an `https://` URL, as in a role's `plugins.marketplaces` |
-| `ref` | string | a branch or tag; absent for the default branch |
+| `ref` | string | a branch, a tag or a full commit SHA (pins the catalogue); absent for the default branch |
 
 A `url` or `ref` a role could not be saved with is refused with `422` naming the
 field. Otherwise the answer is `200`:
