@@ -12,10 +12,12 @@ import (
 // The prompt a chat message becomes.
 //
 // Every prompt opens with a header saying where the message came from — the
-// platform, the channel and who sent it — and that the agent's final answer is
-// the reply. It carries no identifiers: the agent never posts in chat, and
-// what ties a run, and the runs it starts, to the thread is the backend's
-// chat_triggers row, not anything the agent repeats back.
+// platform, the channel and who sent it: the sender's handle, and the name and
+// email address of their profile, so the agent can find the same person in
+// other systems — and that the agent's final answer is the reply. It carries
+// no identifiers: the agent never posts in chat, and what ties a run, and the
+// runs it starts, to the thread is the backend's chat_triggers row, not
+// anything the agent repeats back.
 //
 // After the header, a message outside a thread is the request as typed, with
 // the mention removed. A message inside a thread is a request that leans on
@@ -47,15 +49,21 @@ type ChatOrigin struct {
 	ChannelName string
 	ChannelType string
 	Username    string
+	// UserFullName and UserEmail are the sender's name and address from the
+	// platform's profile, empty when it has none or hides them.
+	UserFullName string
+	UserEmail    string
 }
 
 // chatOriginOf is the origin of a message as the adapter decoded it.
 func chatOriginOf(platform string, m ChatMessage) ChatOrigin {
 	return ChatOrigin{
-		Platform:    platform,
-		ChannelName: chatChannelName(m),
-		ChannelType: m.ChannelType,
-		Username:    m.Username,
+		Platform:     platform,
+		ChannelName:  chatChannelName(m),
+		ChannelType:  m.ChannelType,
+		Username:     m.Username,
+		UserFullName: m.UserFullName,
+		UserEmail:    m.UserEmail,
 	}
 }
 
@@ -63,10 +71,12 @@ func chatOriginOf(platform string, m ChatMessage) ChatOrigin {
 // is the origin of the message the whole tree answers.
 func chatOriginOfTrigger(t store.ChatTrigger) ChatOrigin {
 	return ChatOrigin{
-		Platform:    t.Platform,
-		ChannelName: t.ChannelName,
-		ChannelType: t.ChannelType,
-		Username:    t.Username,
+		Platform:     t.Platform,
+		ChannelName:  t.ChannelName,
+		ChannelType:  t.ChannelType,
+		Username:     t.Username,
+		UserFullName: t.UserFullName,
+		UserEmail:    t.UserEmail,
 	}
 }
 
@@ -128,6 +138,17 @@ func RenderChatHeader(o ChatOrigin) string {
 		sender = "someone"
 	}
 	line("sender", sender)
+	// The name and the address are always written, empty when unknown, so an
+	// agent can tell "not known" from a header that never carries them.
+	always := func(key, value string) {
+		if value = chatHeaderValue(value); value != "" {
+			fmt.Fprintf(&b, "%s: %s\n", key, value)
+		} else {
+			fmt.Fprintf(&b, "%s:\n", key)
+		}
+	}
+	always("sender_name", o.UserFullName)
+	always("sender_email", o.UserEmail)
 	b.WriteString(chatHeaderReply)
 	b.WriteString(chatHeaderClose)
 	return b.String()

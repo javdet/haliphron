@@ -83,7 +83,7 @@ func TestAWebhookMessageIsBuiltFromThePostNotThePayload(t *testing.T) {
 		Message: "Triage: @devops_duty the disk is full", CreateAt: 1700000000000}
 	payload := webhookPayload{PostID: "p1", ChannelID: "c1", ChannelName: "ops",
 		UserID: "u-forged", Text: "something else", TriggerWord: "triage:"}
-	m := webhookMessage(post, payload, bot, "alice")
+	m := webhookMessage(post, payload, bot, User{Username: "alice"})
 
 	if m.UserID != "u-real" || m.Text != "the disk is full" || m.RootID != "r1" || m.ChannelName != "ops" {
 		t.Errorf("message is %+v", m)
@@ -95,13 +95,13 @@ func TestAWebhookMessageIsBuiltFromThePostNotThePayload(t *testing.T) {
 
 func TestTheBotsOwnPostDeliveredByAWebhookIsNotARequest(t *testing.T) {
 	post := wirePost{ID: "p1", UserID: bot.ID, ChannelID: "c1", Message: "Run started"}
-	m := webhookMessage(post, webhookPayload{PostID: "p1"}, bot, bot.Username)
+	m := webhookMessage(post, webhookPayload{PostID: "p1"}, bot, bot)
 	if !m.FromSelf {
 		t.Error("the bot's own post was not recognised")
 	}
 	post = wirePost{ID: "p2", UserID: "other-bot", ChannelID: "c1", Message: "hi",
 		Props: map[string]any{"from_bot": "true"}}
-	if m := webhookMessage(post, webhookPayload{PostID: "p2"}, bot, "x"); !m.FromBot {
+	if m := webhookMessage(post, webhookPayload{PostID: "p2"}, bot, User{Username: "x"}); !m.FromBot {
 		t.Error("another bot's post was not recognised")
 	}
 }

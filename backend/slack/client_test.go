@@ -194,6 +194,42 @@ func TestAPostIsNeverMadeIntoAThreadOfAnotherChannel(t *testing.T) {
 	}
 }
 
+func TestASenderIsReadWithTheFullNameAndEmailOfTheirProfileOnce(t *testing.T) {
+	a := newAPI(t)
+	a.handle("users.info", func(f url.Values) (int, map[string]any) {
+		switch f.Get("user") {
+		case "U1":
+			return 200, map[string]any{"ok": true, "user": map[string]any{
+				"name": "alice", "real_name": "Alice S.",
+				"profile": map[string]any{"display_name": "ally", "real_name": " Alice Smith ",
+					"email": "alice@example.com"},
+			}}
+		default:
+			// No users:read.email: Slack leaves the email out.
+			return 200, map[string]any{"ok": true, "user": map[string]any{
+				"name": "bob", "real_name": "Bob Jones", "profile": map[string]any{},
+			}}
+		}
+	})
+	c := a.client()
+	for range 2 {
+		u, err := c.user(context.Background(), "U1")
+		if err != nil {
+			t.Fatalf("user: %v", err)
+		}
+		if u != (user{name: "alice", fullName: "Alice Smith", email: "alice@example.com"}) {
+			t.Errorf("user = %+v", u)
+		}
+	}
+	if n := len(a.callsTo("users.info")); n != 1 {
+		t.Errorf("users.info called %d times, want once and then the cache", n)
+	}
+	u, err := c.user(context.Background(), "U2")
+	if err != nil || u != (user{name: "bob", fullName: "Bob Jones"}) {
+		t.Errorf("user = %+v, %v, want bob with the user's real name and no email", u, err)
+	}
+}
+
 func TestReactingTwiceIsNotAFailure(t *testing.T) {
 	a := newAPI(t)
 	a.handle("reactions.add", func(f url.Values) (int, map[string]any) {

@@ -61,6 +61,7 @@ func TestAChildOfAChatRunIsToldWhereTheMessageCameFromAndOwesTheSamePersonAReply
 
 	m := mention(msg, "the build is broken, fix it")
 	m.ChannelName, m.ChannelType = "ci", "O"
+	m.UserFullName, m.UserEmail = "Alice Smith", "alice@example.com"
 	if _, err := bot.Chat.Handle(ctx, m); err != nil {
 		t.Fatalf("handle: %v", err)
 	}
@@ -73,6 +74,7 @@ func TestAChildOfAChatRunIsToldWhereTheMessageCameFromAndOwesTheSamePersonAReply
 	})
 	prompt := h.prompt(t, child.ID)
 	for _, want := range []string{"channel: ci, type O\n", "sender: @alice\n",
+		"sender_name: Alice Smith\n", "sender_email: alice@example.com\n",
 		"--- end of chat message ---\n\nfix the build"} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("the child's prompt is missing %q:\n%s", want, prompt)
@@ -82,7 +84,8 @@ func TestAChildOfAChatRunIsToldWhereTheMessageCameFromAndOwesTheSamePersonAReply
 		r.Prompt, r.Role, r.ParentRunID, r.Depth = "write the test", mmRole, child.ID, child.Depth+1
 		r.CreatedBy, r.CreatedVia = "run:"+string(child.ID), "agent"
 	})
-	if p := h.prompt(t, grandchild.ID); !strings.Contains(p, "channel: ci, type O\n") {
+	if p := h.prompt(t, grandchild.ID); !strings.Contains(p, "channel: ci, type O\n") ||
+		!strings.Contains(p, "sender_name: Alice Smith\nsender_email: alice@example.com\n") {
 		t.Errorf("a grandchild was not told where the message came from:\n%s", p)
 	}
 

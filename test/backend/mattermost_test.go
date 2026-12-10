@@ -114,7 +114,15 @@ func newFakeMattermost(t *testing.T) *fakeMattermost {
 		var out []map[string]string
 		for _, id := range ids {
 			if name, ok := f.users[id]; ok {
-				out = append(out, map[string]string{"id": id, "username": name})
+				u := map[string]string{"id": id, "username": name}
+				// Alice's profile is complete; Bob's server hides his email.
+				switch id {
+				case "user-alice":
+					u["first_name"], u["last_name"], u["email"] = "Alice", "Smith", "alice@example.com"
+				case "user-bob":
+					u["first_name"], u["last_name"] = "Bob", "Jones"
+				}
+				out = append(out, u)
 			}
 		}
 		writeMM(w, http.StatusOK, out)
@@ -511,7 +519,8 @@ func TestAMentionStartsARunWithTheConfiguredRoleAndSaysWhereItCameFrom(t *testin
 	if !strings.HasSuffix(got, "--- end of chat message ---\n\nrestart the ingress on staging") {
 		t.Errorf("prompt = %q, want the chat header and then the message without the mention", got)
 	}
-	for _, want := range []string{"platform: mattermost\n", "sender: @alice\n"} {
+	for _, want := range []string{"platform: mattermost\n",
+		"sender: @alice\nsender_name: Alice Smith\nsender_email: alice@example.com\n"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("the chat header is missing %q:\n%s", want, got)
 		}

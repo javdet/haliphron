@@ -3,6 +3,25 @@
 All notable changes to Haliphron are recorded here. The version is the content
 of `VERSION`, and it is the tag of the published images.
 
+## Unreleased
+
+### Added
+
+- **The sender's name and email in a chat prompt.** The chat header now carries
+  `sender_name` and `sender_email` after `sender`, read from the sender's
+  Mattermost account or Slack profile, so an agent can find the same person in an
+  issue tracker or a git host. Both lines are always there and empty when unknown.
+  A child run gets them too (migration `0027`). On Slack the email needs the new
+  `users:read.email` scope and a reinstall of the app; on Mattermost the server's
+  **Show Full Name** and **Show Email Address** settings decide what the bot sees.
+
+### Fixed
+
+- **A Mattermost sender is named by username.** `sender` was taken from the post
+  event's `sender_name`, which the server renders by its teammate name display
+  setting and is often a full name or nickname. It is now the account's username,
+  and so is the run's `created_by`.
+
 ## 0.7.3 — 2026-12-03
 
 ### Fixed

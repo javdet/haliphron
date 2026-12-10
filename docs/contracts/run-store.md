@@ -607,8 +607,8 @@ is dropped with the choice it carried, and so is `chat_integrations.run_url`.
 **A child of a chat run owes the same person a reply, through a follow-up
 row.** When `InsertRun` inserts a run with a parent, it inserts — in the same
 transaction, for the same reason the claim is linked there — a row copying the
-parent's row: platform, channel, thread, sender, `channel_name` and
-`channel_type`. Its `message_id` is `run:` and the child's
+parent's row: platform, channel, thread, sender (`user_id`, `username`,
+`user_full_name`, `user_email`), `channel_name` and `channel_type`. Its `message_id` is `run:` and the child's
 identifier, which is not a chat message and is never claimed;
 `origin_message_id` is the message the whole tree answers; `run_id` is the
 child. A parent with no row gives its child none, and a grandchild inherits
@@ -621,7 +621,10 @@ the child to the thread is this row, not anything the agent repeats back. A foll
 told about.
 
 `channel_name` and `channel_type` are what a prompt says about where a message
-came from, kept so a child run can be told the same.
+came from, kept so a child run can be told the same. `user_full_name` and
+`user_email` (0027) are, likewise, the sender's profile name and email address
+as the prompt states them, at most 256 characters each and empty when the
+platform has none or hides them; a row from before 0027 has them empty.
 
 **`chat_integrations` is the bot's configuration when an operator keeps it in
 the UI** (0009), one row per platform. It holds no credential: the bot's token

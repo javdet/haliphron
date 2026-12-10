@@ -36,6 +36,13 @@ type ChatTrigger struct {
 	ThreadID string
 	UserID   string
 	Username string
+	// UserFullName and UserEmail are the sender's name and address from the
+	// platform's profile, empty when unknown; each at most
+	// ChatSenderValueBytes, the columns' bound, which app cuts to. A prompt
+	// states them, and a follow-up copies them so a child run is told the
+	// same.
+	UserFullName string
+	UserEmail    string
 
 	// ChannelName and ChannelType describe the channel to a prompt: the name a
 	// person would recognise, and the platform's type letter.
@@ -70,6 +77,9 @@ type ChatTrigger struct {
 	ThreadSearchSince time.Time
 	ThreadSearchUntil time.Time
 }
+
+// ChatSenderValueBytes bounds user_full_name and user_email.
+const ChatSenderValueBytes = 256
 
 // ChatAlertMessagePrefix starts the message_id of an alert row: the reply an
 // Alertmanager notification's run owes in its receiver's channel.
@@ -112,10 +122,12 @@ var ErrChatTriggerSettled = errors.New("store: the chat message was already answ
 func (s *Store) ClaimChatTrigger(ctx context.Context, t ChatTrigger, orphanAfter time.Duration) (bool, error) {
 	res, err := s.db.ExecContext(ctx, `
 		INSERT INTO chat_triggers (platform, message_id, channel_id, thread_id, user_id, username,
+		                           user_full_name, user_email,
 		                           channel_name, channel_type, next_attempt_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now() + make_interval(secs => $9))
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, now() + make_interval(secs => $11))
 		ON CONFLICT (tenant_id, platform, message_id) DO NOTHING`,
 		t.Platform, t.MessageID, t.ChannelID, t.ThreadID, t.UserID, t.Username,
+		t.UserFullName, t.UserEmail,
 		t.ChannelName, t.ChannelType, orphanAfter.Seconds())
 	if err != nil {
 		return false, fmt.Errorf("store: claim chat message %s: %w", t.MessageID, err)
@@ -227,12 +239,12 @@ func linkChatAlertReply(ctx context.Context, tx *sql.Tx, a ChatAlertReply, id ru
 func linkChatFollowUp(ctx context.Context, tx *sql.Tx, parent, child runv1.ULID) error {
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO chat_triggers (tenant_id, platform, message_id, channel_id, thread_id, user_id,
-		                           username, channel_name, channel_type,
+		                           username, user_full_name, user_email, channel_name, channel_type,
 		                           origin_message_id, run_id, next_attempt_at,
 		                           alert_fingerprints, alert_names,
 		                           thread_search_since, thread_search_until)
 		SELECT tenant_id, platform, 'run:' || $2::text, channel_id, thread_id, user_id,
-		       username, channel_name, channel_type,
+		       username, user_full_name, user_email, channel_name, channel_type,
 		       coalesce(origin_message_id, message_id), $2::text::ulid, now(),
 		       alert_fingerprints, alert_names,
 		       thread_search_since, thread_search_until
@@ -254,9 +266,11 @@ func (s *Store) ChatTriggerForRun(ctx context.Context, id runv1.ULID) (ChatTrigg
 	)
 	err := s.db.QueryRowContext(ctx, `
 		SELECT platform, message_id, channel_id, thread_id, user_id, username,
+		       user_full_name, user_email,
 		       channel_name, channel_type, origin_message_id, claimed_at
 		  FROM chat_triggers WHERE run_id = $1`, id).Scan(
 		&t.Platform, &t.MessageID, &t.ChannelID, &thread, &t.UserID, &t.Username,
+		&t.UserFullName, &t.UserEmail,
 		&t.ChannelName, &t.ChannelType, &origin, &t.ClaimedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ChatTrigger{}, ErrNotFound

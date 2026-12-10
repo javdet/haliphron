@@ -262,8 +262,8 @@ func (l *Listener) dispatch(ctx context.Context, m app.ChatMessage) {
 	}()
 }
 
-// describe fills in what an event leaves out — who the sender is by name, and
-// what the channel is called — for a message that may be a request. It is
+// describe fills in what an event leaves out — who the sender is by handle,
+// full name and email address, and what the channel is called — for a message that may be a request. It is
 // best effort: a header without a name is still a header, and a lookup that
 // fails is no reason to ignore the person.
 //
@@ -279,8 +279,10 @@ func (l *Listener) describe(ctx context.Context, m *app.ChatMessage) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
 	defer cancel()
-	if name, err := l.client.username(ctx, m.UserID); err == nil {
-		m.Username = name
+	if u, err := l.client.user(ctx, m.UserID); err == nil {
+		m.Username = u.name
+		m.UserFullName = u.fullName
+		m.UserEmail = u.email
 	} else {
 		l.log.Warn("could not read the sender of a message", "message", m.ID, "error", err)
 	}

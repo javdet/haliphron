@@ -77,6 +77,7 @@ works. It needs egress to `slack.com` and `wss-*.slack.com`.
          - im:read
          - mpim:read
          - users:read
+         - users:read.email
          - files:read
    settings:
      event_subscriptions:
@@ -99,7 +100,11 @@ works. It needs egress to `slack.com` and `wss-*.slack.com`.
 
    The `*:history` scopes let the bot read a thread before it acts. The
    `*:read` and `users:read` scopes let it name the channel and the sender in
-   the prompt. `files:read` lets it download a screenshot or a log attached to
+   the prompt, by handle and by the full name of their profile.
+   `users:read.email` adds the sender's email address, so an agent can find
+   the same person in an issue tracker or a git host; without it the prompt's
+   `sender_email` is empty and nothing else changes. An app installed before
+   this scope was added has to be reinstalled for it to apply. `files:read` lets it download a screenshot or a log attached to
    a message, so the agent can open it; without it the run still starts, and
    the prompt names each attached file as not available for that reason.
 
@@ -181,9 +186,17 @@ Every prompt opens with a block the system writes:
 platform: slack
 channel: ops, type O
 sender: @alice
+sender_name: Alice Smith
+sender_email: alice@example.com
 Your final answer is posted in the thread as the reply, exactly as you write it, and nothing else about this run is. Write it for the person who asked. If you start another run with run_agent, that run's answer follows yours: make yours one short sentence saying who will handle the request and what they will do. Do not post in the chat yourself.
 --- end of chat message ---
 ```
+
+`sender` is the Slack handle. `sender_name` is the profile's full name and
+`sender_email` its email address, read with `users.info`: they are how the
+same person is found in other systems, where the handle means nothing. Both
+lines are always there, and empty when the profile has no value or the app
+lacks `users:read.email`.
 
 The block carries no channel, message or user identifiers. The backend keeps
 them, and that is what ties a run, and every run it starts, to the thread.

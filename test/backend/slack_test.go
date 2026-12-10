@@ -102,7 +102,11 @@ func (f *fakeSlack) serve(w http.ResponseWriter, r *http.Request) {
 	case "apps.connections.open":
 		writeSlack(w, map[string]any{"ok": true, "url": "ws" + strings.TrimPrefix(f.URL, "http") + "/socket"})
 	case "users.info":
-		writeSlack(w, map[string]any{"ok": true, "user": map[string]any{"name": f.users[form.Get("user")]}})
+		u := map[string]any{"name": f.users[form.Get("user")]}
+		if u["name"] == "alice" {
+			u["profile"] = map[string]any{"real_name": "Alice Smith", "email": "alice@example.com"}
+		}
+		writeSlack(w, map[string]any{"ok": true, "user": u})
 	case "conversations.info":
 		writeSlack(w, map[string]any{"ok": true, "channel": map[string]any{"name": "ops"}})
 	case "conversations.replies":
@@ -286,6 +290,7 @@ func TestASlackMentionInAThreadStartsAClassificatorRunThatCarriesTheWholeThread(
 	prompt := h.prompt(t, r.ID)
 	for _, want := range []string{
 		"platform: slack\n", "channel: ops, type O\n", "sender: @alice\n",
+		"sender_name: Alice Smith\n", "sender_email: alice@example.com\n",
 		"alice: the nightly backup failed & nobody noticed\n",
 		"bob: it is the db-1 disk again\n",
 	} {
