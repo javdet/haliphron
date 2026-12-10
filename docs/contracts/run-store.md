@@ -678,6 +678,36 @@ existing 64-character bound. Slack's credentials are the managed secrets
 which only opens the Socket Mode connection). The down migration deletes Slack's
 rows before narrowing the constraints back.
 
+**Telegram is the third platform** (0029). `chat_triggers.platform`,
+`chat_integrations.platform` and `created_via` accept `telegram`.
+`chat_integrations.transport` gains `polling`, Telegram's only transport and no
+other platform's: Telegram hands a bot's updates to one consumer, so one API
+replica at a time long-polls, chosen by a session-level advisory lock
+(`TryHoldSessionLock`) that ends with the replica's database session. Nothing
+rests on there being one poller: an update is confirmed only after its batch is
+journalled and handled, and a redelivery is a second claim of the same message,
+which loses. A Telegram message is numbered within its chat, so `message_id` is
+`<chat_id>:<message_id>`; `thread_id` is either a reply chain's root, in the same
+form, or a forum topic, `<chat_id>:t<message_thread_id>`. The credential is the
+managed secret `telegram-bot-token`.
+
+`chat_integrations.allowed_chats` (0029) is the channels an integration acts in,
+as the platform identifies them; empty is every channel the bot is in, which is
+what Mattermost and Slack have always done. A Telegram bot can be messaged by
+anyone, so an enabled Telegram integration needs at least one entry, each a
+whole number. The rule is `app.Chat.Allows`: a message from any other channel is
+ignored without an answer and is not journalled.
+
+**`chat_journal` is what a bot without a history API was shown** (0029).
+Telegram's Bot API cannot read a chat back, and the rules read the thread of
+every message they act on, so the adapter records each message from an allowed
+chat, each edit (which replaces the text and never the thread), and each post
+of its own, and reads threads (`ChatJournalThread`) and a channel's recent roots
+(`ChatJournalRoots`) from it. Its text is what people wrote and is never logged.
+Rows are deleted 14 days after they were recorded, by the polling replica, with
+batched `DELETE`s: the table is a steady flow, and the space the deletes free is
+reused by the next inserts.
+
 **A thread keeps listening for a while** (0016). In a channel, a message that
 does not name the bot is still a request when it is a person's reply in a
 thread that is listening. A thread is listening for a sender while two things
@@ -1207,6 +1237,8 @@ real PostgreSQL — generated columns, domains, partial indexes,
 - [x] deleting a run deletes the chat trigger linked to it
 - [x] `created_via` accepts `mattermost`
 - [x] a Slack message is claimed under its own platform, and an unknown platform is refused
+- [x] a Telegram message is claimed under its own platform; `polling` and `allowed_chats` are saved, and an unknown transport is refused
+- [x] the chat journal holds a message once, refuses a text past 64 KiB, and refuses a platform that has a history API
 - [x] `created_via` accepts `alertmanager`
 - [x] an alert receiver's window defaults to an hour and is bounded to a week; a name is taken once; a fingerprint is lower-case hex
 - [x] only a submitted alert delivery carries a run
@@ -1307,6 +1339,15 @@ The Slack adapter is exercised end to end in the same suite
 - [x] the integration keeps both tokens write-only
 - [x] the default roles are seeded once and stay deleted when deleted
 - [x] an integration configured by the environment cannot be saved from the UI, and its tokens are never returned
+
+The Telegram adapter is exercised end to end in the same suite
+(`telegram_test.go`), against a fake Bot API:
+
+- [x] a mention in a forum topic starts a classificator run whose prompt quotes the topic from the journal; a chat outside the allow-list starts nothing, is not journalled, and its id is logged; the token is never logged
+- [x] the answer is posted in the topic, rendered and with mentions defused, and journalled so the next read sees it
+- [x] a reply chain is one thread, and a reply to the bot needs no mention
+- [x] two replicas never poll at once, and the one standing by takes over when the poller stops
+- [x] the integration keeps its token write-only, refuses to be enabled without allowed chats, and keeps the list when a save omits it
 
 Not covered, and cannot be covered here: the decision table in section 5 of the
 Cluster API. It lives in the backend

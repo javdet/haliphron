@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -31,6 +32,7 @@ import (
 const (
 	ChatPlatformMattermost = "mattermost"
 	ChatPlatformSlack      = "slack"
+	ChatPlatformTelegram   = "telegram"
 )
 
 // The secrets the integrations' credentials are kept in.
@@ -47,7 +49,13 @@ const (
 	// SlackAppTokenSecret is the Slack app's app-level token (xapp-). It opens
 	// the Socket Mode connection and is used for nothing else.
 	SlackAppTokenSecret = "slack-app-token"
+	// TelegramBotTokenSecret is the Telegram bot's token from @BotFather:
+	// the long poll, the reactions, the file downloads and the posts.
+	TelegramBotTokenSecret = "telegram-bot-token"
 )
+
+// MaxChatAllowedChats bounds an integration's allow-list, as the column does.
+const MaxChatAllowedChats = 256
 
 // ChatSecrets names the secrets a platform's credentials are kept in. Webhook
 // and App are empty for a platform without that credential: Mattermost has no
@@ -60,8 +68,11 @@ type ChatSecrets struct {
 
 // ChatSecretsFor is where a platform's credentials are kept.
 func ChatSecretsFor(platform string) ChatSecrets {
-	if platform == ChatPlatformSlack {
+	switch platform {
+	case ChatPlatformSlack:
 		return ChatSecrets{Bot: SlackBotTokenSecret, App: SlackAppTokenSecret}
+	case ChatPlatformTelegram:
+		return ChatSecrets{Bot: TelegramBotTokenSecret}
 	}
 	return ChatSecrets{Bot: ChatBotTokenSecret, Webhook: ChatWebhookTokenSecret}
 }
@@ -132,9 +143,12 @@ type ChatIntegrationRequest struct {
 	// ThreadWindowMinutes is nil for the default: a request written before the
 	// setting existed must not switch it off.
 	ThreadWindowMinutes *int
-	BotToken            *string
-	WebhookTokens       *string
-	AppToken            *string
+	// AllowedChats is nil to keep the stored list: a client written before
+	// the setting existed must not empty it.
+	AllowedChats  *[]string
+	BotToken      *string
+	WebhookTokens *string
+	AppToken      *string
 }
 
 // chatEnvironment is the integration the deployment's environment configures,
@@ -224,8 +238,12 @@ func defaultChatIntegration(platform string) store.ChatIntegration {
 		MaxThreadBytes:      DefaultChatThreadBytes,
 		ThreadWindowMinutes: DefaultChatThreadWindowMinutes,
 	}
-	if platform == ChatPlatformSlack {
+	switch platform {
+	case ChatPlatformSlack:
 		c.MaxPostRunes = DefaultSlackPostRunes
+	case ChatPlatformTelegram:
+		c.Transport = store.ChatTransportPolling
+		c.MaxPostRunes = DefaultTelegramPostRunes
 	}
 	return c
 }
@@ -259,7 +277,18 @@ func (s *Service) PutChatIntegration(ctx context.Context, platform string, req C
 		c.ThreadWindowMinutes = *req.ThreadWindowMinutes
 	}
 	if c.Transport == "" {
-		c.Transport = store.ChatTransportWebSocket
+		c.Transport = defaultChatIntegration(platform).Transport
+	}
+	if req.AllowedChats != nil {
+		c.AllowedChats = NormalizeChatAllowList(*req.AllowedChats)
+	} else {
+		stored, err := s.store.ChatIntegration(ctx, platform)
+		switch {
+		case err == nil:
+			c.AllowedChats = stored.AllowedChats
+		case !errors.Is(err, store.ErrNotFound):
+			return ChatIntegration{}, err
+		}
 	}
 	if c.Role == "" {
 		c.Role = DefaultChatRole
@@ -324,8 +353,8 @@ func (s *Service) PutChatIntegration(ctx context.Context, platform string, req C
 		SubjectKind: "chat_integration", SubjectID: platform,
 		Payload: map[string]any{
 			"enabled": c.Enabled, "transport": c.Transport, "url": c.URL, "role": c.Role,
-			"thread_window_minutes": c.ThreadWindowMinutes,
-			"bot_token_replaced":    req.BotToken != nil, "webhook_tokens_replaced": len(webhookTokens) > 0,
+			"thread_window_minutes": c.ThreadWindowMinutes, "allowed_chats": c.AllowedChats,
+			"bot_token_replaced": req.BotToken != nil, "webhook_tokens_replaced": len(webhookTokens) > 0,
 			"app_token_replaced": appToken != "",
 		},
 	}); err != nil {
@@ -405,6 +434,28 @@ func (s *Service) ResolveChatIntegration(ctx context.Context, platform string) (
 	return c, true, nil
 }
 
+// NormalizeChatAllowList trims an allow-list's entries, drops the empty ones
+// and the repeats, and keeps the order the operator wrote.
+func NormalizeChatAllowList(in []string) []string {
+	out := make([]string, 0, len(in))
+	seen := make(map[string]bool, len(in))
+	for _, id := range in {
+		id = strings.TrimSpace(id)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	return out
+}
+
+// SplitChatAllowList reads an allow-list written as text: one entry per line,
+// or separated by commas or spaces.
+func SplitChatAllowList(raw string) []string {
+	return NormalizeChatAllowList(SplitChatWebhookTokens(raw))
+}
+
 // SplitChatWebhookTokens reads a list of webhook tokens, one per line or
 // separated by commas.
 func SplitChatWebhookTokens(raw string) []string {
@@ -427,7 +478,15 @@ func ValidateChatIntegration(c store.ChatIntegration, have ChatCredentials) erro
 		return &run.InvalidRequestError{Field: field, Detail: fmt.Sprintf(format, args...)}
 	}
 	slack := c.Platform == ChatPlatformSlack
+	telegram := c.Platform == ChatPlatformTelegram
 	switch {
+	case telegram && c.Transport != store.ChatTransportPolling:
+		// Telegram hands updates to one consumer; the backend long-polls for
+		// them, from one replica at a time.
+		return invalid("transport", "%q is not polling, the only transport Telegram has here", c.Transport)
+	case !telegram && c.Transport == store.ChatTransportPolling:
+		return invalid("transport", "%q is Telegram's transport", c.Transport)
+	case telegram:
 	case slack && c.Transport != store.ChatTransportWebSocket:
 		// Socket Mode is the only way in: the backend dials Slack, and Slack
 		// never calls the backend.
@@ -446,8 +505,24 @@ func ValidateChatIntegration(c store.ChatIntegration, have ChatCredentials) erro
 	if c.BaseBranch != "" && c.RepoURL == "" {
 		return invalid("base_branch", "a base branch needs a repository")
 	}
-	if c.MaxPostRunes < 1000 || c.MaxPostRunes > 65535 {
-		return invalid("max_post_runes", "%d is not between 1000 and 65535", c.MaxPostRunes)
+	maxRunes := 65535
+	if telegram {
+		maxRunes = MaxTelegramPostRunes
+	}
+	if c.MaxPostRunes < 1000 || c.MaxPostRunes > maxRunes {
+		return invalid("max_post_runes", "%d is not between 1000 and %d", c.MaxPostRunes, maxRunes)
+	}
+	if len(c.AllowedChats) > MaxChatAllowedChats {
+		return invalid("allowed_chats", "%d chats; at most %d", len(c.AllowedChats), MaxChatAllowedChats)
+	}
+	for _, id := range c.AllowedChats {
+		if id == "" || len(id) > 64 {
+			return invalid("allowed_chats", "%q is not a chat identifier", id)
+		}
+		if _, err := strconv.ParseInt(id, 10, 64); telegram && err != nil {
+			return invalid("allowed_chats", "%q is not a Telegram chat id, a whole number such as "+
+				"-1001234567890", id)
+		}
 	}
 	if c.MaxThreadBytes < 0 {
 		return invalid("max_thread_bytes", "cannot be negative")
@@ -459,8 +534,9 @@ func ValidateChatIntegration(c store.ChatIntegration, have ChatCredentials) erro
 	if !c.Enabled {
 		return nil
 	}
-	// Slack's address is optional: empty is slack.com.
-	if c.URL == "" && !slack {
+	// Slack's and Telegram's addresses are optional: empty is the public
+	// service.
+	if c.URL == "" && !slack && !telegram {
 		return invalid("url", "an enabled integration needs the server's address")
 	}
 	if c.Role == "" {
@@ -470,6 +546,12 @@ func ValidateChatIntegration(c store.ChatIntegration, have ChatCredentials) erro
 	}
 	if !have.Bot {
 		return invalid("bot_token", "an enabled integration needs the bot's access token")
+	}
+	if telegram && len(c.AllowedChats) == 0 {
+		// Anyone on Telegram can message a bot. Mattermost and Slack bound
+		// who can reach theirs by the workspace; here the list is the bound.
+		return invalid("allowed_chats", "an enabled Telegram integration needs at least one allowed chat: "+
+			"anyone on Telegram can message the bot")
 	}
 	if slack && !have.App {
 		return invalid("app_token", "an enabled Slack integration needs the app-level token "+

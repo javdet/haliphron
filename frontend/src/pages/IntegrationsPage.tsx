@@ -4,22 +4,27 @@ import { Card, CopyButton, ErrorBanner, Field, Section, Spinner, Time } from '..
 import type { ChatIntegration, ChatPlatform, ChatTransport } from '../api/types'
 
 /**
- * The chat integrations: a Mattermost bot and a Slack app whose messages become
- * runs. Both route through the same rules; what differs is how the backend
- * reaches the chat and which credentials it needs.
+ * The chat integrations: a Mattermost bot, a Slack app and a Telegram bot whose
+ * messages become runs. All route through the same rules; what differs is how
+ * the backend reaches the chat and which credentials it needs.
  *
  * The tokens are write-only. The backend never returns them, so the form shows
  * whether one is stored and offers a field to replace it; leaving the field
  * empty keeps what is there.
  */
 
-const TRANSPORT_LABEL: Record<ChatTransport, string> = {
+/** The transports Mattermost offers; Slack is always websocket, Telegram always polling. */
+type MattermostTransport = Exclude<ChatTransport, 'polling'>
+
+const MATTERMOST_TRANSPORTS: MattermostTransport[] = ['websocket', 'webhook', 'both']
+
+const TRANSPORT_LABEL: Record<MattermostTransport, string> = {
   websocket: 'WebSocket',
   webhook: 'Outgoing webhook',
   both: 'Both',
 }
 
-const TRANSPORT_HINT: Record<ChatTransport, string> = {
+const TRANSPORT_HINT: Record<MattermostTransport, string> = {
   websocket:
     'The backend connects to Mattermost as the bot. Sees direct messages, private and public channels; nothing needs to reach the backend.',
   webhook:
@@ -37,12 +42,25 @@ interface FormState {
   maxPostRunes: string
   maxThreadBytes: string
   threadWindowMinutes: string
+  /** One per line or comma separated. Edited for Telegram only; carried back unchanged for the others. */
+  allowedChats: string
   botToken: string
   webhookTokens: string
   appToken: string
 }
 
-const DEFAULT_POST_RUNES: Record<ChatPlatform, number> = { mattermost: 16383, slack: 4000 }
+const DEFAULT_POST_RUNES: Record<ChatPlatform, number> = { mattermost: 16383, slack: 4000, telegram: 4000 }
+
+/** Telegram refuses a message over 4096 characters, and the backend refuses a longer limit. */
+const TELEGRAM_MAX_POST_RUNES = 4096
+
+/** The allowed-chats text as the list the API takes: split on newlines and commas, blanks dropped. */
+function parseChats(raw: string): string[] {
+  return raw
+    .split(/[\n,]/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+}
 
 function fromIntegration(c: ChatIntegration): FormState {
   return {
@@ -55,6 +73,7 @@ function fromIntegration(c: ChatIntegration): FormState {
     maxPostRunes: String(c.max_post_runes || DEFAULT_POST_RUNES[c.platform]),
     maxThreadBytes: String(c.max_thread_bytes ?? 65536),
     threadWindowMinutes: String(c.thread_window_minutes ?? 240),
+    allowedChats: (c.allowed_chats ?? []).join('\n'),
     botToken: '',
     webhookTokens: '',
     appToken: '',
@@ -65,7 +84,8 @@ function fromIntegration(c: ChatIntegration): FormState {
 function toRequest(form: FormState, platform: ChatPlatform) {
   return {
     enabled: form.enabled,
-    transport: form.transport,
+    // Telegram has one transport, long polling, and no choice to offer.
+    transport: platform === 'telegram' ? ('polling' as const) : form.transport,
     url: form.url.trim(),
     role: form.role.trim(),
     repo: form.repo.trim(),
@@ -74,6 +94,7 @@ function toRequest(form: FormState, platform: ChatPlatform) {
     max_thread_bytes: Number(form.maxThreadBytes) || 0,
     // Empty is the server's default; 0 is a choice, never.
     ...(form.threadWindowMinutes.trim() ? { thread_window_minutes: Number(form.threadWindowMinutes) } : {}),
+    allowed_chats: parseChats(form.allowedChats),
     ...(form.botToken.trim() ? { bot_token: form.botToken.trim() } : {}),
     ...(form.webhookTokens.trim() ? { webhook_tokens: form.webhookTokens.trim() } : {}),
     ...(form.appToken.trim() ? { app_token: form.appToken.trim() } : {}),
@@ -168,7 +189,8 @@ function MattermostCard() {
   }
 
   const managed = c.source === 'environment'
-  const webhook = form.transport !== 'websocket'
+  const transport: MattermostTransport = form.transport === 'polling' ? 'websocket' : form.transport
+  const webhook = transport !== 'websocket'
   const webhookURL = `${window.location.origin}${c.webhook_path}`
   const badURL = urlProblem(form.url)
 
@@ -228,11 +250,11 @@ function MattermostCard() {
             />
           </Field>
 
-          <Field label="How messages arrive" hint={TRANSPORT_HINT[form.transport]}>
+          <Field label="How messages arrive" hint={TRANSPORT_HINT[transport]}>
             <div className="checks">
-              {(Object.keys(TRANSPORT_LABEL) as ChatTransport[]).map((t) => (
-                <label key={t} className={form.transport === t ? 'check on' : 'check'}>
-                  <input type="radio" checked={form.transport === t} onChange={() => set({ transport: t })} />
+              {MATTERMOST_TRANSPORTS.map((t) => (
+                <label key={t} className={transport === t ? 'check on' : 'check'}>
+                  <input type="radio" checked={transport === t} onChange={() => set({ transport: t })} />
                   {TRANSPORT_LABEL[t]}
                 </label>
               ))}
@@ -343,7 +365,17 @@ function RepliesHint() {
   )
 }
 
-function AdvancedSection({ form, set, postRunesHint }: { form: FormState; set: SetForm; postRunesHint: string }) {
+function AdvancedSection({
+  form,
+  set,
+  postRunesHint,
+  postRunesError,
+}: {
+  form: FormState
+  set: SetForm
+  postRunesHint: string
+  postRunesError?: string
+}) {
   return (
     <Section title="Advanced" hint="repository and limits">
       <div className="grid-2">
@@ -355,7 +387,7 @@ function AdvancedSection({ form, set, postRunesHint }: { form: FormState; set: S
         </Field>
       </div>
       <div className="grid-2">
-        <Field label="Longest post (runes)" hint={postRunesHint}>
+        <Field label="Longest post (runes)" hint={postRunesHint} error={postRunesError}>
           <input
             value={form.maxPostRunes}
             inputMode="numeric"
@@ -513,6 +545,143 @@ function SlackCard() {
   )
 }
 
+function TelegramCard() {
+  const { current, put, form, set, save, saved } = useIntegrationForm('telegram')
+  const fold = useCollapsed('telegram', current.data?.enabled)
+
+  const c = current.data
+  if (!c || !form) {
+    return (
+      <Card title="Telegram">
+        <ErrorBanner error={current.error} what="read the Telegram integration" />
+        {current.isLoading && <Spinner />}
+      </Card>
+    )
+  }
+
+  const managed = c.source === 'environment'
+  const badURL = urlProblem(form.url)
+  const chats = parseChats(form.allowedChats)
+  const badChats = chats.filter((id) => !/^-?\d+$/.test(id))
+  const chatsError =
+    badChats.length > 0
+      ? `Not a chat id: ${badChats.join(', ')}. A chat id is an integer, such as -1001234567890.`
+      : undefined
+  const postRunes = Number(form.maxPostRunes)
+  const postRunesError =
+    postRunes > TELEGRAM_MAX_POST_RUNES
+      ? `Telegram refuses a message over ${TELEGRAM_MAX_POST_RUNES} characters.`
+      : undefined
+  const missing: string[] = []
+  if (form.enabled) {
+    if (!c.bot_token_configured && !form.botToken.trim()) missing.push('the bot token')
+    if (chats.length === 0) missing.push('at least one allowed chat')
+  }
+  const ready = !managed && !badURL && !chatsError && !postRunesError && missing.length === 0
+
+  return (
+    <Card
+      title="Telegram"
+      collapsed={fold.collapsed}
+      onToggle={fold.toggle}
+      actions={
+        <span className={c.enabled ? 'badge ok' : 'badge'}>
+          {c.enabled ? 'enabled' : c.source === 'none' ? 'not configured' : 'disabled'}
+        </span>
+      }
+    >
+      <div className="stack">
+        <StatusBanners
+          managed={managed}
+          env="HALIPHRON_TELEGRAM_*"
+          values="telegram"
+          error={put.error}
+          what="save the Telegram integration"
+          saved={saved}
+        />
+
+        <fieldset disabled={managed} className="stack" style={{ border: 0, padding: 0, margin: 0 }}>
+          <label className={form.enabled ? 'check on' : 'check'}>
+            <input type="checkbox" checked={form.enabled} onChange={(e) => set({ enabled: e.target.checked })} />
+            Enabled
+          </label>
+          <div className="hint">
+            The backend long-polls the Bot API, so nothing needs to reach the backend; it needs an outbound connection
+            to api.telegram.org. One replica polls at a time, the others stand by. The bot answers a mention, or a reply
+            to one of its messages, in the allowed chats only — anyone can find a bot and message it.
+          </div>
+          <ol className="small" style={{ margin: 0, paddingLeft: 18, lineHeight: 1.6 }}>
+            <li>
+              Create the bot with <span className="mono">@BotFather</span> (<span className="mono">/newbot</span>) and
+              paste its token below.
+            </li>
+            <li>
+              Create a group, and enable <b>Topics</b> in the group’s settings. That turns it into a supergroup, which
+              gets a new chat id.
+            </li>
+            <li>
+              Add the bot to the group as an administrator with <b>Manage topics</b>. An administrator sees every
+              message, so the whole topic can be quoted as context.
+            </li>
+            <li>
+              Put the supergroup’s chat id into Allowed chats. To learn it, save the integration enabled with{' '}
+              <span className="mono">0</span> as a placeholder, mention the bot in the group, and look in the backend’s log: the id of every chat that
+              messages the bot but is not allowed is logged at info level.
+            </li>
+          </ol>
+
+          <Field
+            label={c.bot_token_configured ? 'Bot token (stored — leave empty to keep it)' : 'Bot token'}
+            hint={`The token @BotFather gives when the bot is created, 123456:ABC-…. Stored encrypted as the secret ${c.bot_token_secret}.`}
+          >
+            <input
+              type="password"
+              autoComplete="off"
+              value={form.botToken}
+              placeholder={c.bot_token_configured ? '••••••••' : '123456:ABC-…'}
+              onChange={(e) => set({ botToken: e.target.value })}
+            />
+          </Field>
+
+          <Field
+            label="Allowed chats"
+            error={chatsError}
+            hint="Telegram chat ids, one per line or comma separated. A supergroup’s starts with -100; a private chat’s is the user’s own id. Required while enabled: a message from any other chat is ignored."
+          >
+            <textarea
+              rows={2}
+              spellCheck={false}
+              className="mono"
+              value={form.allowedChats}
+              placeholder="-1001234567890"
+              onChange={(e) => set({ allowedChats: e.target.value })}
+            />
+          </Field>
+
+          <RoleField form={form} set={set} />
+          <RepliesHint />
+
+          <AdvancedSection
+            form={form}
+            set={set}
+            postRunesHint="Telegram refuses a message over 4096 characters."
+            postRunesError={postRunesError}
+          />
+          <Field
+            label="Bot API address"
+            error={badURL}
+            hint="Empty is https://api.telegram.org. Set it only for a local Bot API server or a proxy."
+          >
+            <input value={form.url} placeholder="https://api.telegram.org" onChange={(e) => set({ url: e.target.value })} />
+          </Field>
+        </fieldset>
+
+        <SaveRow c={c} missing={missing} managed={managed} ready={ready} pending={put.isPending} onSave={save} />
+      </div>
+    </Card>
+  )
+}
+
 function HowItWorks() {
   return (
     <Card title="How a message becomes an answer">
@@ -549,6 +718,7 @@ export function IntegrationsPage() {
       <div className="content">
         <MattermostCard />
         <SlackCard />
+        <TelegramCard />
         <HowItWorks />
       </div>
     </>

@@ -181,6 +181,10 @@ type ChatConfig struct {
 	// after the bot last acted on a message in it or answered one. Zero is
 	// never: every message needs a mention.
 	ThreadWindow time.Duration
+	// AllowedChats are the channels the bot acts in. Empty is every channel
+	// it is in, which is what a workspace-bounded platform wants; a platform
+	// anyone can reach refuses to start without a list.
+	AllowedChats []string
 }
 
 // ChatOutcome is what Handle did with a message.
@@ -290,6 +294,10 @@ func (c *Chat) CheckRole(ctx context.Context) error {
 
 // Handle acts on one message.
 func (c *Chat) Handle(ctx context.Context, m ChatMessage) (ChatOutcome, error) {
+	if !c.Allows(m.ChannelID) {
+		// Not even refused: an answer would tell a stranger the bot is there.
+		return ChatIgnored, nil
+	}
 	addressed := addressedToBot(m)
 	if !addressed && !c.mayContinue(m) {
 		return ChatIgnored, nil
@@ -410,6 +418,21 @@ func (c *Chat) Handle(ctx context.Context, m ChatMessage) (ChatOutcome, error) {
 		c.log.Warn("could not react to a chat message", "message", m.ID, "error", err)
 	}
 	return ChatStarted, nil
+}
+
+// Allows reports whether the bot acts in a channel. An adapter that keeps a
+// journal asks before recording a message, so nothing said in a channel the
+// bot does not serve is kept.
+func (c *Chat) Allows(channelID string) bool {
+	if len(c.cfg.AllowedChats) == 0 {
+		return true
+	}
+	for _, id := range c.cfg.AllowedChats {
+		if id == channelID {
+			return true
+		}
+	}
+	return false
 }
 
 // release gives up the claim of a message that turned out not to be a request.

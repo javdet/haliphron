@@ -65,3 +65,13 @@ slack:
   enabled: true
   role: classificator
   existingSecret: haliphron-slack
+# The Telegram bot, through an existing Secret as well.
+telegram:
+  enabled: true
+  role: classificator
+  apiURL: https://telegram-bot-api.example.com
+  repo: https://github.com/example/infra
+  baseBranch: main
+  existingSecret: haliphron-telegram
+  allowedChats:
+    - "-1001234567890"

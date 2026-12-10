@@ -1,7 +1,7 @@
 # Haliphron documentation
 
 Haliphron runs headless coding agents — claude-code, codex, opencode — as one-shot
-Kubernetes Jobs, on request from REST, MCP, Slack or a UI. It is delivered
+Kubernetes Jobs, on request from REST, MCP, Slack, Mattermost, Telegram or a UI. It is delivered
 on-prem and single-tenant, as two Helm charts.
 
 The documentation is in four parts, and which one you want depends on what you

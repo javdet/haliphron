@@ -34,6 +34,15 @@ const DefaultChatPostRunes = 16383
 // at ten times that, but a reply past it reads as a wall in the thread.
 const DefaultSlackPostRunes = 4000
 
+// DefaultTelegramPostRunes is the default ceiling on a Telegram reply, with
+// room under MaxTelegramPostRunes for characters Telegram counts twice.
+const DefaultTelegramPostRunes = 4000
+
+// MaxTelegramPostRunes is the longest message Telegram accepts, counted in
+// UTF-16 code units after its markup is parsed. A longer one is refused, not
+// cut.
+const MaxTelegramPostRunes = 4096
+
 const (
 	// chatNoAnswer is the reply to a run that failed, or ended without an
 	// answer of its own.

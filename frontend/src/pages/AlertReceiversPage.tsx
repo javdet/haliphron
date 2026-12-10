@@ -45,7 +45,11 @@ export function throttleLabel(seconds: number): string {
   return `${seconds} s`
 }
 
-export const PLATFORM_LABEL: Record<ChatPlatform, string> = { mattermost: 'Mattermost', slack: 'Slack' }
+export const PLATFORM_LABEL: Record<ChatPlatform, string> = {
+  mattermost: 'Mattermost',
+  slack: 'Slack',
+  telegram: 'Telegram',
+}
 
 /**
  * The line the chat notification of the same alerts must carry: the backend
@@ -58,6 +62,8 @@ const CHANNEL_ID_HINT: Record<ChatPlatform, string> = {
     'In Mattermost: the channel menu → View Info, the ID is at the bottom. The bot must be a member of the channel.',
   slack:
     'In Slack: the channel name → About tab, the Channel ID is at the bottom. The bot must be a member of the channel.',
+  // Not offered below: alert replies are not supported for Telegram yet.
+  telegram: 'The supergroup’s chat id, such as -1001234567890. The bot must be a member of the group.',
 }
 
 interface ReceiverForm {
@@ -232,6 +238,7 @@ export function AlertReceiverDialog({
   )
 }
 
+/** Telegram is left out: alert replies are not supported there yet. */
 const CHAT_PLATFORMS: ChatPlatform[] = ['mattermost', 'slack']
 
 /**
@@ -254,13 +261,13 @@ function ChatReplyFields({
   onPlatform: (platform: ChatPlatform | '') => void
   onChannelId: (channelId: string) => void
 }) {
-  const integrations: Record<ChatPlatform, ReturnType<typeof useChatIntegration>> = {
+  const integrations: Partial<Record<ChatPlatform, ReturnType<typeof useChatIntegration>>> = {
     mattermost: useChatIntegration('mattermost'),
     slack: useChatIntegration('slack'),
   }
-  const loading = CHAT_PLATFORMS.some((p) => integrations[p].isLoading)
-  const loadError = CHAT_PLATFORMS.map((p) => integrations[p].error).find(Boolean)
-  const enabled = CHAT_PLATFORMS.filter((p) => integrations[p].data?.enabled)
+  const loading = CHAT_PLATFORMS.some((p) => integrations[p]?.isLoading)
+  const loadError = CHAT_PLATFORMS.map((p) => integrations[p]?.error).find(Boolean)
+  const enabled = CHAT_PLATFORMS.filter((p) => integrations[p]?.data?.enabled)
   // A stored platform since disabled stays in the list, so the form shows what
   // is saved rather than quietly reading as "None".
   const options = stored && !enabled.includes(stored.platform) ? [...enabled, stored.platform] : enabled
