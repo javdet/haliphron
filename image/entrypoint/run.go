@@ -69,7 +69,7 @@ type Run struct {
 	inputs []fetchedInput
 	// agentEnv is the environment handed to the agent's child process, built
 	// rather than inherited. It carries the model key under the name that CLI
-	// expects and the MCP header values, and nothing else: the git token, the
+	// expects, the MCP header values and what the role adds: the git token, the
 	// callback token and the presigned links are the entrypoint's business
 	// before and after the run, and the agent needs none of them.
 	agentEnv []string

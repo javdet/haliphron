@@ -288,8 +288,20 @@ agent runs, and exits 30 when they did not.
 
 The variables are set on the container. Those whose names are not
 [reserved](#reserved-names) are also passed to the agent's own environment,
-through the per-run Secret's `agent-env.json`; a reserved one reaches the
-container only, as it always has.
+through the per-run Secret's `agent-env.json`. A reserved one reaches the
+container only, with one exception: a claude-code agent also gets the Claude Code
+settings, the names starting `CLAUDE_CODE_`. For example:
+
+```json
+"env": [{"name": "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS", "value": "900000"}]
+```
+
+Still not passed are the `CLAUDE_CODE_*` names that choose a credential, a
+provider or an endpoint: those containing `OAUTH`, `API_KEY` or `CREDENTIAL`,
+those starting `CLAUDE_CODE_USE_` or `CLAUDE_CODE_SKIP_`, those ending `_URL`,
+`_TOKEN` or `_AUTH`, and `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`. The agent
+image does this, so it needs an agent image that has the rule; an older one
+starts and ignores the setting. The run's log names the settings it passed.
 
 ## `secretEnv`
 

@@ -7,6 +7,11 @@ of `VERSION`, and it is the tag of the published images.
 
 ### Added
 
+- **Claude Code settings from a role's `env`.** A `CLAUDE_CODE_*` variable, such
+  as `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS`, now reaches the claude-code agent;
+  before, it stopped at the container and no message said so. Names that choose a
+  credential, a provider or an endpoint are still not passed. Only the agent image
+  has to be updated. The role form warns about a variable the agent will not see.
 - **The sender's name and email in a chat prompt.** The chat header now carries
   `sender_name` and `sender_email` after `sender`, read from the sender's
   Mattermost account or Slack profile, so an agent can find the same person in an

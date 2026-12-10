@@ -58,3 +58,25 @@ func TestTheAgentEnvironmentRefusesTheEntrypointsOwnNames(t *testing.T) {
 		}
 	}
 }
+
+func TestAClaudeCodeSettingIsPassedOnUnlessItChoosesACredentialOrAnEndpoint(t *testing.T) {
+	for _, name := range []string{"CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS", "CLAUDE_CODE_MAX_OUTPUT_TOKENS",
+		"CLAUDE_CODE_SUBAGENT_MODEL", "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"} {
+		if !ClaudeSettingName(name) {
+			t.Errorf("%q was left out", name)
+		}
+		// And it must not travel in agent-env.json, which an older image fails on.
+		if AgentEnvName(name) == nil {
+			t.Errorf("%q was accepted into agent-env.json", name)
+		}
+	}
+	for _, name := range []string{"CLAUDE_CODE_", "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN",
+		"CLAUDE_CODE_CUSTOM_OAUTH_URL", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_SKIP_VERTEX_AUTH",
+		"CLAUDE_CODE_API_BASE_URL", "CLAUDE_CODE_SESSION_ACCESS_TOKEN",
+		"CLAUDE_CODE_API_KEY_HELPER_TTL_MS", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
+		"claude_code_max_output_tokens", "ANTHROPIC_BASE_URL", "MM_URL"} {
+		if ClaudeSettingName(name) {
+			t.Errorf("%q was passed on", name)
+		}
+	}
+}

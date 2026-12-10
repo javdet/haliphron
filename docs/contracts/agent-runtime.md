@@ -165,8 +165,9 @@ runs not here but along the scope of the secrets themselves — an hour-long
 repo-scoped token, presigned links to its own prefix, no ServiceAccount token.
 
 **What the entrypoint exports to the agent's child process:** the model key
-under the name the CLI expects, the MCP header values (section 8), and the
-variables in `agent-env.json`. Nothing else. The rest stays in the entrypoint's
+under the name the CLI expects, the MCP header values (section 8), the
+variables in `agent-env.json`, and, for claude-code, the container's Claude Code
+settings (below). Nothing else. The rest stays in the entrypoint's
 environment and in files.
 
 **`agent-env.json` is the one deliberate exception to ADR 33** (ADR 39 in the
@@ -201,6 +202,23 @@ Two rules keep the exception from reaching anything else:
 
 The variables are appended after the runtime's own, and the log names them
 without their values.
+
+**Claude Code settings come from the container.** A claude-code run passes on
+every container variable named `CLAUDE_CODE_*`, whether the role's `env` or an
+image built on this one set it. Left out are the names that choose a credential,
+a provider or an endpoint:
+
+- a name containing `OAUTH`, `API_KEY` or `CREDENTIAL`;
+- a name starting `CLAUDE_CODE_USE_` or `CLAUDE_CODE_SKIP_`;
+- a name ending `_URL`, `_TOKEN` or `_AUTH`;
+- `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`, which the entrypoint sets.
+
+The rule is `ClaudeSettingName` in
+[api/run/v1/agentenv.go](../../api/run/v1/agentenv.go). A left-out name is
+ignored, not an error. The entrypoint's own variables override a passed one. The
+values are not secret and are not redacted; the log names the variables. These
+names stay reserved in `agent-env.json`, so a backend never sends them there and
+an image older than this rule still starts, without the settings.
 
 **`git-tokens.json`** is the git credential of a run with extra repositories: a
 JSON object of host (as git names it to a credential helper, `host[:port]`) to
@@ -1579,6 +1597,7 @@ needs a kubelet.
 - [ ] a secret in `result.md` → absent from the report's `summary` as well
 - [ ] the variables in `agent-env.json` reach the agent's environment, and none of their values reaches a log chunk
 - [ ] `agent-env.json` naming a reserved variable → 30, `MalformedSecret`, before the model is started
+- [ ] a container variable `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS` reaches a claude-code agent; `CLAUDE_CODE_OAUTH_TOKEN` and `CLAUDE_CODE_USE_BEDROCK` from the container do not
 
 **Input files:**
 

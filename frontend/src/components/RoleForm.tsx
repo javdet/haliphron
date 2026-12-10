@@ -240,6 +240,30 @@ export function agentEnvNameError(name: string): string | undefined {
   return undefined
 }
 
+/** Mirrors api/run/v1.ClaudeSettingName: reserved, but passed to claude-code from the container. */
+function isClaudeSetting(name: string): boolean {
+  const match = /^CLAUDE_CODE_([A-Za-z0-9_]+)$/.exec(name)
+  if (!match) return false
+  const rest = match[1]
+  return !(
+    rest === 'DISABLE_NONESSENTIAL_TRAFFIC' ||
+    /OAUTH|API_KEY|CREDENTIAL/.test(rest) ||
+    /^(USE_|SKIP_)/.test(rest) ||
+    /(_URL|_TOKEN|_AUTH)$/.test(rest)
+  )
+}
+
+/** The names in a role's env that reach the container and not the agent. */
+function containerOnlyEnv(env: { name: string }[], agent: string): string[] {
+  return env
+    .map((row) => row.name.trim())
+    .filter((name) => {
+      if (!agentEnvNameError(name)) return false
+      // A role with no agent may run on claude-code, so it gets no warning.
+      return !(isClaudeSetting(name) && (agent === '' || agent === 'claude-code'))
+    })
+}
+
 export function RoleForm({
   form,
   set,
@@ -259,6 +283,8 @@ export function RoleForm({
   const secretEnvErrors = form.secretEnv
     .map((row) => agentEnvNameError(row.name))
     .filter((e): e is string => !!e)
+
+  const containerOnly = containerOnlyEnv(form.env, form.agent)
 
   // What the active clusters can mount now, for suggestions and the warning.
   // Only a hint: a cluster may be offline while the role is edited, so a name
@@ -508,7 +534,15 @@ export function RoleForm({
           </Rows>
         </Field>
 
-        <Field label="Environment" hint="Non-secret variables only; secrets arrive from the per-run Secret.">
+        <Field
+          label="Environment"
+          hint="Passed to the agent. Non-secret variables only; secrets arrive from the per-run Secret."
+          error={
+            containerOnly.length > 0
+              ? `The agent will not see ${containerOnly.join(', ')}: a role cannot set this name for the agent, so it reaches the container only.`
+              : undefined
+          }
+        >
           <Rows
             value={form.env}
             onChange={(env) => set({ env })}

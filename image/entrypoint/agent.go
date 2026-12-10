@@ -136,6 +136,14 @@ func phaseAuth(_ context.Context, r *Run) error {
 	// token, not the callback token, not one presigned link: the entrypoint
 	// handles those before and after the run, and the agent has a shell.
 	r.agentEnv = rt.Env(r)
+	if r.cfg.Agent == runv1.AgentClaudeCode && len(r.cfg.ClaudeSettings) > 0 {
+		names := make([]string, len(r.cfg.ClaudeSettings))
+		for i, pair := range r.cfg.ClaudeSettings {
+			names[i], _, _ = strings.Cut(pair, "=")
+		}
+		r.logf("the container sets %d Claude Code setting(s) for the agent: %s",
+			len(names), strings.Join(names, ", "))
+	}
 	// The role's own variables, after the runtime's: a plugin's MCP server
 	// that expands ${NAME} in its configuration inherits them from the CLI
 	// that starts it. The names cannot shadow the runtime's — LoadSecrets has
