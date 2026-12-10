@@ -158,6 +158,10 @@ func (s *Server) admissionError(err error) *rpcError {
 	if errorsAs(err, &invalid) {
 		return &rpcError{Code: codeInvalidParams, Message: invalid.Field + ": " + invalid.Detail}
 	}
+	var notAllowed *app.RoleNotPermittedError
+	if errorsAs(err, &notAllowed) {
+		return &rpcError{Code: codeInvalidParams, Message: notAllowed.Error()}
+	}
 	if errorsIs(err, app.ErrSubmissionInFlight) {
 		return &rpcError{Code: codeInvalidRequest,
 			Message: "a request with this idempotency key is still being admitted; retry it"}
@@ -186,7 +190,7 @@ func (s *Server) taskFor(r *http.Request, c Caller, raw json.RawMessage) (store.
 	if !run.ValidULID(id) {
 		return store.Run{}, taskNotFound
 	}
-	item, err := s.app.Run(r.Context(), id)
+	item, err := s.app.Run(r.Context(), id, c.Access())
 	if err != nil {
 		if errorsIs(err, store.ErrNotFound) {
 			return store.Run{}, taskNotFound
@@ -257,7 +261,7 @@ func (s *Server) cancelTask(r *http.Request, c Caller, raw json.RawMessage) (any
 			Message: fmt.Sprintf("Cannot cancel task: already in terminal status '%s'", status)}
 	}
 
-	cancelled, err := s.app.Cancel(r.Context(), item.ID, c.Name(), "cancelled through tasks/cancel")
+	cancelled, err := s.app.Cancel(r.Context(), item.ID, c.Name(), "cancelled through tasks/cancel", c.Access())
 	if err != nil {
 		switch {
 		case errorsIs(err, store.ErrRunTerminal):

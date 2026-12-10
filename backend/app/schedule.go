@@ -144,8 +144,8 @@ func ParseCron(expr, timezone string) (CronSchedule, error) {
 	return CronSchedule{expr: parsed, loc: loc}, nil
 }
 
-// Schedules lists every schedule.
-func (s *Service) Schedules(ctx context.Context) ([]Schedule, error) {
+// Schedules lists the schedules whose template's role the access reaches.
+func (s *Service) Schedules(ctx context.Context, access Access) ([]Schedule, error) {
 	rows, err := s.store.ListSchedules(ctx)
 	if err != nil {
 		return nil, err
@@ -156,26 +156,38 @@ func (s *Service) Schedules(ctx context.Context) ([]Schedule, error) {
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, sch)
+		if access.AllowsRole(sch.Template.Role) {
+			out = append(out, sch)
+		}
 	}
 	return out, nil
 }
 
-// Schedule reads one schedule.
-func (s *Service) Schedule(ctx context.Context, id runv1.ULID) (Schedule, error) {
+// Schedule reads one schedule. A schedule whose template's role the access
+// does not reach is not found.
+func (s *Service) Schedule(ctx context.Context, id runv1.ULID, access Access) (Schedule, error) {
 	row, err := s.store.ScheduleByID(ctx, id)
 	if err != nil {
 		return Schedule{}, err
 	}
-	return decodeSchedule(row)
+	sch, err := decodeSchedule(row)
+	if err != nil {
+		return Schedule{}, err
+	}
+	if !access.AllowsRole(sch.Template.Role) {
+		return Schedule{}, store.ErrNotFound
+	}
+	return sch, nil
 }
 
-// CreateSchedule validates and stores a new schedule.
-func (s *Service) CreateSchedule(ctx context.Context, in ScheduleInput, by, via string) (Schedule, error) {
+// CreateSchedule validates and stores a new schedule. Its fires are admitted
+// under the caller's role limit, and its template is checked against it now.
+func (s *Service) CreateSchedule(ctx context.Context, in ScheduleInput, by, via string, access Access) (Schedule, error) {
 	if via == "agent" {
 		return Schedule{}, ErrScheduleFromAgent
 	}
 	in = normalizeSchedule(in)
+	in.Run.AllowedRoles = access.Roles
 	parsed, template, err := s.validateSchedule(ctx, in)
 	if err != nil {
 		return Schedule{}, err
@@ -196,6 +208,7 @@ func (s *Service) CreateSchedule(ctx context.Context, in ScheduleInput, by, via 
 		ConcurrencyPolicy:       in.ConcurrencyPolicy,
 		StartingDeadlineSeconds: in.StartingDeadlineSeconds,
 		Run:                     template,
+		AllowedRoles:            access.Roles,
 		NextRunAt:               nextRunAt(in.Enabled, parsed, now),
 		CreatedBy:               by,
 	})
@@ -212,11 +225,15 @@ func (s *Service) CreateSchedule(ctx context.Context, in ScheduleInput, by, via 
 // from now when anything did — the expression, the timezone, or enabling a
 // schedule that was off. Keeping it matters for a schedule that is due and has
 // not fired yet: an edit to its description must not make it skip a slot.
-func (s *Service) UpdateSchedule(ctx context.Context, id runv1.ULID, patch SchedulePatch, by, via string) (Schedule, error) {
+//
+// The schedule takes the editor's role limit, whatever it had before: its
+// fires are admitted under the limit of whoever last saved it, and the save is
+// what checks the template against that limit.
+func (s *Service) UpdateSchedule(ctx context.Context, id runv1.ULID, patch SchedulePatch, by, via string, access Access) (Schedule, error) {
 	if via == "agent" {
 		return Schedule{}, ErrScheduleFromAgent
 	}
-	current, err := s.Schedule(ctx, id)
+	current, err := s.Schedule(ctx, id, access)
 	if err != nil {
 		return Schedule{}, err
 	}
@@ -260,6 +277,7 @@ func (s *Service) UpdateSchedule(ctx context.Context, id runv1.ULID, patch Sched
 	}
 
 	in = normalizeSchedule(in)
+	in.Run.AllowedRoles = access.Roles
 	parsed, template, err := s.validateSchedule(ctx, in)
 	if err != nil {
 		return Schedule{}, err
@@ -281,6 +299,7 @@ func (s *Service) UpdateSchedule(ctx context.Context, id runv1.ULID, patch Sched
 		ConcurrencyPolicy:       in.ConcurrencyPolicy,
 		StartingDeadlineSeconds: in.StartingDeadlineSeconds,
 		Run:                     template,
+		AllowedRoles:            access.Roles,
 		NextRunAt:               next,
 		UpdatedBy:               by,
 	})
@@ -292,14 +311,15 @@ func (s *Service) UpdateSchedule(ctx context.Context, id runv1.ULID, patch Sched
 }
 
 // DeleteSchedule removes a schedule. The runs it started are kept.
-func (s *Service) DeleteSchedule(ctx context.Context, id runv1.ULID, by, via string) error {
+func (s *Service) DeleteSchedule(ctx context.Context, id runv1.ULID, by, via string, access Access) error {
 	if via == "agent" {
 		return ErrScheduleFromAgent
 	}
-	row, err := s.store.ScheduleByID(ctx, id)
+	sch, err := s.Schedule(ctx, id, access)
 	if err != nil {
 		return err
 	}
+	row := sch.Schedule
 	if err := s.store.DeleteSchedule(ctx, id); err != nil {
 		return err
 	}
@@ -318,13 +338,17 @@ func (s *Service) DeleteSchedule(ctx context.Context, id runv1.ULID, by, via str
 // The idempotency claim is taken over the schedule's identifier as well as the
 // body, so one key sent to two schedules is a conflict rather than a replay of
 // the first schedule's run.
-func (s *Service) TriggerSchedule(ctx context.Context, id runv1.ULID, by, via string, opts SubmitOptions) (Submitted, error) {
+//
+// "Run now" is admitted under the caller's role limit, as any run the caller
+// starts is, rather than under the schedule's.
+func (s *Service) TriggerSchedule(ctx context.Context, id runv1.ULID, by, via string, opts SubmitOptions,
+	access Access) (Submitted, error) {
 	if via == "agent" {
 		// The template's role and budget are the operator's, not the
 		// calling run's; an agent wanting a run starts one of its own.
 		return Submitted{}, ErrScheduleFromAgent
 	}
-	sch, err := s.Schedule(ctx, id)
+	sch, err := s.Schedule(ctx, id, access)
 	if err != nil {
 		return Submitted{}, err
 	}
@@ -332,6 +356,7 @@ func (s *Service) TriggerSchedule(ctx context.Context, id runv1.ULID, by, via st
 	req := sch.Template
 	req.CreatedBy = by
 	req.CreatedVia = via
+	req.AllowedRoles = access.Roles
 	if opts.Scope == "" {
 		opts.Scope = "schedules.run"
 	}

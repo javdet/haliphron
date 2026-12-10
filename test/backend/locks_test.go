@@ -30,7 +30,7 @@ import (
 // endRun cancels a run that was never leased, which ends it outright.
 func (h *harness) endRun(id runv1.ULID) {
 	h.t.Helper()
-	if _, err := h.App.Cancel(context.Background(), id, "test", "done"); err != nil {
+	if _, err := h.App.Cancel(context.Background(), id, "test", "done", app.Unlimited); err != nil {
 		h.t.Fatalf("end run %s: %v", id, err)
 	}
 	if got := h.Run(id).Status; got != "Cancelled" {
@@ -431,7 +431,7 @@ func TestADeferredRunFiresWhenTheLockGoesAsAChildOfTheRunThatDeferred(t *testing
 		t.Fatalf("fire after the lock went: %+v %v", result, err)
 	}
 
-	row, err := h.App.DeferredRun(ctx, deferredID)
+	row, err := h.App.DeferredRun(ctx, deferredID, app.Unlimited)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -487,7 +487,7 @@ func TestTwoReplicasFiringOneDeferredRunAdmitOneRun(t *testing.T) {
 	if submitted != 1 {
 		t.Errorf("%d fires were submitted, want 1: %+v", submitted, results)
 	}
-	if children, _ := h.App.Runs(context.Background(), store.RunFilter{Parent: parent.ID}); len(children) != 1 {
+	if children, _ := h.App.Runs(context.Background(), store.RunFilter{Parent: parent.ID}, app.Unlimited); len(children) != 1 {
 		t.Errorf("%d runs were admitted for one deferred row", len(children))
 	}
 }
@@ -521,7 +521,7 @@ func TestScheduleAgentRefusesAtCallTimeWhatWouldNotAdmit(t *testing.T) {
 	if !isError || !strings.Contains(text, "continue the work yourself") {
 		t.Errorf("waiting on a released lock: %s", text)
 	}
-	if rows, _ := h.App.DeferredRuns(ctx, store.DeferredFilter{}); len(rows) != 0 {
+	if rows, _ := h.App.DeferredRuns(ctx, store.DeferredFilter{}, app.Unlimited); len(rows) != 0 {
 		t.Errorf("%d deferred rows were saved", len(rows))
 	}
 }

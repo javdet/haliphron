@@ -139,6 +139,10 @@ func (s *Service) ScheduleAgent(ctx context.Context, parent *store.Run, in Defer
 		Depth:       current.Depth + 1,
 		CreatedBy:   "run:" + string(current.ID),
 		CreatedVia:  "agent",
+		// The run's own limit, as any child's. It is not stored in the
+		// template: the run the row becomes takes its parent's from the
+		// parent's row.
+		AllowedRoles: current.AllowedRoles,
 	}
 	if _, err := s.prepare(ctx, req); err != nil {
 		return DeferredRun{}, err
@@ -174,8 +178,11 @@ func (s *Service) ScheduleAgent(ctx context.Context, parent *store.Run, in Defer
 	return decodeDeferred(row)
 }
 
-// DeferredRuns lists rows.
-func (s *Service) DeferredRuns(ctx context.Context, f store.DeferredFilter) ([]DeferredRun, error) {
+// DeferredRuns lists the rows whose role the access reaches.
+func (s *Service) DeferredRuns(ctx context.Context, f store.DeferredFilter, access Access) ([]DeferredRun, error) {
+	if access.Limited() {
+		f.Roles = access.Roles
+	}
 	rows, err := s.store.ListDeferred(ctx, f)
 	if err != nil {
 		return nil, err
@@ -191,13 +198,21 @@ func (s *Service) DeferredRuns(ctx context.Context, f store.DeferredFilter) ([]D
 	return out, nil
 }
 
-// DeferredRun reads one row.
-func (s *Service) DeferredRun(ctx context.Context, id runv1.ULID) (DeferredRun, error) {
+// DeferredRun reads one row. A row whose role the access does not reach is
+// not found.
+func (s *Service) DeferredRun(ctx context.Context, id runv1.ULID, access Access) (DeferredRun, error) {
 	row, err := s.store.DeferredByID(ctx, id)
 	if err != nil {
 		return DeferredRun{}, err
 	}
-	return decodeDeferred(row)
+	d, err := decodeDeferred(row)
+	if err != nil {
+		return DeferredRun{}, err
+	}
+	if !access.AllowsRole(d.Template.Role) {
+		return DeferredRun{}, store.ErrNotFound
+	}
+	return d, nil
 }
 
 // ErrDeferredNotYours is an agent cancelling a deferred run another run
@@ -206,7 +221,13 @@ var ErrDeferredNotYours = errors.New("app: a run's own token cancels only the de
 
 // CancelDeferred ends a waiting row. An agent's token reaches only the rows
 // its own run created.
-func (s *Service) CancelDeferred(ctx context.Context, id runv1.ULID, caller *store.Run, by, via string) (DeferredRun, error) {
+func (s *Service) CancelDeferred(ctx context.Context, id runv1.ULID, caller *store.Run, by, via string,
+	access Access) (DeferredRun, error) {
+	if access.Limited() {
+		if _, err := s.DeferredRun(ctx, id, access); err != nil {
+			return DeferredRun{}, err
+		}
+	}
 	if via == "agent" {
 		row, err := s.store.DeferredByID(ctx, id)
 		if err != nil {
@@ -281,6 +302,7 @@ func (s *Service) fireDeferred(ctx context.Context, row store.DeferredRun) (stri
 	req := d.Template
 	req.ParentRunID = parent.ID
 	req.Depth = parent.Depth + 1
+	req.AllowedRoles = parent.AllowedRoles
 	req.CreatedBy = row.CreatedBy
 	req.CreatedVia = "agent"
 
@@ -290,10 +312,11 @@ func (s *Service) fireDeferred(ctx context.Context, row store.DeferredRun) (stri
 		return "", nil
 	case err != nil:
 		var (
-			invalid  *run.InvalidRequestError
-			tooLarge *run.PromptTooLargeError
+			invalid    *run.InvalidRequestError
+			tooLarge   *run.PromptTooLargeError
+			notAllowed *RoleNotPermittedError
 		)
-		if errors.As(err, &invalid) || errors.As(err, &tooLarge) {
+		if errors.As(err, &invalid) || errors.As(err, &tooLarge) || errors.As(err, &notAllowed) {
 			return s.expireDeferred(ctx, row, "admission refused the run: "+err.Error())
 		}
 		return "", err

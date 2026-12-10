@@ -42,7 +42,8 @@ const (
 	AuditClusterStale      = "cluster.unreachable"
 	AuditClusterDeleted    = "cluster.deleted"
 
-	AuditTokenRemoved = "token.removed"
+	AuditTokenRemoved      = "token.removed"
+	AuditTokenRolesChanged = "token.roles_changed"
 
 	AuditScheduleCreated   = "schedule.created"
 	AuditScheduleUpdated   = "schedule.updated"

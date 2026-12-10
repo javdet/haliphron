@@ -33,7 +33,7 @@ type runStatsResponse struct {
 
 // runStats counts runs per cluster and reported status. since is optional and
 // RFC 3339; without it every run is counted.
-func (s *Server) runStats(w http.ResponseWriter, r *http.Request, _ caller) {
+func (s *Server) runStats(w http.ResponseWriter, r *http.Request, c caller) {
 	var since *time.Time
 	if raw := r.URL.Query().Get("since"); raw != "" {
 		t, err := time.Parse(time.RFC3339, raw)
@@ -45,7 +45,7 @@ func (s *Server) runStats(w http.ResponseWriter, r *http.Request, _ caller) {
 		since = &t
 	}
 
-	stats, err := s.app.RunStats(r.Context(), since)
+	stats, err := s.app.RunStats(r.Context(), since, c.Access())
 	if err != nil {
 		s.failFor(w, r, err)
 		return

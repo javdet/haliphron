@@ -112,7 +112,7 @@ func TestTheTargetBranchIsDerivedFromTheRunIdentifier(t *testing.T) {
 	// A retry is a replay of what was admitted: same branch, same prompt, same
 	// prefix. That, plus create-or-update on the pull request, is what makes a
 	// retry converge instead of forking.
-	retried, err := h.App.Retry(context.Background(), admitted.ID, "operator")
+	retried, err := h.App.Retry(context.Background(), admitted.ID, "operator", app.Unlimited)
 	if err != nil {
 		t.Fatalf("retry: %v", err)
 	}

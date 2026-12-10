@@ -97,8 +97,8 @@ func scheduleView(sch app.Schedule) scheduleResponse {
 	}
 }
 
-func (s *Server) listSchedules(w http.ResponseWriter, r *http.Request, _ caller) {
-	schedules, err := s.app.Schedules(r.Context())
+func (s *Server) listSchedules(w http.ResponseWriter, r *http.Request, c caller) {
+	schedules, err := s.app.Schedules(r.Context(), c.Access())
 	if err != nil {
 		s.failFor(w, r, err)
 		return
@@ -110,8 +110,8 @@ func (s *Server) listSchedules(w http.ResponseWriter, r *http.Request, _ caller)
 	s.write(w, http.StatusOK, map[string]any{"schedules": items})
 }
 
-func (s *Server) getSchedule(w http.ResponseWriter, r *http.Request, _ caller) {
-	sch, err := s.app.Schedule(r.Context(), runv1.ULID(r.PathValue("id")))
+func (s *Server) getSchedule(w http.ResponseWriter, r *http.Request, c caller) {
+	sch, err := s.app.Schedule(r.Context(), runv1.ULID(r.PathValue("id")), c.Access())
 	if err != nil {
 		s.failFor(w, r, err)
 		return
@@ -142,7 +142,7 @@ func (s *Server) createSchedule(w http.ResponseWriter, r *http.Request, c caller
 		ConcurrencyPolicy:       req.ConcurrencyPolicy,
 		StartingDeadlineSeconds: req.StartingDeadlineSeconds,
 		Run:                     template,
-	}, c.Name(), c.Via())
+	}, c.Name(), c.Via(), c.Access())
 	if err != nil {
 		s.failFor(w, r, err)
 		return
@@ -172,7 +172,7 @@ func (s *Server) patchSchedule(w http.ResponseWriter, r *http.Request, c caller)
 		}
 		patch.Run = &template
 	}
-	sch, err := s.app.UpdateSchedule(r.Context(), runv1.ULID(r.PathValue("id")), patch, c.Name(), c.Via())
+	sch, err := s.app.UpdateSchedule(r.Context(), runv1.ULID(r.PathValue("id")), patch, c.Name(), c.Via(), c.Access())
 	if err != nil {
 		s.failFor(w, r, err)
 		return
@@ -181,7 +181,7 @@ func (s *Server) patchSchedule(w http.ResponseWriter, r *http.Request, c caller)
 }
 
 func (s *Server) deleteSchedule(w http.ResponseWriter, r *http.Request, c caller) {
-	if err := s.app.DeleteSchedule(r.Context(), runv1.ULID(r.PathValue("id")), c.Name(), c.Via()); err != nil {
+	if err := s.app.DeleteSchedule(r.Context(), runv1.ULID(r.PathValue("id")), c.Name(), c.Via(), c.Access()); err != nil {
 		s.failFor(w, r, err)
 		return
 	}
@@ -199,7 +199,8 @@ func (s *Server) triggerSchedule(w http.ResponseWriter, r *http.Request, c calle
 	}
 
 	opts := app.SubmitOptions{Key: r.Header.Get("Idempotency-Key"), Body: raw, Scope: "schedules.run"}
-	submitted, err := s.app.TriggerSchedule(r.Context(), runv1.ULID(r.PathValue("id")), c.Name(), c.Via(), opts)
+	submitted, err := s.app.TriggerSchedule(r.Context(), runv1.ULID(r.PathValue("id")), c.Name(), c.Via(), opts,
+		c.Access())
 	if err != nil {
 		s.failFor(w, r, err)
 		return

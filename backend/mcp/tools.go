@@ -221,7 +221,7 @@ func (s *Server) call(r *http.Request, c Caller, raw json.RawMessage) (any, *rpc
 	case "list_runs":
 		return s.listRuns(r, c, args)
 	case "list_roles":
-		return s.listRoles(r)
+		return s.listRoles(r, c)
 	case "get_role":
 		return s.getRole(r, c, args)
 	case "put_role":
@@ -351,6 +351,7 @@ func (s *Server) admit(r *http.Request, c Caller, raw json.RawMessage) (runAgent
 		Priority:       args.Priority,
 		CreatedBy:      c.Name(),
 		CreatedVia:     c.Via(),
+		AllowedRoles:   c.Access().Roles,
 	}
 	if len(args.Repos) > 0 {
 		repos := make([]run.RepoRequest, len(args.Repos))
@@ -422,7 +423,7 @@ func (s *Server) getRunResult(r *http.Request, c Caller, raw json.RawMessage) (a
 		return failed("run_id is not an identifier this system issues"), nil
 	}
 
-	item, err := s.app.Run(r.Context(), id)
+	item, err := s.app.Run(r.Context(), id, c.Access())
 	if err != nil {
 		return toolError(err), nil
 	}
@@ -477,7 +478,7 @@ func (s *Server) cancelRun(r *http.Request, c Caller, raw json.RawMessage) (any,
 		return failed("run_id is not an identifier this system issues"), nil
 	}
 
-	item, err := s.app.Run(r.Context(), id)
+	item, err := s.app.Run(r.Context(), id, c.Access())
 	if err != nil {
 		return toolError(err), nil
 	}
@@ -485,7 +486,7 @@ func (s *Server) cancelRun(r *http.Request, c Caller, raw json.RawMessage) (any,
 		return failed("this token does not reach that run"), nil
 	}
 
-	cancelled, err := s.app.Cancel(r.Context(), id, c.Name(), args.Reason)
+	cancelled, err := s.app.Cancel(r.Context(), id, c.Name(), args.Reason, c.Access())
 	if err != nil {
 		return toolError(err), nil
 	}
@@ -510,7 +511,7 @@ func (s *Server) listRuns(r *http.Request, c Caller, raw json.RawMessage) (any, 
 		filter.Parent = c.Parent.ID
 	}
 
-	runs, err := s.app.Runs(r.Context(), filter)
+	runs, err := s.app.Runs(r.Context(), filter, c.Access())
 	if err != nil {
 		return toolError(err), nil
 	}
@@ -524,8 +525,10 @@ func (s *Server) listRuns(r *http.Request, c Caller, raw json.RawMessage) (any, 
 	return ok(joinLines(lines), map[string]any{"runs": views}), nil
 }
 
-func (s *Server) listRoles(r *http.Request) (any, *rpcError) {
-	roles, err := s.app.Store().ListRoles(r.Context())
+func (s *Server) listRoles(r *http.Request, c Caller) (any, *rpcError) {
+	// The roles the caller's limit reaches, an agent's included: a child it
+	// could not be admitted under is not a choice worth offering it.
+	roles, err := s.app.Roles(r.Context(), c.Access())
 	if err != nil {
 		return toolError(err), nil
 	}
@@ -604,6 +607,10 @@ func toolError(err error) toolResult {
 	var invalid *run.InvalidRequestError
 	if errorsAs(err, &invalid) {
 		return failed(invalid.Field + ": " + invalid.Detail)
+	}
+	var notAllowed *app.RoleNotPermittedError
+	if errorsAs(err, &notAllowed) {
+		return failed(notAllowed.Error())
 	}
 	if errorsIs(err, store.ErrNotFound) {
 		return failed("no such run")

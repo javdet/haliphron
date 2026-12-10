@@ -538,6 +538,36 @@ different digest and a new row, and the spent one stays spent. Nothing in this
 schema makes `name = 'bootstrap'` unique, and nothing should: the spent rows are
 the record of which credentials an installation has been through.
 
+**A token may be limited to roles, and a run records the limit it was admitted
+under** (0028). `api_tokens.allowed_roles` is NULL for every role, and
+otherwise a non-empty list of role names (`api_tokens_allowed_roles_nonempty`).
+A token carrying `admin` is never limited (`api_tokens_admin_unlimited`): admin
+writes roles, so it could lift its own limit. A limited token reaches only the
+runs whose `role_name` is in its list. It never reaches a run with no role.
+Which reads and verbs that applies to is `app`'s, in `backend/app/access.go`,
+and is listed in the REST reference.
+
+The limit is the only thing about a token that changes after it is issued.
+`SetTokenRoles` changes it and writes the `token.roles_changed` audit record in
+the same transaction. A `run-mcp` row stores no limit of its own and cannot be
+changed.
+
+`runs.allowed_roles` is the limit of the caller that admitted the run, and it is
+what the run's own `run-mcp` token is held to. Like `lineage`, it is written
+only by `InsertRun`, in the insert statement itself. A root run takes it from
+the request. A child takes it from the parent's row, whatever the request
+carries. A chain of agent-started runs can therefore never widen the limit of
+the token that started its root. The trigger `runs_allowed_roles_guard` refuses
+any later change. The column has no backfill: a run admitted before 0028 is
+NULL, which is the limit it was admitted under.
+
+`schedules.allowed_roles` is the limit of whoever last saved the schedule. A
+fire has no caller and is admitted under it. "Run now" is admitted under the
+caller's limit.
+
+The lists hold role names, not identifiers, as `runs.role_name` does. A role
+deleted and created again under the same name is the same role to a token.
+
 **`idempotency_keys` carries a digest of the body.** The same key with a
 different body is a client defect, and answering with the first `run_id` would
 return the result of work nobody ordered. That is a 422, and it is told apart by
@@ -1216,6 +1246,22 @@ The schema half of run notes is checked here (`notes_test.go`):
 - [x] a note for a day with no partition is refused, not stored elsewhere
 - [x] creating, attaching and dropping a note partition does not wait for a lock on `runs`
 - [x] `lineage` cannot change after admission, a root run has no ancestors, and a lineage shorter than the depth is allowed
+
+The schema half of role limits is checked here (`role_limits_test.go`):
+
+- [x] `runs.allowed_roles` cannot be set, changed or lifted after admission, and is never an empty list
+- [x] `api_tokens.allowed_roles` is never an empty list and never set on a token carrying `admin`
+
+Role limits are store and `app` together, so they are exercised in
+[test/backend](../../test/backend) (`rolelimits_test.go`):
+
+- [x] a token without a limit still reaches every run, a run without a role included
+- [x] a limited token lists, reads, cancels and retries only runs of its roles; any other run is not found
+- [x] a limited token starts runs only under its roles, never without one, and the run records the limit
+- [x] a run's own token is held to the limit its run was admitted under, through MCP and REST alike, and its children record the same limit
+- [x] a child records its parent's limit whatever the request carries
+- [x] a schedule saved by a limited token records the limit, and its fire is admitted under it
+- [x] a limit is refused for an admin token, for a role that does not exist and when empty; it is changed and lifted in place, and every change is audited
 
 The note statements are store and `app` together, so they are exercised in
 [test/backend](../../test/backend) (`notes_test.go`):

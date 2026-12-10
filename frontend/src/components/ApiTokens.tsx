@@ -1,6 +1,13 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import { useCreateToken, useRemoveToken, useRevokeToken, useTokens } from '../api/hooks'
+import {
+  useCreateToken,
+  useRemoveToken,
+  useRevokeToken,
+  useRoles,
+  useSetTokenRoles,
+  useTokens,
+} from '../api/hooks'
 import { ApiError } from '../api/client'
 import { Card, CopyButton, Dialog, Empty, ErrorBanner, Field, Spinner, Time } from './ui'
 import { SCOPES, type ApiToken, type ApiTokenSecret } from '../api/types'
@@ -10,13 +17,79 @@ import { SCOPES, type ApiToken, type ApiTokenSecret } from '../api/types'
 // cluster's bootstrap tokens on the Clusters page (those are a different table
 // and a different endpoint altogether).
 
+/**
+ * A token's role limit: every role, or only the ones ticked. Null is every
+ * role. A limited token reaches only the runs admitted under one of its roles,
+ * never a run without a role, and admin cannot be limited.
+ */
+function RoleLimitField({
+  value,
+  onChange,
+  admin,
+}: {
+  value: string[] | null
+  onChange: (next: string[] | null) => void
+  admin: boolean
+}) {
+  const roles = useRoles()
+  const names = (roles.data ?? []).map((r) => r.name)
+  // A role deleted since the limit was set stays in it, as it stays on its
+  // runs; it is shown so that it can be unticked.
+  const shown = [...names, ...(value ?? []).filter((n) => !names.includes(n))]
+  const toggle = (role: string) => {
+    const current = value ?? []
+    onChange(current.includes(role) ? current.filter((r) => r !== role) : [...current, role])
+  }
+
+  if (admin) {
+    return (
+      <Field label="Roles" hint="An admin token reaches every role and cannot be limited.">
+        <div className="small muted">Every role</div>
+      </Field>
+    )
+  }
+  return (
+    <Field
+      label="Roles"
+      hint="A limited token sees and starts only runs of these roles, and never a run without a role."
+    >
+      <div className="checks">
+        <label className={value === null ? 'check on' : 'check'}>
+          <input type="radio" checked={value === null} onChange={() => onChange(null)} />
+          Every role
+        </label>
+        <label className={value !== null ? 'check on' : 'check'}>
+          <input type="radio" checked={value !== null} onChange={() => onChange(value ?? [])} />
+          Only these
+        </label>
+      </div>
+      {value !== null && (
+        <div className="checks" style={{ marginTop: 8 }}>
+          {roles.isLoading && <Spinner />}
+          {shown.map((role) => (
+            <label key={role} className={value.includes(role) ? 'check on' : 'check'}>
+              <input type="checkbox" checked={value.includes(role)} onChange={() => toggle(role)} />
+              {role}
+              {!names.includes(role) && !roles.isLoading && <span className="muted"> (deleted)</span>}
+            </label>
+          ))}
+          {!roles.isLoading && shown.length === 0 && <span className="small muted">No role exists yet.</span>}
+        </div>
+      )}
+    </Field>
+  )
+}
+
 function NewTokenDialog({ onClose }: { onClose: () => void }) {
   const create = useCreateToken()
   const [name, setName] = useState('')
   const [subject, setSubject] = useState('')
   const [days, setDays] = useState(90)
   const [scopes, setScopes] = useState<string[]>(['runs:read'])
+  const [roles, setRoles] = useState<string[] | null>(null)
   const [minted, setMinted] = useState<ApiTokenSecret | null>(null)
+  const admin = scopes.includes('admin')
+  const limitEmpty = !admin && roles !== null && roles.length === 0
 
   const toggle = (scope: string) =>
     setScopes((current) =>
@@ -61,7 +134,7 @@ function NewTokenDialog({ onClose }: { onClose: () => void }) {
           </button>
           <button
             className="primary"
-            disabled={!name.trim() || scopes.length === 0 || create.isPending}
+            disabled={!name.trim() || scopes.length === 0 || limitEmpty || create.isPending}
             onClick={() =>
               create.mutate(
                 {
@@ -69,6 +142,7 @@ function NewTokenDialog({ onClose }: { onClose: () => void }) {
                   scopes,
                   subject: subject.trim() || undefined,
                   ttl_seconds: days > 0 ? days * 86400 : undefined,
+                  allowed_roles: admin || roles === null ? undefined : roles,
                 },
                 { onSuccess: setMinted },
               )
@@ -93,6 +167,7 @@ function NewTokenDialog({ onClose }: { onClose: () => void }) {
           ))}
         </div>
       </Field>
+      <RoleLimitField value={roles} onChange={setRoles} admin={admin} />
       <div className="grid-2">
         <Field label="Subject" hint="Who runs created with it are attributed to.">
           <input value={subject} onChange={(e) => setSubject(e.target.value)} />
@@ -101,6 +176,39 @@ function NewTokenDialog({ onClose }: { onClose: () => void }) {
           <input type="number" min={0} value={days} onChange={(e) => setDays(Number(e.target.value))} />
         </Field>
       </div>
+    </Dialog>
+  )
+}
+
+function RolesDialog({ token, onClose }: { token: ApiToken; onClose: () => void }) {
+  const save = useSetTokenRoles()
+  const [roles, setRoles] = useState<string[] | null>(token.allowed_roles ?? null)
+  const empty = roles !== null && roles.length === 0
+  return (
+    <Dialog
+      title={`Roles of ${token.name}`}
+      onClose={onClose}
+      footer={
+        <>
+          <button className="ghost" onClick={onClose}>
+            Cancel
+          </button>
+          <button
+            className="primary"
+            disabled={empty || save.isPending}
+            onClick={() => save.mutate({ id: token.token_id, roles }, { onSuccess: onClose })}
+          >
+            {save.isPending ? 'Saving…' : 'Save roles'}
+          </button>
+        </>
+      }
+    >
+      <ErrorBanner error={save.error} what="change the token's roles" />
+      <p className="small muted" style={{ margin: 0 }}>
+        The change applies to the token's next request; whoever holds it keeps the same secret. Runs
+        it already started keep the roles they were started under.
+      </p>
+      <RoleLimitField value={roles} onChange={setRoles} admin={false} />
     </Dialog>
   )
 }
@@ -193,6 +301,19 @@ function Scopes({ token }: { token: ApiToken }) {
   )
 }
 
+function TokenRoles({ token }: { token: ApiToken }) {
+  if (!token.allowed_roles) return <span className="small muted">all</span>
+  return (
+    <div className="inline">
+      {token.allowed_roles.map((role) => (
+        <span key={role} className="badge idle">
+          {role}
+        </span>
+      ))}
+    </div>
+  )
+}
+
 function EndedBadge({ token }: { token: ApiToken }) {
   return <span className="badge bad">{token.revoked_at ? 'revoked' : 'expired'}</span>
 }
@@ -206,6 +327,7 @@ export function ApiTokensCard() {
   const [creating, setCreating] = useState(false)
   const [revoking, setRevoking] = useState<ApiToken | null>(null)
   const [removing, setRemoving] = useState<ApiToken | null>(null)
+  const [limiting, setLimiting] = useState<ApiToken | null>(null)
   const forbidden = tokens.error instanceof ApiError && tokens.error.forbidden
 
   return (
@@ -246,6 +368,7 @@ export function ApiTokensCard() {
                     <th>Name</th>
                     <th>Kind</th>
                     <th>Scopes</th>
+                    <th>Roles</th>
                     <th>Subject</th>
                     <th>Expires</th>
                     <th>Created</th>
@@ -259,6 +382,9 @@ export function ApiTokensCard() {
                       <td className="small muted">{token.kind}</td>
                       <td>
                         <Scopes token={token} />
+                      </td>
+                      <td>
+                        <TokenRoles token={token} />
                       </td>
                       <td className="small muted">{token.subject || '—'}</td>
                       <td className="small muted">
@@ -278,9 +404,16 @@ export function ApiTokensCard() {
                             )}
                           </div>
                         ) : (
-                          <button className="sm danger" onClick={() => setRevoking(token)}>
-                            Revoke
-                          </button>
+                          <div className="inline">
+                            {!token.scopes?.includes('admin') && (
+                              <button className="sm ghost" onClick={() => setLimiting(token)}>
+                                Roles
+                              </button>
+                            )}
+                            <button className="sm danger" onClick={() => setRevoking(token)}>
+                              Revoke
+                            </button>
+                          </div>
                         )}
                       </td>
                     </tr>
@@ -303,6 +436,7 @@ export function ApiTokensCard() {
         </RevokeDialog>
       )}
       {removing && <RemoveDialog token={removing} onClose={() => setRemoving(null)} />}
+      {limiting && <RolesDialog token={limiting} onClose={() => setLimiting(null)} />}
     </>
   )
 }

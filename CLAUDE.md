@@ -254,6 +254,16 @@ dropping a whole week (`DropAnalyticsPartitions`), which moves `analytics_state.
 the same transaction. `analytics_totals` only grows, and only in the statement that sets
 `run_attempts.metered_at`, which is what counts an attempt once.
 
+**A role limit only ever narrows, and `runs.allowed_roles` has one writer.** A token's
+`allowed_roles` (NULL is every role, never with `admin`) is applied in `app` (`access.go`), never in
+a listener: every use case that reads or acts on a run, role, schedule, deferred run or alert
+receiver takes an `app.Access`, and a run it does not reach is `ErrNotFound`, not forbidden. A
+limited token never reaches a run without a role. `runs.allowed_roles` is written only by
+`InsertRun`, from the request for a root run and from the parent's row for a child, and a trigger
+refuses any change; a per-run token is held to its run's value (`app.AccessOf`), so an agent cannot
+start a role its team cannot. A schedule's fires use `schedules.allowed_roles`, the limit of whoever
+last saved it. Never filter `SetLock`'s answer by role: the later of two locks must see the earlier.
+
 **In the image, `persist` runs before the git phases** — what has been paid for is made durable
 before anything allowed to fail, so a retry never pays for the model twice.
 `TestAFailedPushLeavesTheResultAlreadyInStorage` is what keeps that true.

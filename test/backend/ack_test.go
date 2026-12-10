@@ -275,7 +275,7 @@ func TestAckTimeoutsStopAtTheCeilingAndFailTheRun(t *testing.T) {
 		t.Errorf("%d per-run tokens minted, want one per lease (%d)", minted, ceiling)
 	}
 
-	if _, err := h.App.Retry(ctx, admitted.ID, "operator"); err != nil {
+	if _, err := h.App.Retry(ctx, admitted.ID, "operator", app.Unlimited); err != nil {
 		t.Fatalf("retry: %v", err)
 	}
 	p.LeaseOne()

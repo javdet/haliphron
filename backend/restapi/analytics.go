@@ -24,7 +24,7 @@ type roleStatsEntry struct {
 }
 
 // roleStats sums runs per role and agent. since is optional and RFC 3339.
-func (s *Server) roleStats(w http.ResponseWriter, r *http.Request, _ caller) {
+func (s *Server) roleStats(w http.ResponseWriter, r *http.Request, c caller) {
 	var since *time.Time
 	if raw := r.URL.Query().Get("since"); raw != "" {
 		t, err := time.Parse(time.RFC3339, raw)
@@ -35,7 +35,7 @@ func (s *Server) roleStats(w http.ResponseWriter, r *http.Request, _ caller) {
 		}
 		since = &t
 	}
-	stats, err := s.app.RoleStats(r.Context(), since)
+	stats, err := s.app.RoleStats(r.Context(), since, c.Access())
 	if err != nil {
 		s.failFor(w, r, err)
 		return

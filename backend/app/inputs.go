@@ -232,8 +232,8 @@ func (s *Service) LeaseInput(ctx context.Context, cluster store.Cluster, runID r
 
 // RunInputs is a run's manifest as the REST API lists it. ErrNotFound for a
 // run that does not exist, so an unknown run is not an empty list.
-func (s *Service) RunInputs(ctx context.Context, id runv1.ULID) ([]store.RunInput, error) {
-	if _, err := s.store.RunByID(ctx, id); err != nil {
+func (s *Service) RunInputs(ctx context.Context, id runv1.ULID, access Access) ([]store.RunInput, error) {
+	if _, err := s.Run(ctx, id, access); err != nil {
 		return nil, err
 	}
 	return s.store.RunInputs(ctx, id)
@@ -257,7 +257,12 @@ func InputServedType(mediaType string) string {
 
 // OpenRunInput streams one input of a run to a reader of the run, by its file
 // name. ErrNotFound for a name the manifest does not have.
-func (s *Service) OpenRunInput(ctx context.Context, id runv1.ULID, file string) (store.RunInput, io.ReadCloser, error) {
+func (s *Service) OpenRunInput(ctx context.Context, id runv1.ULID, file string, access Access) (store.RunInput, io.ReadCloser, error) {
+	if access.Limited() {
+		if _, err := s.Run(ctx, id, access); err != nil {
+			return store.RunInput{}, nil, err
+		}
+	}
 	key, err := runv1.InputKey(runv1.StoragePrefixInputs + file)
 	if err != nil {
 		return store.RunInput{}, nil, store.ErrNotFound

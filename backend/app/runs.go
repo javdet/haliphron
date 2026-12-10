@@ -24,7 +24,10 @@ import (
 // and delivered on the next heartbeat. A run that has not been leased yet is
 // cancelled outright — there is no Job to kill, and leaving it Queued would
 // hand it out afterwards.
-func (s *Service) Cancel(ctx context.Context, id runv1.ULID, by, reason string) (store.Run, error) {
+func (s *Service) Cancel(ctx context.Context, id runv1.ULID, by, reason string, access Access) (store.Run, error) {
+	if _, err := s.Run(ctx, id, access); err != nil {
+		return store.Run{}, err
+	}
 	r, err := s.store.RequestCancel(ctx, id, by, reason, 30)
 	if err != nil {
 		return store.Run{}, err
@@ -41,8 +44,12 @@ func (s *Service) Cancel(ctx context.Context, id runv1.ULID, by, reason string) 
 // The epoch rises and the attempt resets, which is what makes the previous
 // holder's late report compare as stale rather than as equal. The prompt, the
 // spec and the storage prefix are the same: a retry is a replay of what was
-// admitted, not a new admission.
-func (s *Service) Retry(ctx context.Context, id runv1.ULID, by string) (store.Run, error) {
+// admitted, not a new admission. The run keeps the role limit it was admitted
+// under, whoever retries it.
+func (s *Service) Retry(ctx context.Context, id runv1.ULID, by string, access Access) (store.Run, error) {
+	if _, err := s.Run(ctx, id, access); err != nil {
+		return store.Run{}, err
+	}
 	r, err := s.store.Retry(ctx, id, by)
 	if err != nil {
 		return store.Run{}, err
@@ -87,13 +94,24 @@ func (s *Service) deleteRunObjects(ctx context.Context, id runv1.ULID) {
 	}
 }
 
-// Run reads one run.
-func (s *Service) Run(ctx context.Context, id runv1.ULID) (store.Run, error) {
-	return s.store.RunByID(ctx, id)
+// Run reads one run. A run the access does not reach is not found.
+func (s *Service) Run(ctx context.Context, id runv1.ULID, access Access) (store.Run, error) {
+	r, err := s.store.RunByID(ctx, id)
+	if err != nil {
+		return store.Run{}, err
+	}
+	if !access.AllowsRole(r.Role) {
+		return store.Run{}, store.ErrNotFound
+	}
+	return r, nil
 }
 
-// Runs lists them.
-func (s *Service) Runs(ctx context.Context, f store.RunFilter) ([]store.Run, error) {
+// Runs lists the runs the access reaches. A role the filter asks for and the
+// limit does not reach lists nothing.
+func (s *Service) Runs(ctx context.Context, f store.RunFilter, access Access) ([]store.Run, error) {
+	if access.Limited() {
+		f.Roles = access.Roles
+	}
 	return s.store.ListRuns(ctx, f)
 }
 
@@ -123,7 +141,7 @@ type ResultAccess struct {
 // The mode is resolved here rather than in the transport, so that the REST
 // handler and the UI behind it are written once against "here is the object"
 // instead of once per storage configuration.
-func (s *Service) Result(ctx context.Context, id runv1.ULID, key string, ttl time.Duration) (ResultAccess, error) {
+func (s *Service) Result(ctx context.Context, id runv1.ULID, key string, ttl time.Duration, access Access) (ResultAccess, error) {
 	if ttl <= 0 {
 		ttl = 15 * time.Minute
 	}
@@ -134,28 +152,28 @@ func (s *Service) Result(ctx context.Context, id runv1.ULID, key string, ttl tim
 		return ResultAccess{}, &run.InvalidRequestError{
 			Field: "key", Detail: fmt.Sprintf("%q is not a result of a run", key)}
 	}
-	if _, err := s.store.RunByID(ctx, id); err != nil {
+	if _, err := s.Run(ctx, id, access); err != nil {
 		return ResultAccess{}, err
 	}
 
 	full := artifacts.Key(id, key)
-	access := ResultAccess{Key: full, ContentType: contentTypeFor(key)}
+	out := ResultAccess{Key: full, ContentType: contentTypeFor(key)}
 
 	if s.artifacts.Mode() == runv1.ArtifactModeObjectStore {
 		signed, err := s.artifacts.PresignGet(full, ttl)
 		if err != nil {
 			return ResultAccess{}, err
 		}
-		access.RedirectURL = signed.URL
-		return access, nil
+		out.RedirectURL = signed.URL
+		return out, nil
 	}
 
 	body, err := s.artifacts.Open(ctx, full)
 	if err != nil {
 		return ResultAccess{}, err
 	}
-	access.Body = body
-	return access, nil
+	out.Body = body
+	return out, nil
 }
 
 // contentTypeFor is the type of a key whose name is fixed by the layout. Only
@@ -208,14 +226,15 @@ type LogChunk struct {
 // source of divergence rather than a source of answers. It reads the same way
 // over a bucket and over a directory, which is most of why the mode can stay
 // invisible above the port.
-func (s *Service) Logs(ctx context.Context, id runv1.ULID, after string, limit int, ttl time.Duration) ([]LogChunk, error) {
+func (s *Service) Logs(ctx context.Context, id runv1.ULID, after string, limit int, ttl time.Duration,
+	access Access) ([]LogChunk, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 100
 	}
 	if ttl <= 0 {
 		ttl = 15 * time.Minute
 	}
-	if _, err := s.store.RunByID(ctx, id); err != nil {
+	if _, err := s.Run(ctx, id, access); err != nil {
 		return nil, err
 	}
 
@@ -261,19 +280,24 @@ func (s *Service) Logs(ctx context.Context, id runv1.ULID, after string, limit i
 // The chunk name is checked rather than trusted. It arrives from a URL path,
 // and the one thing a name from there must not be able to do is leave the
 // run's own log prefix.
-func (s *Service) LogChunkBody(ctx context.Context, id runv1.ULID, name string) (io.ReadCloser, error) {
+func (s *Service) LogChunkBody(ctx context.Context, id runv1.ULID, name string, access Access) (io.ReadCloser, error) {
 	if name == "" || strings.ContainsAny(name, "/\\") || strings.Contains(name, "..") {
 		return nil, &run.InvalidRequestError{
 			Field: "chunk", Detail: fmt.Sprintf("%q is not a log chunk of this run", name)}
 	}
-	if _, err := s.store.RunByID(ctx, id); err != nil {
+	if _, err := s.Run(ctx, id, access); err != nil {
 		return nil, err
 	}
 	return s.artifacts.Open(ctx, artifacts.RunPrefix(id)+runv1.StoragePrefixChunks+name)
 }
 
 // Attempts returns a run's ledger: one row per attempt, with what it cost.
-func (s *Service) Attempts(ctx context.Context, id runv1.ULID) ([]store.Attempt, error) {
+func (s *Service) Attempts(ctx context.Context, id runv1.ULID, access Access) ([]store.Attempt, error) {
+	if access.Limited() {
+		if _, err := s.Run(ctx, id, access); err != nil {
+			return nil, err
+		}
+	}
 	return s.store.Attempts(ctx, id)
 }
 

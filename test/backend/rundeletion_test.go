@@ -30,7 +30,7 @@ func deletePath(id runv1.ULID) string { return "/api/v1/runs/" + string(id) }
 func (h *harness) aFinishedRun(opts ...func(*run.SubmitRequest)) store.Run {
 	h.t.Helper()
 	admitted := h.Submit(opts...)
-	if _, err := h.App.Cancel(context.Background(), admitted.ID, "test", "done with it"); err != nil {
+	if _, err := h.App.Cancel(context.Background(), admitted.ID, "test", "done with it", app.Unlimited); err != nil {
 		h.t.Fatalf("cancel %s: %v", admitted.ID, err)
 	}
 	return h.Run(admitted.ID)

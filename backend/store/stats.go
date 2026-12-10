@@ -57,8 +57,9 @@ type ClusterRunStats struct {
 
 // RunStats counts runs per cluster and reported status, created at or after
 // since (every run when since is nil), with the duration and queue-wait
-// quantiles of the same set.
-func (s *Store) RunStats(ctx context.Context, since *time.Time) ([]ClusterRunStats, error) {
+// quantiles of the same set. roles, when not nil, keeps only the runs
+// admitted under one of them, for a caller limited to them.
+func (s *Store) RunStats(ctx context.Context, since *time.Time, roles []string) ([]ClusterRunStats, error) {
 	var bound any
 	if since != nil {
 		bound = *since
@@ -79,9 +80,10 @@ func (s *Store) RunStats(ctx context.Context, since *time.Time) ([]ClusterRunSta
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT r.cluster_id, COALESCE(c.name, ''), `+reportedStatusSQL+`, count(*)
 		FROM runs r LEFT JOIN clusters c ON c.id = r.cluster_id
-		WHERE $1::timestamptz IS NULL OR r.created_at >= $1::timestamptz
+		WHERE ($1::timestamptz IS NULL OR r.created_at >= $1::timestamptz)
+		  AND ($2::text[] IS NULL OR r.role_name = ANY($2::text[]))
 		GROUP BY 1, 2, 3
-		ORDER BY 2, 1, 3`, bound)
+		ORDER BY 2, 1, 3`, bound, rolesArray(roles))
 	if err != nil {
 		return nil, fmt.Errorf("store: run stats: %w", err)
 	}
@@ -112,8 +114,9 @@ func (s *Store) RunStats(ctx context.Context, since *time.Time) ([]ClusterRunSta
 		       percentile_cont(0.95) WITHIN GROUP (ORDER BY `+queueWaitSQL+`)
 		FROM runs r
 		WHERE ($1::timestamptz IS NULL OR r.created_at >= $1::timestamptz)
+		  AND ($2::text[] IS NULL OR r.role_name = ANY($2::text[]))
 		  AND r.started_at IS NOT NULL
-		GROUP BY r.cluster_id`, bound)
+		GROUP BY r.cluster_id`, bound, rolesArray(roles))
 	if err != nil {
 		return nil, fmt.Errorf("store: run quantiles: %w", err)
 	}

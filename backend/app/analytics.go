@@ -165,9 +165,20 @@ func (s *Service) RunAnalytics(ctx context.Context, trimEvery time.Duration) {
 	}
 }
 
-// RoleStats is the per-role summary the statistics page shows.
-func (s *Service) RoleStats(ctx context.Context, since *time.Time) ([]store.RoleStats, error) {
-	return s.store.RoleStats(ctx, since)
+// RoleStats is the per-role summary the statistics page shows, for the roles
+// the access reaches.
+func (s *Service) RoleStats(ctx context.Context, since *time.Time, access Access) ([]store.RoleStats, error) {
+	stats, err := s.store.RoleStats(ctx, since)
+	if err != nil || !access.Limited() {
+		return stats, err
+	}
+	out := make([]store.RoleStats, 0, len(stats))
+	for _, v := range stats {
+		if access.AllowsRole(v.Role) {
+			out = append(out, v)
+		}
+	}
+	return out, nil
 }
 
 // AnalyticsTotals, AnalyticsDurations and AnalyticsUsage are for the metrics.

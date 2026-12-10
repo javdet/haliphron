@@ -55,6 +55,12 @@ type NewRun struct {
 	// change when its role is edited while it waits.
 	ModelCredential string
 
+	// AllowedRoles is the role limit of the caller that admitted a root run,
+	// nil for none. Ignored for a child, which takes its parent's in the
+	// insert statement: a run's own token cannot widen what its children may
+	// be, whatever its caller passes here.
+	AllowedRoles []string
+
 	// ClusterID is placement's answer, if there was one at admission. A run
 	// admitted while no cluster is eligible waits unassigned rather than being
 	// refused: clusters come and go, and a request that fails because a
@@ -137,7 +143,9 @@ var ErrTooManyChildren = errors.New("store: the parent run has started its full 
 //
 // The run's lineage — its ancestors, root first — is written here and nowhere
 // else, from the parent row in the insert statement itself. It is what run
-// notes are read along, and it is immutable once written (0018).
+// notes are read along, and it is immutable once written (0018). Its role
+// limit is written the same way: a root run's from the request, a child's
+// from its parent's row, and immutable once written (0028).
 func (s *Store) InsertRun(ctx context.Context, r NewRun) error {
 	return s.inTx(ctx, func(tx *sql.Tx) error {
 		if r.ParentRunID != "" && r.MaxChildren > 0 {
@@ -227,17 +235,20 @@ func insertRun(ctx context.Context, tx *sql.Tx, r NewRun) error {
 		                  spec, prompt, prompt_sha256, agent, model, role_name,
 		                  repo_url, repo_provider, base_branch, target_branch,
 		                  timeout_seconds, max_cost_usd, cluster_id, schedule_id, alert_receiver_id,
-		                  model_credential, status, lineage)
+		                  model_credential, status, lineage, allowed_roles)
 		VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10, $11, $12,
 		        $13, $14, $15, $16, $17, $18::numeric, $19, $20, $22, $23, 'Queued',
 		        coalesce((SELECT (p.lineage::text[] || p.id::text)::ulid[]
-		                  FROM runs p WHERE p.id = $21), '{}'))`,
+		                  FROM runs p WHERE p.id = $21), '{}'),
+		        CASE WHEN $21 IS NULL THEN $24::text[]
+		             ELSE (SELECT p.allowed_roles FROM runs p WHERE p.id = $21) END)`,
 		r.ID, nullString(string(r.ParentRunID)), r.Depth, r.CreatedBy, r.CreatedVia, r.Priority,
 		[]byte(r.Spec), r.Prompt, r.PromptSHA256, string(r.Agent), r.Model, nullString(r.Role),
 		nullString(r.RepoURL), string(provider), nullString(r.BaseBranch), nullString(r.TargetBranch),
 		r.TimeoutSeconds, nullString(string(r.MaxCostUSD)), nullString(string(r.ClusterID)),
 		nullString(string(r.ScheduleID)), nullString(string(r.ParentRunID)),
-		nullString(string(r.AlertReceiverID)), nullString(r.ModelCredential))
+		nullString(string(r.AlertReceiverID)), nullString(r.ModelCredential),
+		rolesArray(r.AllowedRoles))
 	if err != nil {
 		return fmt.Errorf("store: insert run %s: %w", r.ID, err)
 	}
@@ -271,6 +282,9 @@ type Run struct {
 	MaxCostUSD     runv1.MoneyUSD
 	// ModelCredential is the model key the run was admitted with.
 	ModelCredential string
+	// AllowedRoles is the role limit the run was admitted under, nil for
+	// none. Its own per-run token is held to it.
+	AllowedRoles []string
 
 	ClusterID     runv1.ULID
 	Epoch         int64
@@ -334,7 +348,7 @@ const runColumns = `
 	SELECT id, parent_run_id, depth, created_by, created_via, priority, schedule_id,
 	       alert_receiver_id, spec, prompt_sha256, agent, model, role_name,
 	       repo_url, repo_provider, base_branch, target_branch,
-	       timeout_seconds, max_cost_usd, model_credential,
+	       timeout_seconds, max_cost_usd, model_credential, allowed_roles,
 	       cluster_id, lease_epoch, attempt, ack_deadline, lease_deadline,
 	       status, status_reason, status_message, failure_class, exit_code, observed_phase,
 	       cancel_requested_at, cancel_reason,
@@ -355,8 +369,12 @@ func (s *Store) RunByID(ctx context.Context, id runv1.ULID) (Run, error) {
 
 // RunFilter is the run list as the API and the UI ask for it.
 type RunFilter struct {
-	Status   []string
-	Role     string
+	Status []string
+	Role   string
+	// Roles keeps the runs admitted under one of these roles, for a caller
+	// limited to them. Nil keeps every run; a list that is set never keeps
+	// a run without a role.
+	Roles    []string
 	Agent    runv1.AgentType
 	Cluster  runv1.ULID
 	Parent   runv1.ULID
@@ -398,6 +416,9 @@ func (s *Store) ListRuns(ctx context.Context, f RunFilter) ([]Run, error) {
 	}
 	if f.Role != "" {
 		add("role_name = $%d", f.Role)
+	}
+	if f.Roles != nil {
+		add("role_name = ANY($%d::text[])", textArray(f.Roles))
 	}
 	if f.Agent != "" {
 		add("agent = $%d::agent_type", string(f.Agent))
@@ -868,7 +889,7 @@ func scanRun(row rowScanner) (Run, error) {
 	err := row.Scan(&r.ID, &parent, &r.Depth, &r.CreatedBy, &r.CreatedVia, &r.Priority, &schedule,
 		&alertRecv, &r.Spec, &r.PromptSHA256, &r.Agent, &r.Model, &role,
 		&repoURL, &r.RepoProvider, &baseBranch, &target,
-		&r.TimeoutSeconds, &maxCost, &modelCred,
+		&r.TimeoutSeconds, &maxCost, &modelCred, pgArray(&r.AllowedRoles),
 		&cluster, &r.Epoch, &r.Attempt, &ackAt, &leaseAt,
 		&r.Status, &reason, &message, &r.FailureClass, &exitCode, &phase,
 		&cancelAt, &cancelWhy,

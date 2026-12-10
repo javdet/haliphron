@@ -158,6 +158,9 @@ func (s *Service) fire(ctx context.Context, row store.Schedule, now time.Time) (
 	req := sch.Template
 	req.CreatedBy = "schedule:" + string(row.ID)
 	req.CreatedVia = "schedule"
+	// A fire has no caller; it is admitted under the limit of whoever last
+	// saved the schedule, which that save checked the template against.
+	req.AllowedRoles = row.AllowedRoles
 
 	submitted, err := s.submit(ctx, req, submitLinks{schedule: row.ID, fire: &fence})
 	switch {
@@ -165,10 +168,11 @@ func (s *Service) fire(ctx context.Context, row store.Schedule, now time.Time) (
 		return "", nil
 	case err != nil:
 		var (
-			invalid  *run.InvalidRequestError
-			tooLarge *run.PromptTooLargeError
+			invalid    *run.InvalidRequestError
+			tooLarge   *run.PromptTooLargeError
+			notAllowed *RoleNotPermittedError
 		)
-		if errors.As(err, &invalid) || errors.As(err, &tooLarge) {
+		if errors.As(err, &invalid) || errors.As(err, &tooLarge) || errors.As(err, &notAllowed) {
 			// Admission refused the template: the role was deleted, a
 			// default changed under it. Retrying will not help, so the slot
 			// is spent and the reason is put where the operator looks.
@@ -182,7 +186,7 @@ func (s *Service) fire(ctx context.Context, row store.Schedule, now time.Time) (
 	if row.ConcurrencyPolicy == ConcurrencyReplace {
 		for _, id := range live {
 			_, err := s.Cancel(ctx, id, req.CreatedBy,
-				fmt.Sprintf("replaced by run %s of schedule %s", submitted.Run.ID, row.Name))
+				fmt.Sprintf("replaced by run %s of schedule %s", submitted.Run.ID, row.Name), Unlimited)
 			if err != nil && !errors.Is(err, store.ErrRunTerminal) {
 				s.log.Error("could not cancel a run the schedule replaced",
 					"schedule", row.ID, "run", id, "error", err)

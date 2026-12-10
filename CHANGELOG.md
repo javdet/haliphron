@@ -7,6 +7,16 @@ of `VERSION`, and it is the tag of the published images.
 
 ### Added
 
+- **Tokens limited to roles.** A token without `admin` can be limited to a list
+  of roles (`allowed_roles` on `POST /api/v1/tokens`, or **Settings → API
+  tokens** in the UI). The team holding it sees, starts, cancels and schedules
+  only runs of those roles, sees only those roles in the lists and statistics,
+  and never sees a run without a role. Runs started with such a token keep the
+  limit, and so do the agents' own MCP tokens and their children: an agent
+  cannot reach a role its team cannot. `PATCH /api/v1/tokens/{id}` changes the
+  list without reissuing the token, and `GET /api/v1/token` describes the
+  caller's own token. Existing tokens keep reaching every role (migration
+  `0028`).
 - **Claude Code settings from a role's `env`.** A `CLAUDE_CODE_*` variable, such
   as `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS`, now reaches the claude-code agent;
   before, it stopped at the container and no message said so. Names that choose a

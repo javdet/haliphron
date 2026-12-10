@@ -145,6 +145,9 @@ type prepared struct {
 // writing nothing. It is the half of admission a schedule is checked against
 // when it is saved, so that a schedule which saves is one whose fires admit.
 func (s *Service) prepare(ctx context.Context, req run.SubmitRequest) (prepared, error) {
+	if err := checkRole(req.AllowedRoles, req.Role); err != nil {
+		return prepared{}, err
+	}
 	var role *run.Role
 	if req.Role != "" {
 		stored, err := s.store.RoleByName(ctx, req.Role)
@@ -258,6 +261,7 @@ func (s *Service) submit(ctx context.Context, req run.SubmitRequest, links submi
 		TimeoutSeconds:  spec.Runtime.TimeoutSeconds,
 		MaxCostUSD:      req.MaxCostUSD,
 		ModelCredential: p.modelCredential,
+		AllowedRoles:    req.AllowedRoles,
 		ClusterID:       cluster,
 		MaxChildren:     s.defaults.ChildLimit(),
 		ChatTrigger:     chat,

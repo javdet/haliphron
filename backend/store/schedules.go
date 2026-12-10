@@ -40,6 +40,10 @@ type Schedule struct {
 
 	// Run is the template, in the public API's snake_case shape.
 	Run json.RawMessage
+	// AllowedRoles is the role limit of whoever last saved the schedule, nil
+	// for none. Its fires are root runs without a caller, and are admitted
+	// under it.
+	AllowedRoles []string
 
 	NextRunAt *time.Time
 	// Revision is raised by every edit. A fire is fenced on it as well as on
@@ -77,7 +81,7 @@ var ErrScheduleSettled = errors.New("store: the schedule has already fired or ch
 var ErrScheduleNameTaken = errors.New("store: a schedule with this name exists")
 
 const scheduleFields = `id, name, description, cron, timezone, enabled, concurrency_policy,
-	       starting_deadline_seconds, run, next_run_at, revision,
+	       starting_deadline_seconds, run, allowed_roles, next_run_at, revision,
 	       last_fired_at, last_run_id, last_outcome, last_error,
 	       created_by, created_at, updated_by, updated_at`
 
@@ -87,11 +91,13 @@ const scheduleColumns = `SELECT ` + scheduleFields
 func (s *Store) InsertSchedule(ctx context.Context, sch Schedule) (Schedule, error) {
 	row := s.db.QueryRowContext(ctx, `
 		INSERT INTO schedules (id, name, description, cron, timezone, enabled, concurrency_policy,
-		                       starting_deadline_seconds, run, next_run_at, created_by, updated_by)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11, $11)
+		                       starting_deadline_seconds, run, next_run_at, created_by, updated_by,
+		                       allowed_roles)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11, $11, $12::text[])
 		RETURNING `+scheduleFields,
 		sch.ID, sch.Name, sch.Description, sch.Cron, sch.Timezone, sch.Enabled, sch.ConcurrencyPolicy,
-		nullInt32(sch.StartingDeadlineSeconds), []byte(sch.Run), nullTime(sch.NextRunAt), sch.CreatedBy)
+		nullInt32(sch.StartingDeadlineSeconds), []byte(sch.Run), nullTime(sch.NextRunAt), sch.CreatedBy,
+		rolesArray(sch.AllowedRoles))
 	out, err := scanSchedule(row)
 	if isUniqueViolation(err, "schedules_name_key") {
 		return Schedule{}, ErrScheduleNameTaken
@@ -114,13 +120,15 @@ func (s *Store) UpdateSchedule(ctx context.Context, sch Schedule) (Schedule, err
 			starting_deadline_seconds = $8,
 			run                       = $9::jsonb,
 			next_run_at               = $10,
+			allowed_roles             = $12::text[],
 			revision                  = revision + 1,
 			updated_by                = $11,
 			updated_at                = now()
 		WHERE id = $1
 		RETURNING `+scheduleFields,
 		sch.ID, sch.Name, sch.Description, sch.Cron, sch.Timezone, sch.Enabled, sch.ConcurrencyPolicy,
-		nullInt32(sch.StartingDeadlineSeconds), []byte(sch.Run), nullTime(sch.NextRunAt), sch.UpdatedBy)
+		nullInt32(sch.StartingDeadlineSeconds), []byte(sch.Run), nullTime(sch.NextRunAt), sch.UpdatedBy,
+		rolesArray(sch.AllowedRoles))
 	out, err := scanSchedule(row)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
@@ -262,7 +270,7 @@ func scanSchedule(row rowScanner) (Schedule, error) {
 		lastErr  sql.NullString
 	)
 	err := row.Scan(&sch.ID, &sch.Name, &sch.Description, &sch.Cron, &sch.Timezone, &sch.Enabled,
-		&sch.ConcurrencyPolicy, &deadline, &sch.Run, &next, &sch.Revision,
+		&sch.ConcurrencyPolicy, &deadline, &sch.Run, pgArray(&sch.AllowedRoles), &next, &sch.Revision,
 		&fired, &lastRun, &outcome, &lastErr,
 		&sch.CreatedBy, &sch.CreatedAt, &sch.UpdatedBy, &sch.UpdatedAt)
 	if err != nil {

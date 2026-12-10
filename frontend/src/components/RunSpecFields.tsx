@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom'
-import { useGitCredential, useRunLimits } from '../api/hooks'
+import { useCurrentToken, useGitCredential, useRunLimits } from '../api/hooks'
 import { FORGE_LABEL, hasUsableToken, providerFor } from '../api/gitToken'
 import { AGENT_TYPES, type RepoRequest, type RunTemplate } from '../api/types'
 import { Field } from './ui'
@@ -51,6 +51,9 @@ export function RunSpecFields<T extends RunTemplate>({
 }) {
   const git = useGitCredential().data
   const limit = useRunLimits().data?.max_repos_per_run
+  // A token limited to roles is refused a run without one, so "Default" is
+  // not offered to it; the role list it is shown is already its own roles.
+  const roleLimited = !!useCurrentToken().data?.allowed_roles
   const { working, extras } = reposOf(form)
   const urls = [working.url, ...extras.map((r) => r.url)].map((u) => u.trim()).filter(Boolean)
   // Only once the answer is in: a warning that flashes while it loads is noise.
@@ -85,9 +88,22 @@ export function RunSpecFields<T extends RunTemplate>({
             ))}
           </select>
         </Field>
-        <Field label="Role" hint="Decides the tools and skills the agent gets.">
+        <Field
+          label="Role"
+          hint={
+            roleLimited
+              ? 'Your token is limited to these roles.'
+              : 'Decides the tools and skills the agent gets.'
+          }
+        >
           <select value={form.role ?? ''} onChange={(e) => set('role', e.target.value)}>
-            <option value="">Default</option>
+            {roleLimited ? (
+              <option value="" disabled>
+                Choose a role
+              </option>
+            ) : (
+              <option value="">Default</option>
+            )}
             {roles.map((role) => (
               <option key={role} value={role}>
                 {role}

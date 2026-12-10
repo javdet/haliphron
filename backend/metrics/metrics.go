@@ -185,7 +185,7 @@ func (c *Collector) read() []prometheus.Metric {
 func (c *Collector) series(ctx context.Context) ([]prometheus.Metric, error) {
 	var out []prometheus.Metric
 
-	stats, err := c.service.RunStats(ctx, nil)
+	stats, err := c.service.RunStats(ctx, nil, app.Unlimited)
 	if err != nil {
 		return nil, err
 	}

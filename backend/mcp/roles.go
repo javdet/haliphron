@@ -149,7 +149,7 @@ func (s *Server) getRole(r *http.Request, c Caller, raw json.RawMessage) (any, *
 	if args.Name == "" {
 		return failed("name: a role needs a name"), nil
 	}
-	role, err := s.app.Store().RoleByName(r.Context(), args.Name)
+	role, err := s.app.Role(r.Context(), args.Name, c.Access())
 	if err != nil {
 		return s.roleError(args.Name, err), nil
 	}

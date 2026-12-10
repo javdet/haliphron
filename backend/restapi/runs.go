@@ -289,6 +289,7 @@ func (s *Server) createRun(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	submit.CreatedBy = c.Name()
 	submit.CreatedVia = c.Via()
+	submit.AllowedRoles = c.Access().Roles
 	if c.Parent != nil {
 		// A run started from inside an agent inherits its parent's identity in
 		// the two ways that make it accountable: it is bound to the parent,
@@ -351,7 +352,7 @@ func (s *Server) createRun(w http.ResponseWriter, r *http.Request, c caller) {
 	s.write(w, status, view)
 }
 
-func (s *Server) listRuns(w http.ResponseWriter, r *http.Request, _ caller) {
+func (s *Server) listRuns(w http.ResponseWriter, r *http.Request, c caller) {
 	query := r.URL.Query()
 	filter := store.RunFilter{
 		Role:          query.Get("role"),
@@ -368,7 +369,7 @@ func (s *Server) listRuns(w http.ResponseWriter, r *http.Request, _ caller) {
 		filter.Status = statuses
 	}
 
-	runs, err := s.app.Runs(r.Context(), filter)
+	runs, err := s.app.Runs(r.Context(), filter, c.Access())
 	if err != nil {
 		s.failFor(w, r, err)
 		return
@@ -387,8 +388,8 @@ func (s *Server) listRuns(w http.ResponseWriter, r *http.Request, _ caller) {
 	s.write(w, http.StatusOK, body)
 }
 
-func (s *Server) getRun(w http.ResponseWriter, r *http.Request, _ caller) {
-	item, err := s.app.Run(r.Context(), runv1.ULID(r.PathValue("id")))
+func (s *Server) getRun(w http.ResponseWriter, r *http.Request, c caller) {
+	item, err := s.app.Run(r.Context(), runv1.ULID(r.PathValue("id")), c.Access())
 	if err != nil {
 		s.failFor(w, r, err)
 		return
@@ -407,9 +408,9 @@ func (s *Server) getRun(w http.ResponseWriter, r *http.Request, _ caller) {
 //
 // The choice is the service's; this handler only knows which half of
 // ResultAccess came back.
-func (s *Server) runResult(w http.ResponseWriter, r *http.Request, _ caller) {
+func (s *Server) runResult(w http.ResponseWriter, r *http.Request, c caller) {
 	key := r.URL.Query().Get("key")
-	access, err := s.app.Result(r.Context(), runv1.ULID(r.PathValue("id")), key, 15*time.Minute)
+	access, err := s.app.Result(r.Context(), runv1.ULID(r.PathValue("id")), key, 15*time.Minute, c.Access())
 	if err != nil {
 		s.failFor(w, r, err)
 		return
@@ -440,9 +441,9 @@ func (s *Server) runResult(w http.ResponseWriter, r *http.Request, _ caller) {
 
 // runLogChunk streams one log chunk. Relay mode only: with an object store the
 // listing hands out presigned links and no caller arrives here.
-func (s *Server) runLogChunk(w http.ResponseWriter, r *http.Request, _ caller) {
+func (s *Server) runLogChunk(w http.ResponseWriter, r *http.Request, c caller) {
 	body, err := s.app.LogChunkBody(r.Context(),
-		runv1.ULID(r.PathValue("id")), r.PathValue("chunk"))
+		runv1.ULID(r.PathValue("id")), r.PathValue("chunk"), c.Access())
 	if err != nil {
 		s.failFor(w, r, err)
 		return
@@ -458,9 +459,9 @@ func (s *Server) runLogChunk(w http.ResponseWriter, r *http.Request, _ caller) {
 	}
 }
 
-func (s *Server) runLogs(w http.ResponseWriter, r *http.Request, _ caller) {
+func (s *Server) runLogs(w http.ResponseWriter, r *http.Request, c caller) {
 	chunks, err := s.app.Logs(r.Context(), runv1.ULID(r.PathValue("id")),
-		r.URL.Query().Get("after"), intParam(r, "limit", 100), 15*time.Minute)
+		r.URL.Query().Get("after"), intParam(r, "limit", 100), 15*time.Minute, c.Access())
 	if err != nil {
 		s.failFor(w, r, err)
 		return
@@ -507,8 +508,8 @@ type attemptResponse struct {
 	CompletionReceivedAt *time.Time `json:"completion_received_at,omitempty"`
 }
 
-func (s *Server) runAttempts(w http.ResponseWriter, r *http.Request, _ caller) {
-	attempts, err := s.app.Attempts(r.Context(), runv1.ULID(r.PathValue("id")))
+func (s *Server) runAttempts(w http.ResponseWriter, r *http.Request, c caller) {
+	attempts, err := s.app.Attempts(r.Context(), runv1.ULID(r.PathValue("id")), c.Access())
 	if err != nil {
 		s.failFor(w, r, err)
 		return
@@ -542,8 +543,8 @@ type inputResponse struct {
 }
 
 // runInputs lists the files sent with a run.
-func (s *Server) runInputs(w http.ResponseWriter, r *http.Request, _ caller) {
-	inputs, err := s.app.RunInputs(r.Context(), runv1.ULID(r.PathValue("id")))
+func (s *Server) runInputs(w http.ResponseWriter, r *http.Request, c caller) {
+	inputs, err := s.app.RunInputs(r.Context(), runv1.ULID(r.PathValue("id")), c.Access())
 	if err != nil {
 		s.failFor(w, r, err)
 		return
@@ -564,8 +565,8 @@ func (s *Server) runInputs(w http.ResponseWriter, r *http.Request, _ caller) {
 // Served as a download, never rendered in the UI's origin as what it sniffed
 // as: the file is whatever a person attached, and an HTML or SVG one opened
 // inline would be a script running with the UI's cookies.
-func (s *Server) runInput(w http.ResponseWriter, r *http.Request, _ caller) {
-	in, body, err := s.app.OpenRunInput(r.Context(), runv1.ULID(r.PathValue("id")), r.PathValue("file"))
+func (s *Server) runInput(w http.ResponseWriter, r *http.Request, c caller) {
+	in, body, err := s.app.OpenRunInput(r.Context(), runv1.ULID(r.PathValue("id")), r.PathValue("file"), c.Access())
 	if err != nil {
 		s.failFor(w, r, err)
 		return
@@ -592,7 +593,7 @@ func (s *Server) cancelRun(w http.ResponseWriter, r *http.Request, c caller) {
 	if _, ok := s.decode(w, r, &req); !ok {
 		return
 	}
-	item, err := s.app.Cancel(r.Context(), runv1.ULID(r.PathValue("id")), c.Name(), req.Reason)
+	item, err := s.app.Cancel(r.Context(), runv1.ULID(r.PathValue("id")), c.Name(), req.Reason, c.Access())
 	if err != nil {
 		s.failFor(w, r, err)
 		return
@@ -613,7 +614,7 @@ func (s *Server) deleteRun(w http.ResponseWriter, r *http.Request, c caller) {
 }
 
 func (s *Server) retryRun(w http.ResponseWriter, r *http.Request, c caller) {
-	item, err := s.app.Retry(r.Context(), runv1.ULID(r.PathValue("id")), c.Name())
+	item, err := s.app.Retry(r.Context(), runv1.ULID(r.PathValue("id")), c.Name(), c.Access())
 	if err != nil {
 		s.failFor(w, r, err)
 		return

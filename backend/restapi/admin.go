@@ -32,8 +32,8 @@ func roleView(r store.Role) roleResponse {
 	return roleResponse{Name: r.Name, Spec: r.Spec, CreatedBy: r.CreatedBy, UpdatedAt: r.UpdatedAt}
 }
 
-func (s *Server) listRoles(w http.ResponseWriter, r *http.Request, _ caller) {
-	roles, err := s.app.Store().ListRoles(r.Context())
+func (s *Server) listRoles(w http.ResponseWriter, r *http.Request, c caller) {
+	roles, err := s.app.Roles(r.Context(), c.Access())
 	if err != nil {
 		s.failFor(w, r, err)
 		return
@@ -45,8 +45,8 @@ func (s *Server) listRoles(w http.ResponseWriter, r *http.Request, _ caller) {
 	s.write(w, http.StatusOK, map[string]any{"roles": items})
 }
 
-func (s *Server) getRole(w http.ResponseWriter, r *http.Request, _ caller) {
-	role, err := s.app.Store().RoleByName(r.Context(), r.PathValue("name"))
+func (s *Server) getRole(w http.ResponseWriter, r *http.Request, c caller) {
+	role, err := s.app.Role(r.Context(), r.PathValue("name"), c.Access())
 	if err != nil {
 		s.failFor(w, r, err)
 		return
@@ -635,6 +635,9 @@ type tokenRequest struct {
 	Scopes     []string `json:"scopes"`
 	Subject    string   `json:"subject,omitempty"`
 	TTLSeconds int32    `json:"ttl_seconds,omitempty"`
+	// AllowedRoles limits the token to these roles. Absent or null is every
+	// role.
+	AllowedRoles []string `json:"allowed_roles,omitempty"`
 }
 
 func (s *Server) createToken(w http.ResponseWriter, r *http.Request, c caller) {
@@ -642,29 +645,11 @@ func (s *Server) createToken(w http.ResponseWriter, r *http.Request, c caller) {
 	if _, ok := s.decode(w, r, &req); !ok {
 		return
 	}
-	if req.Name == "" {
-		s.fail(w, http.StatusUnprocessableEntity, "invalid_request", "a name is required", "name")
-		return
-	}
-	if len(req.Scopes) == 0 {
-		s.fail(w, http.StatusUnprocessableEntity, "invalid_request",
-			"a token with no scopes can do nothing", "scopes")
-		return
-	}
-	for _, scope := range req.Scopes {
-		switch scope {
-		case store.ScopeRunsRead, store.ScopeRunsWrite, store.ScopeAdmin:
-		default:
-			s.fail(w, http.StatusUnprocessableEntity, "invalid_request",
-				"unknown scope "+scope, "scopes")
-			return
-		}
-	}
 
-	token, err := s.app.Store().CreateToken(r.Context(), store.Token{
-		Name: req.Name, Kind: store.TokenKindService, Scopes: req.Scopes,
-		Subject: req.Subject, CreatedBy: c.Name(),
-	}, time.Duration(req.TTLSeconds)*time.Second)
+	token, err := s.app.CreateToken(r.Context(), app.TokenInput{
+		Name: req.Name, Scopes: req.Scopes, Subject: req.Subject,
+		AllowedRoles: req.AllowedRoles, TTL: time.Duration(req.TTLSeconds) * time.Second,
+	}, c.Name())
 	if err != nil {
 		s.failFor(w, r, err)
 		return
@@ -675,8 +660,60 @@ func (s *Server) createToken(w http.ResponseWriter, r *http.Request, c caller) {
 	w.Header().Set("Cache-Control", "no-store")
 	s.write(w, http.StatusCreated, map[string]any{
 		"token_id": string(token.ID), "name": token.Name, "token": token.Secret,
-		"scopes": token.Scopes, "expires_at": token.ExpiresAt,
+		"scopes": token.Scopes, "allowed_roles": token.AllowedRoles, "expires_at": token.ExpiresAt,
 	})
+}
+
+// patchToken replaces a token's role limit; null lifts it. The role limit is
+// the one thing about a token that changes after it is issued, and the field
+// is required: a body that leaves it out would otherwise read as "lift the
+// limit". The body is read as a map because a struct cannot tell a field set
+// to null from a field left out.
+func (s *Server) patchToken(w http.ResponseWriter, r *http.Request, c caller) {
+	var req map[string]json.RawMessage
+	if _, ok := s.decode(w, r, &req); !ok {
+		return
+	}
+	raw, present := req["allowed_roles"]
+	if !present {
+		s.fail(w, http.StatusUnprocessableEntity, "invalid_request",
+			"allowed_roles is required: a list of role names, or null for every role", "allowed_roles")
+		return
+	}
+	// null leaves roles nil, every role; [] decodes to an empty list, which
+	// app refuses rather than reading it as every role.
+	var roles []string
+	if err := json.Unmarshal(raw, &roles); err != nil {
+		s.fail(w, http.StatusUnprocessableEntity, "invalid_request",
+			"allowed_roles is a list of role names, or null for every role", "allowed_roles")
+		return
+	}
+
+	token, err := s.app.SetTokenRoles(r.Context(), runv1.ULID(r.PathValue("id")), roles, c.Name())
+	if err != nil {
+		s.failFor(w, r, err)
+		return
+	}
+	s.write(w, http.StatusOK, tokenView(token))
+}
+
+// currentToken describes the caller's own credential, without its secret.
+func (s *Server) currentToken(w http.ResponseWriter, r *http.Request, c caller) {
+	view := tokenView(c.token)
+	// A per-run token is held to its run's limit, which is not on its row.
+	view["allowed_roles"] = c.Access().Roles
+	s.write(w, http.StatusOK, view)
+}
+
+// tokenView is a token as the list shows it. allowed_roles is null for a
+// token with no role limit, never absent, so a client can tell "every role"
+// from "an older backend".
+func tokenView(t store.Token) map[string]any {
+	return map[string]any{
+		"token_id": string(t.ID), "name": t.Name, "kind": t.Kind, "scopes": t.Scopes,
+		"subject": t.Subject, "run_id": string(t.RunID), "allowed_roles": t.AllowedRoles,
+		"expires_at": t.ExpiresAt, "created_at": t.CreatedAt, "revoked_at": t.RevokedAt,
+	}
 }
 
 // listTokens narrows by ?kind= (repeatable) and ?run_id=. An unknown kind is
@@ -700,11 +737,7 @@ func (s *Server) listTokens(w http.ResponseWriter, r *http.Request, _ caller) {
 	}
 	items := make([]map[string]any, 0, len(tokens))
 	for _, t := range tokens {
-		items = append(items, map[string]any{
-			"token_id": string(t.ID), "name": t.Name, "kind": t.Kind, "scopes": t.Scopes,
-			"subject": t.Subject, "run_id": string(t.RunID),
-			"expires_at": t.ExpiresAt, "created_at": t.CreatedAt, "revoked_at": t.RevokedAt,
-		})
+		items = append(items, tokenView(t))
 	}
 	s.write(w, http.StatusOK, map[string]any{"tokens": items})
 }
