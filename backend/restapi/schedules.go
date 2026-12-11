@@ -7,6 +7,7 @@ import (
 
 	runv1 "github.com/automagicops/haliphron/api/run/v1"
 	"github.com/automagicops/haliphron/backend/app"
+	"github.com/automagicops/haliphron/backend/run"
 )
 
 // The schedule endpoints: run_job as REST. A schedule is a run template, a cron
@@ -74,7 +75,10 @@ type scheduleResponse struct {
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
-func scheduleView(sch app.Schedule) scheduleResponse {
+// ScheduleView is a schedule as the API shows it. The MCP listener answers
+// with the same object, so a program reads a schedule one way whichever door
+// it came through.
+func ScheduleView(sch app.Schedule) scheduleResponse {
 	return scheduleResponse{
 		ID:                      string(sch.ID),
 		Name:                    sch.Name,
@@ -97,6 +101,19 @@ func scheduleView(sch app.Schedule) scheduleResponse {
 	}
 }
 
+// RunTemplate reads a schedule's run template in the public API's shape — the
+// fields of POST /runs except async and wait_seconds — into a request. It is
+// the MCP listener's way to take the same template REST takes, by the same
+// field names.
+func RunTemplate(raw json.RawMessage) (run.SubmitRequest, error) {
+	var f runFields
+	if err := json.Unmarshal(raw, &f); err != nil {
+		return run.SubmitRequest{}, &run.InvalidRequestError{Field: "run",
+			Detail: "the template is an object with the fields of a run: prompt, role, repo, ..."}
+	}
+	return f.submitRequest()
+}
+
 func (s *Server) listSchedules(w http.ResponseWriter, r *http.Request, c caller) {
 	schedules, err := s.app.Schedules(r.Context(), c.Access())
 	if err != nil {
@@ -105,7 +122,7 @@ func (s *Server) listSchedules(w http.ResponseWriter, r *http.Request, c caller)
 	}
 	items := make([]scheduleResponse, 0, len(schedules))
 	for _, sch := range schedules {
-		items = append(items, scheduleView(sch))
+		items = append(items, ScheduleView(sch))
 	}
 	s.write(w, http.StatusOK, map[string]any{"schedules": items})
 }
@@ -116,7 +133,7 @@ func (s *Server) getSchedule(w http.ResponseWriter, r *http.Request, c caller) {
 		s.failFor(w, r, err)
 		return
 	}
-	s.write(w, http.StatusOK, scheduleView(sch))
+	s.write(w, http.StatusOK, ScheduleView(sch))
 }
 
 func (s *Server) createSchedule(w http.ResponseWriter, r *http.Request, c caller) {
@@ -147,7 +164,7 @@ func (s *Server) createSchedule(w http.ResponseWriter, r *http.Request, c caller
 		s.failFor(w, r, err)
 		return
 	}
-	s.write(w, http.StatusCreated, scheduleView(sch))
+	s.write(w, http.StatusCreated, ScheduleView(sch))
 }
 
 func (s *Server) patchSchedule(w http.ResponseWriter, r *http.Request, c caller) {
@@ -177,7 +194,7 @@ func (s *Server) patchSchedule(w http.ResponseWriter, r *http.Request, c caller)
 		s.failFor(w, r, err)
 		return
 	}
-	s.write(w, http.StatusOK, scheduleView(sch))
+	s.write(w, http.StatusOK, ScheduleView(sch))
 }
 
 func (s *Server) deleteSchedule(w http.ResponseWriter, r *http.Request, c caller) {

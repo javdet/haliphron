@@ -118,8 +118,14 @@ func roleToolDefinitions(c Caller) []tool {
 // operatorOnly refuses a role tool to a run's token. tools/list does not
 // offer them to one; this is for the agent that calls them anyway.
 func operatorOnly(c Caller, scope string) *toolResult {
+	return operatorOnlyFor(c, scope, "role management")
+}
+
+// operatorOnlyFor refuses an operator's tool — what names the kind of tool in
+// the refusal — to a run's token, and to a token without the scope.
+func operatorOnlyFor(c Caller, scope, what string) *toolResult {
 	if c.Parent != nil {
-		refused := failed("role management is not offered to an agent's token")
+		refused := failed(what + " is not offered to an agent's token")
 		return &refused
 	}
 	if !c.Token.Allows(scope) {
