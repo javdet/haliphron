@@ -21,6 +21,11 @@ of `VERSION`, and it is the tag of the published images.
 
 ### Changed
 
+- **Agent CLIs updated in the agent image:** claude-code 2.1.332 (from
+  2.1.274), codex 0.177.1 (from 0.154.0), opencode 2.5.1 (from 2.3.0).
+
+### Changed
+
 - **Newer agent CLIs in the agent image.** Claude Code 2.1.332 (was 2.1.274),
   Codex 0.177.1 (was 0.154.0) and OpenCode `@opencode/cli` 2.5.1 (was 2.3.0).
 
