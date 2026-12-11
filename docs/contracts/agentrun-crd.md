@@ -454,7 +454,7 @@ interpreted depends on these values.
 | `restartPolicy` | `Never` | a restart inside the pod is invisible from outside |
 | `backoffLimit` | `0` | every attempt is a controller decision, counted and reported |
 | `activeDeadlineSeconds` | `timeoutSeconds` + slack for the clone and the upload | a backstop; the normal timeout must have time to upload the partial result |
-| requests | **equal to limits** | QoS class Guaranteed: an agent evicted halfway costs an hour of work and a second bill for the model |
+| requests | `runtime.resources.requests`; a resource it does not state is requested **at its limit** | With no requests stated, QoS class Guaranteed: an agent evicted halfway costs an hour of work and a second bill for the model. A lower request is the role's explicit choice of Burstable. A request above its limit is refused (`InvalidSpec`, field `runtime.resources.requests.<name>`), never raised into a limit |
 | `automountServiceAccountToken` | `false` | the pod does not need the cluster API |
 | `securityContext` | non-root, `readOnlyRootFilesystem: true`, `allowPrivilegeEscalation: false`, seccomp `RuntimeDefault` | section 14 of the architecture. Writes are needed in four directories, all emptyDir — five with `/repos`, mounted only for a run with `spec.extraRepos`; the root stays read-only because the image moves the CLI caches into `$HOME` (contract 3, delta R6) |
 | `terminationGracePeriodSeconds` | from the cancel command's `gracePeriodSeconds` | give the pod time to upload the partial result before SIGKILL |
@@ -615,7 +615,7 @@ what they say.
 | C11 | `callback-token` | none | the controller puts it into the per-run Secret | otherwise any pod in the namespace sends a forged completion for somebody else's run |
 | C12 | The CRD in the chart | "decide before the first release" (16) | `templates/` + `resource-policy: keep` | `crds/` is not updated by `helm upgrade`, and it surfaces as pruned fields |
 | C13 | `tolerations` | free form | an explicit schema | free form means `x-kubernetes-preserve-unknown-fields`, that is, giving up the structural schema for the sake of five fields |
-| C14 | The pod's QoS | unspecified | requests = limits | Guaranteed: an evicted agent costs an hour of work and a second bill |
+| C14 | The pod's QoS | unspecified | requests = limits unless the role states lower requests | Guaranteed by default: an evicted agent costs an hour of work and a second bill. Burstable only by the role's choice |
 | C15 | `pods/log` in RBAC | implied | not needed | the pod uploads the logs; the controller must not accidentally become a log delivery channel |
 | C16 | The prompt | an `ObjectRef` in `spec` | `spec.promptSHA256`, the text in the per-run Secret, out as one `secretKeyRef` | prompts carry customer context: in `spec` they land in `kubectl get agentrun -o yaml` and in every GitOps diff. The digest is enough to say which task a CR describes (ADR 38) |
 | C17 | `callbackURL` | one endpoint | a base URL | there are three paths now — completion, phase, artifacts — and a CR carrying three URLs that differ in their last segment is three chances to disagree |

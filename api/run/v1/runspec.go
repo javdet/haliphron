@@ -413,10 +413,12 @@ type EnvVar struct {
 	Value string `json:"value"`
 }
 
-// Resources are container limits. The controller sets requests equal to limits,
-// which puts the pod in the Guaranteed QoS class: an agent evicted halfway
-// through under node pressure costs an hour of work and a second LLM bill, and
-// Burstable buys nothing in return.
+// Resources are container limits, and optionally lower requests. A resource
+// whose request is not stated is requested at its limit, so a spec that states
+// no requests at all puts the pod in the Guaranteed QoS class: an agent evicted
+// halfway through under node pressure costs an hour of work and a second LLM
+// bill. Stating a lower request is the role's explicit choice of Burstable —
+// denser packing, paid for with the eviction risk.
 //
 // The values are Kubernetes quantity strings, kept as strings so that this
 // package stays free of apimachinery. The controller parses them; a malformed
@@ -434,6 +436,29 @@ type Resources struct {
 	// EphemeralStorage is not decorative. A clone plus dependencies plus logs
 	// fills the node's disk, and an unbounded agent pod shows up as random
 	// other pods being evicted.
+	// +optional
+	// +kubebuilder:validation:Pattern=`^[0-9]+(\.[0-9]+)?(Ki|Mi|Gi|Ti|k|M|G|T)?$`
+	// +kubebuilder:validation:MaxLength=32
+	EphemeralStorage string `json:"ephemeralStorage,omitempty"`
+
+	// Requests are what the scheduler reserves, where they should be less
+	// than the limits above. A request may not exceed its limit; the
+	// controller refuses the spec rather than raising the limit to match.
+	// +optional
+	Requests *ResourceRequests `json:"requests,omitempty"`
+}
+
+// ResourceRequests are container requests, as Kubernetes quantity strings. An
+// empty field means "request the limit", not "request nothing".
+type ResourceRequests struct {
+	// +optional
+	// +kubebuilder:validation:Pattern=`^[0-9]+(\.[0-9]+)?(m)?$`
+	// +kubebuilder:validation:MaxLength=32
+	CPU string `json:"cpu,omitempty"`
+	// +optional
+	// +kubebuilder:validation:Pattern=`^[0-9]+(\.[0-9]+)?(Ki|Mi|Gi|Ti|k|M|G|T)?$`
+	// +kubebuilder:validation:MaxLength=32
+	Memory string `json:"memory,omitempty"`
 	// +optional
 	// +kubebuilder:validation:Pattern=`^[0-9]+(\.[0-9]+)?(Ki|Mi|Gi|Ti|k|M|G|T)?$`
 	// +kubebuilder:validation:MaxLength=32

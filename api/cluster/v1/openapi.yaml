@@ -1365,9 +1365,10 @@ components:
     Resources:
       type: object
       description: |
-        The container's limits. The controller sets requests equal to the
-        limits: QoS class Guaranteed, because an agent evicted halfway costs an
-        hour of work and a second bill for the model.
+        The container's limits, and optionally lower requests. A resource
+        whose request is not stated is requested at its limit, so a spec with
+        no requests is QoS class Guaranteed, because an agent evicted halfway
+        costs an hour of work and a second bill for the model.
       properties:
         cpu: {type: string, maxLength: 32, pattern: '^[0-9]+(\.[0-9]+)?(m)?$', example: '2'}
         memory: {type: string, maxLength: 32, pattern: '^[0-9]+(\.[0-9]+)?(Ki|Mi|Gi|Ti|k|M|G|T)?$', example: 4Gi}
@@ -1380,6 +1381,22 @@ components:
             Not a decorative limit: the repository clone plus dependencies plus
             logs will knock out the node if ephemeral-storage is unbounded, and
             it looks like the eviction of random pods.
+        requests:
+          $ref: '#/components/schemas/ResourceRequests'
+
+    ResourceRequests:
+      type: object
+      description: |
+        The container's requests, where they should be lower than the limits:
+        the role's explicit choice of QoS class Burstable. An absent field is
+        requested at its limit. A request above its limit is refused by the
+        controller with InvalidSpec, naming runtime.resources.requests.<field>.
+        The docker-host controller ignores requests: Docker has no scheduler
+        reservation, and it admits and enforces by the limits alone.
+      properties:
+        cpu: {type: string, maxLength: 32, pattern: '^[0-9]+(\.[0-9]+)?(m)?$', example: 500m}
+        memory: {type: string, maxLength: 32, pattern: '^[0-9]+(\.[0-9]+)?(Ki|Mi|Gi|Ti|k|M|G|T)?$', example: 1Gi}
+        ephemeralStorage: {type: string, maxLength: 32, pattern: '^[0-9]+(\.[0-9]+)?(Ki|Mi|Gi|Ti|k|M|G|T)?$', example: 5Gi}
 
     ToolPolicy:
       type: object

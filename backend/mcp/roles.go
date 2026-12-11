@@ -33,7 +33,8 @@ const roleSpecHint = `The spec is the role spec object, camelCase, every field o
 	`env [{name, value}], secretEnv [{name, secret}] (secret names a managed secret), ` +
 	`modelCredential (the name of a model key for the role's agent, instead of the agent's default; ` +
 	`needs agent), resources {cpu, ` +
-	`memory, ephemeralStorage}, mcpServers [{name, transport ("stdio", "http", "sse"), url, command, ` +
+	`memory, ephemeralStorage (limits), requests {cpu, memory, ephemeralStorage} (each defaults to its ` +
+	`limit; lower is Burstable)}, mcpServers [{name, transport ("stdio", "http", "sse"), url, command, ` +
 	`args}], nodeSelector, tolerations, environments ["go-1.24"] (prepared toolchains, mounted read-only ` +
 	`at /opt/env/<name>, bin on PATH; a run waits for a cluster that has them), toolPolicy {allow, deny}, plugins {marketplaces [{name, url, ` +
 	`ref}], enabled ["plugin@marketplace"], opencode ["npm-package@version" or "github:owner/repo#ref"] ` +

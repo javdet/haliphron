@@ -3,6 +3,27 @@
 All notable changes to Haliphron are recorded here. The version is the content
 of `VERSION`, and it is the tag of the published images.
 
+## Unreleased
+
+### Added
+
+- **Requests below limits for the agent pod.** A role's `resources` take
+  `requests {cpu, memory, ephemeralStorage}` beside the limits, and the role
+  form has a **Resources** section for both. A resource whose request is not
+  stated is still requested at its limit, so a role that sets none keeps the
+  Guaranteed QoS class it had; a lower request packs more runs on a node, at
+  the price that the kubelet may evict a run using more memory than it
+  requested. A request above its limit is refused at dispatch with
+  `InvalidSpec`. The AgentRun CRD gains `spec.runtime.resources.requests`,
+  and a controller older than this release drops the field, so its runs are
+  requested at their limits as before: upgrade the runtime chart to get the
+  requests. A Docker host ignores them.
+
+### Changed
+
+- **Newer agent CLIs in the agent image.** Claude Code 2.1.332 (was 2.1.274),
+  Codex 0.177.1 (was 0.154.0) and OpenCode `@opencode/cli` 2.5.1 (was 2.3.0).
+
 ## 0.7.5 — 2026-12-11
 
 ### Added

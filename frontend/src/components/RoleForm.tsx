@@ -30,7 +30,7 @@ import {
 const KNOWN = [
   'description', 'agent', 'model', 'image', 'permissionMode', 'maxTurns', 'systemPrompt', 'env',
   'secretEnv', 'mcpServers', 'toolPolicy', 'plugins', 'configFiles', 'clusterSelector', 'environments',
-  'modelCredential',
+  'modelCredential', 'resources',
 ] as const
 
 export interface RoleFormState {
@@ -54,6 +54,9 @@ export interface RoleFormState {
   modelCredential: string
   configFiles: { name: string; body: string }[]
   environments: string[]
+  /** The agent container's limits, and the requests below them. Blank is unset. */
+  limits: Quantities
+  requests: Quantities
   /**
    * Everything this build does not render, kept so it survives a save: the
    * top-level keys, and the nested ones inside the two objects the form
@@ -62,11 +65,37 @@ export interface RoleFormState {
   rest: Record<string, unknown>
   restToolPolicy: Record<string, unknown>
   restPlugins: Record<string, unknown>
+  restResources: Record<string, unknown>
+  restRequests: Record<string, unknown>
+}
+
+/** The three quantities a role sets, as typed: Kubernetes quantity strings. */
+export interface Quantities {
+  cpu: string
+  memory: string
+  ephemeralStorage: string
 }
 
 /** The sub-keys the form renders, per nested object. */
 const KNOWN_TOOL_POLICY = ['allow', 'deny']
 const KNOWN_PLUGINS = ['marketplaces', 'enabled', 'opencode', 'trustRepositorySources']
+const KNOWN_QUANTITIES = ['cpu', 'memory', 'ephemeralStorage']
+const KNOWN_RESOURCES = [...KNOWN_QUANTITIES, 'requests']
+
+function quantitiesIn(value: unknown): Quantities {
+  const v = (typeof value === 'object' && value !== null ? value : {}) as Record<string, unknown>
+  const str = (x: unknown) => (typeof x === 'string' ? x : '')
+  return { cpu: str(v.cpu), memory: str(v.memory), ephemeralStorage: str(v.ephemeralStorage) }
+}
+
+/** The quantities that are set, trimmed; blank ones are left out, not sent empty. */
+function quantitiesOut(q: Quantities): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(q)
+      .map(([k, v]) => [k, v.trim()] as const)
+      .filter(([, v]) => v !== ''),
+  )
+}
 
 function others(value: unknown, known: string[]): Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return {}
@@ -104,6 +133,10 @@ export function split(spec: RoleSpec | undefined): RoleFormState {
     rest,
     restToolPolicy: others(s.toolPolicy, KNOWN_TOOL_POLICY),
     restPlugins: others(s.plugins, KNOWN_PLUGINS),
+    limits: quantitiesIn(s.resources),
+    requests: quantitiesIn(s.resources?.requests),
+    restResources: others(s.resources, KNOWN_RESOURCES),
+    restRequests: others(s.resources?.requests, KNOWN_QUANTITIES),
   }
 }
 
@@ -168,6 +201,14 @@ export function merge(form: RoleFormState): RoleSpec {
 
   set('environments', form.environments, form.environments.length > 0)
 
+  const requests = { ...form.restRequests, ...quantitiesOut(form.requests) }
+  const resources = {
+    ...form.restResources,
+    ...quantitiesOut(form.limits),
+    ...(Object.keys(requests).length ? { requests } : {}),
+  }
+  set('resources', resources, Object.keys(resources).length > 0)
+
   const files = form.configFiles.filter((f) => f.name.trim())
   set(
     'configFiles',
@@ -195,6 +236,45 @@ function systemPromptError(prompt: string): string | undefined {
   if (bytes <= MAX_SYSTEM_PROMPT_BYTES) return undefined
   return `${bytes} bytes; the limit is ${MAX_SYSTEM_PROMPT_BYTES}`
 }
+
+/** Mirrors the patterns on api/run/v1.Resources and ResourceRequests. */
+const CPU_QUANTITY = /^([0-9]+(?:\.[0-9]+)?)(m)?$/
+const BYTES_QUANTITY = /^([0-9]+(?:\.[0-9]+)?)(Ki|Mi|Gi|Ti|k|M|G|T)?$/
+const BYTE_UNITS: Record<string, number> = {
+  '': 1, k: 1e3, M: 1e6, G: 1e9, T: 1e12, Ki: 2 ** 10, Mi: 2 ** 20, Gi: 2 ** 30, Ti: 2 ** 40,
+}
+
+/** A quantity's value in cores or bytes, or undefined when it does not parse. */
+function quantityValue(key: keyof Quantities, value: string): number | undefined {
+  const m = (key === 'cpu' ? CPU_QUANTITY : BYTES_QUANTITY).exec(value.trim())
+  if (!m) return undefined
+  const n = Number(m[1])
+  return key === 'cpu' ? (m[2] ? n / 1000 : n) : n * BYTE_UNITS[m[2] ?? '']
+}
+
+function limitError(key: keyof Quantities, value: string): string | undefined {
+  if (!value.trim() || quantityValue(key, value) !== undefined) return undefined
+  return key === 'cpu' ? 'cores, like 2 or 500m' : 'bytes, like 4Gi or 512Mi'
+}
+
+/**
+ * The controller refuses a request above its limit rather than raising the
+ * limit to match, so the form says so before the run is refused.
+ */
+function requestError(key: keyof Quantities, request: string, limit: string): string | undefined {
+  const syntax = limitError(key, request)
+  if (syntax || !request.trim()) return syntax
+  const r = quantityValue(key, request)
+  const l = quantityValue(key, limit)
+  if (r !== undefined && l !== undefined && r > l) return `above the limit ${limit.trim()}`
+  return undefined
+}
+
+const RESOURCE_FIELDS: { key: keyof Quantities; label: string; limit: string; request: string }[] = [
+  { key: 'cpu', label: 'CPU', limit: '2', request: '500m' },
+  { key: 'memory', label: 'Memory', limit: '4Gi', request: '1Gi' },
+  { key: 'ephemeralStorage', label: 'Ephemeral storage', limit: '20Gi', request: '5Gi' },
+]
 
 /**
  * Mirrors api/run/v1.AgentEnvName: the names the entrypoint sets itself, which a
@@ -476,6 +556,48 @@ export function RoleForm({
             placeholder="WebFetch, Bash(curl:*)…"
           />
         </Field>
+      </Section>
+
+      <Section title="Resources" hint="the agent container's limits and requests">
+        <div className="grid-3">
+          {RESOURCE_FIELDS.map(({ key, label, limit }) => (
+            <Field
+              key={key}
+              label={`${label} limit`}
+              error={limitError(key, form.limits[key])}
+              hint="Blank for the namespace default."
+            >
+              <input
+                value={form.limits[key]}
+                placeholder={limit}
+                onChange={(e) => set((f) => ({ limits: { ...f.limits, [key]: e.target.value } }))}
+              />
+            </Field>
+          ))}
+        </div>
+        <div className="grid-3">
+          {RESOURCE_FIELDS.map(({ key, label, request }) => (
+            <Field
+              key={key}
+              label={`${label} request`}
+              error={requestError(key, form.requests[key], form.limits[key])}
+              hint="Blank requests the limit."
+            >
+              <input
+                value={form.requests[key]}
+                placeholder={request}
+                onChange={(e) => set((f) => ({ requests: { ...f.requests, [key]: e.target.value } }))}
+              />
+            </Field>
+          ))}
+        </div>
+        <span className="hint">
+          With every request blank the pod is Guaranteed: Kubernetes reserves the full limit, and the run
+          is the last candidate for eviction under node pressure. A lower request packs more runs on a node, and the kubelet may
+          evict a run that uses more memory than it requested when the node runs short — which costs the
+          work done so far and a second bill for the model. A Docker host enforces and counts the limits
+          only.
+        </span>
       </Section>
 
       <Section title="Advanced" hint="MCP servers, variables, images and files">

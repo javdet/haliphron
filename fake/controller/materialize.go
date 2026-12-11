@@ -488,24 +488,45 @@ func (c *Controller) reportedEnvironments() *[]string {
 	return &out
 }
 
-// resourcesFor sets requests equal to limits: QoS class Guaranteed, because an
-// agent evicted halfway through costs an hour of work and a second model bill,
-// and Burstable buys nothing in return.
+// resourcesFor requests each resource at its limit unless the spec states a
+// request of its own: a spec with no requests is QoS class Guaranteed, because
+// an agent evicted halfway through costs an hour of work and a second model
+// bill. A stated request is the role's choice of Burstable. Like the real
+// controller, a request above its limit is not raised into a limit; the fake
+// leaves such a request out, where the real one refuses the spec.
 func resourcesFor(r runv1.Resources) corev1.ResourceRequirements {
-	list := corev1.ResourceList{}
-	if q, err := resource.ParseQuantity(r.CPU); err == nil && r.CPU != "" {
-		list[corev1.ResourceCPU] = q
+	var req runv1.ResourceRequests
+	if r.Requests != nil {
+		req = *r.Requests
 	}
-	if q, err := resource.ParseQuantity(r.Memory); err == nil && r.Memory != "" {
-		list[corev1.ResourceMemory] = q
+	limits, requests := corev1.ResourceList{}, corev1.ResourceList{}
+	for _, q := range []struct {
+		name           corev1.ResourceName
+		limit, request string
+	}{
+		{corev1.ResourceCPU, r.CPU, req.CPU},
+		{corev1.ResourceMemory, r.Memory, req.Memory},
+		{corev1.ResourceEphemeralStorage, r.EphemeralStorage, req.EphemeralStorage},
+	} {
+		limit, limitErr := resource.ParseQuantity(q.limit)
+		hasLimit := q.limit != "" && limitErr == nil
+		if hasLimit {
+			limits[q.name] = limit
+			requests[q.name] = limit.DeepCopy()
+		}
+		if request, err := resource.ParseQuantity(q.request); err == nil && q.request != "" &&
+			(!hasLimit || request.Cmp(limit) <= 0) {
+			requests[q.name] = request
+		}
 	}
-	if q, err := resource.ParseQuantity(r.EphemeralStorage); err == nil && r.EphemeralStorage != "" {
-		list[corev1.ResourceEphemeralStorage] = q
+	out := corev1.ResourceRequirements{}
+	if len(limits) > 0 {
+		out.Limits = limits
 	}
-	if len(list) == 0 {
-		return corev1.ResourceRequirements{}
+	if len(requests) > 0 {
+		out.Requests = requests
 	}
-	return corev1.ResourceRequirements{Limits: list, Requests: list.DeepCopy()}
+	return out
 }
 
 // hashSpec digests the spec as it arrived. Go marshals struct fields in

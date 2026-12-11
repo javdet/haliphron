@@ -477,8 +477,27 @@ export interface RoleSpec {
    * cluster's configuration; a run waits for a cluster that reports them all.
    */
   environments?: string[]
+  resources?: RoleResources
 
   [key: string]: unknown
+}
+
+/** Kubernetes quantity strings. cpu "2" or "500m", memory "4Gi". */
+export interface ResourceQuantities {
+  cpu?: string
+  memory?: string
+  ephemeralStorage?: string
+  [key: string]: unknown
+}
+
+/**
+ * The agent container's limits, and optionally lower requests. A resource
+ * whose request is not stated is requested at its limit (QoS Guaranteed); a
+ * lower request is the role's choice of Burstable. A request above its limit is
+ * refused by the controller. A Docker host enforces and counts limits only.
+ */
+export interface RoleResources extends ResourceQuantities {
+  requests?: ResourceQuantities
 }
 
 export interface Role {

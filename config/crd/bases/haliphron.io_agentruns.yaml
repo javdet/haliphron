@@ -491,10 +491,12 @@ spec:
                     type: string
                   resources:
                     description: |-
-                      Resources are container limits. The controller sets requests equal to limits,
-                      which puts the pod in the Guaranteed QoS class: an agent evicted halfway
-                      through under node pressure costs an hour of work and a second LLM bill, and
-                      Burstable buys nothing in return.
+                      Resources are container limits, and optionally lower requests. A resource
+                      whose request is not stated is requested at its limit, so a spec that states
+                      no requests at all puts the pod in the Guaranteed QoS class: an agent evicted
+                      halfway through under node pressure costs an hour of work and a second LLM
+                      bill. Stating a lower request is the role's explicit choice of Burstable —
+                      denser packing, paid for with the eviction risk.
 
                       The values are Kubernetes quantity strings, kept as strings so that this
                       package stays free of apimachinery. The controller parses them; a malformed
@@ -516,6 +518,25 @@ spec:
                         maxLength: 32
                         pattern: ^[0-9]+(\.[0-9]+)?(Ki|Mi|Gi|Ti|k|M|G|T)?$
                         type: string
+                      requests:
+                        description: |-
+                          Requests are what the scheduler reserves, where they should be less
+                          than the limits above. A request may not exceed its limit; the
+                          controller refuses the spec rather than raising the limit to match.
+                        properties:
+                          cpu:
+                            maxLength: 32
+                            pattern: ^[0-9]+(\.[0-9]+)?(m)?$
+                            type: string
+                          ephemeralStorage:
+                            maxLength: 32
+                            pattern: ^[0-9]+(\.[0-9]+)?(Ki|Mi|Gi|Ti|k|M|G|T)?$
+                            type: string
+                          memory:
+                            maxLength: 32
+                            pattern: ^[0-9]+(\.[0-9]+)?(Ki|Mi|Gi|Ti|k|M|G|T)?$
+                            type: string
+                        type: object
                     type: object
                   timeoutSeconds:
                     default: 3600
