@@ -35,11 +35,11 @@ ARG DEBIAN_FRONTEND=noninteractive
 ARG NODE_MAJOR=22
 ARG GH_VERSION=2.63.2
 ARG GLAB_VERSION=1.51.0
-ARG CLAUDE_CODE_VERSION=2.1.274
-ARG CODEX_VERSION=0.154.0
+ARG CLAUDE_CODE_VERSION=2.1.332
+ARG CODEX_VERSION=0.177.1
 # OpenCode 2.x. The 1.x line (npm opencode-ai) has a different configuration
 # shape and plugin API, and the entrypoint writes the 2.x one.
-ARG OPENCODE_VERSION=2.3.0
+ARG OPENCODE_VERSION=2.5.1
 ARG TARGETARCH
 
 # git-lfs and the two forge CLIs are here rather than installed at runtime for
