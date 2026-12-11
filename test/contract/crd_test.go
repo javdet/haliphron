@@ -104,6 +104,7 @@ func sampleRun(name string) *agentrunv1alpha1.AgentRun {
 					Env:            []runv1.EnvVar{{Name: "HALIPHRON_RUN_ID", Value: string(testRunID)}},
 					Resources: runv1.Resources{
 						CPU: "2", Memory: "4Gi", EphemeralStorage: "20Gi",
+						Requests: &runv1.ResourceRequests{CPU: "500m", Memory: "1Gi"},
 					},
 					NodeSelector: map[string]runv1.LabelValue{"workload": "agents"},
 					Tolerations: []runv1.Toleration{
@@ -145,6 +146,11 @@ func TestCRDInstallsAndAcceptsAFullSpec(t *testing.T) {
 	}
 	if got.Spec.Runtime.Resources.EphemeralStorage != "20Gi" {
 		t.Fatalf("ephemeralStorage round-trip: %q", got.Spec.Runtime.Resources.EphemeralStorage)
+	}
+	// A field the schema did not declare would be pruned in silence, and the
+	// pod would be requested at its limits again.
+	if r := got.Spec.Runtime.Resources.Requests; r == nil || r.CPU != "500m" || r.Memory != "1Gi" {
+		t.Fatalf("requests round-trip: %+v", r)
 	}
 }
 

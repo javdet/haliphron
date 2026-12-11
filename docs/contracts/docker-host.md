@@ -186,6 +186,7 @@ Kubernetes; they live as long as the attempt.
 | `imagePullSecrets` | ignored: credentials come from the host's Docker config, mounted read-only into the controller (inline `auths` only) |
 | `imagePullPolicy` | `Always` pulls (and falls back to a local copy if the registry is down), `IfNotPresent` (the default) pulls if absent, `Never` waits for the image to appear until the startup deadline |
 | `runtime.resources.ephemeralStorage` | **not enforced**; counted for admission only (§8) |
+| `runtime.resources.requests` | **ignored**, beyond refusing a request above its limit as the Kubernetes controller does: Docker has no scheduler reservation, so a host admits (§8) and enforces by the limits alone |
 | `runtime.nodeSelector`, `runtime.tolerations` | ignored: there is one node |
 
 ### 5.5 Logs

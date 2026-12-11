@@ -145,6 +145,68 @@ func TestAnUnparsableQuantityIsRefusedRatherThanDropped(t *testing.T) {
 	}
 }
 
+// TestAStatedRequestIsUsedAndTheRestAreRequestedAtTheirLimits. Lower requests
+// are the role's explicit choice of Burstable; a resource it says nothing about
+// keeps the Guaranteed default rather than being requested at nothing.
+func TestAStatedRequestIsUsedAndTheRestAreRequestedAtTheirLimits(t *testing.T) {
+	cr := testRun()
+	cr.Spec.Runtime.Resources.Requests = &runv1.ResourceRequests{CPU: "500m", Memory: "1Gi"}
+	resources := build(t, cr, 1).Containers[0].Resources
+	for name, want := range map[corev1.ResourceName][2]string{
+		corev1.ResourceCPU:              {"2", "500m"},
+		corev1.ResourceMemory:           {"4Gi", "1Gi"},
+		corev1.ResourceEphemeralStorage: {"20Gi", "20Gi"},
+	} {
+		limit, request := resources.Limits[name], resources.Requests[name]
+		if limit.Cmp(resource.MustParse(want[0])) != 0 {
+			t.Fatalf("%s limit is %s, want %s", name, limit.String(), want[0])
+		}
+		if request.Cmp(resource.MustParse(want[1])) != 0 {
+			t.Fatalf("%s request is %s, want %s", name, request.String(), want[1])
+		}
+	}
+}
+
+// TestARequestWithoutALimitIsARequestOnly. Nothing is invented for the limit:
+// the namespace's LimitRange decides it, as it does for any container.
+func TestARequestWithoutALimitIsARequestOnly(t *testing.T) {
+	got, err := Resources(runv1.Resources{Requests: &runv1.ResourceRequests{CPU: "250m"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Limits) != 0 {
+		t.Fatalf("a limit was invented: %v", got.Limits)
+	}
+	if q := got.Requests[corev1.ResourceCPU]; q.Cmp(resource.MustParse("250m")) != 0 {
+		t.Fatalf("cpu request is %s, want 250m", q.String())
+	}
+}
+
+// TestARequestAboveItsLimitIsRefusedRatherThanRaised. The API server would
+// refuse the pod, and raising the limit would grant what the role did not ask for.
+func TestARequestAboveItsLimitIsRefusedRatherThanRaised(t *testing.T) {
+	for _, tc := range []struct {
+		requests runv1.ResourceRequests
+		path     string
+	}{
+		{runv1.ResourceRequests{CPU: "2500m"}, "runtime.resources.requests.cpu"},
+		{runv1.ResourceRequests{Memory: "5Gi"}, "runtime.resources.requests.memory"},
+		{runv1.ResourceRequests{EphemeralStorage: "lots"}, "runtime.resources.requests.ephemeralStorage"},
+	} {
+		cr := testRun()
+		cr.Spec.Runtime.Resources.Requests = &tc.requests
+		_, err := (&Builder{Namespace: "agents"}).Job(cr, 1, nil)
+		var invalid *InvalidFieldError
+		if !errorAs(err, &invalid) || invalid.Path != tc.path {
+			t.Fatalf("want a refusal naming %s, got %v", tc.path, err)
+		}
+	}
+	// Equal is the Guaranteed case, stated out loud, and is not refused.
+	cr := testRun()
+	cr.Spec.Runtime.Resources.Requests = &runv1.ResourceRequests{CPU: "2000m", Memory: "4Gi"}
+	build(t, cr, 1)
+}
+
 // TestTheSecretIsAVolumeAndNotAnEnvironment. Two of its keys are file-shaped
 // and none of them is a valid variable name, so envFrom would skip every one of
 // them in silence: the pod would start with no token, no MCP configuration and

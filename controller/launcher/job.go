@@ -476,38 +476,73 @@ func tolerations(in []runv1.Toleration) []corev1.Toleration {
 	return out
 }
 
-// Resources sets requests equal to limits, which puts the pod in the Guaranteed
-// QoS class. Burstable would let the kubelet evict an agent under node pressure
-// half an hour into a run, and the cost of that is an hour of wall clock and a
-// second bill for the model — against a saving of nothing, since the pod uses
-// what it asked for.
+// Resources turns the spec's quantities into the container's requirements.
+//
+// A resource whose request is not stated is requested at its limit. A spec
+// with no requests is therefore in the Guaranteed QoS class, which is the
+// default on purpose: Burstable lets the kubelet evict an agent under node
+// pressure half an hour into a run, and the cost of that is an hour of wall
+// clock and a second bill for the model. A role that states lower requests has
+// chosen denser packing over that risk; the choice is the role's, not ours.
 //
 // An unparsable quantity is an error rather than a skipped field: silently
 // dropping a memory limit produces a run that works until the node is busy.
+// So is a request above its limit — the API server would refuse the pod, and
+// raising the limit to match would grant what the role did not ask for.
 func Resources(r runv1.Resources) (corev1.ResourceRequirements, error) {
-	list := corev1.ResourceList{}
+	var req runv1.ResourceRequests
+	if r.Requests != nil {
+		req = *r.Requests
+	}
+	limits, requests := corev1.ResourceList{}, corev1.ResourceList{}
 	for _, q := range []struct {
-		path  string
-		name  corev1.ResourceName
-		value string
+		path    string
+		name    corev1.ResourceName
+		limit   string
+		request string
 	}{
-		{"runtime.resources.cpu", corev1.ResourceCPU, r.CPU},
-		{"runtime.resources.memory", corev1.ResourceMemory, r.Memory},
-		{"runtime.resources.ephemeralStorage", corev1.ResourceEphemeralStorage, r.EphemeralStorage},
+		{"runtime.resources.cpu", corev1.ResourceCPU, r.CPU, req.CPU},
+		{"runtime.resources.memory", corev1.ResourceMemory, r.Memory, req.Memory},
+		{"runtime.resources.ephemeralStorage", corev1.ResourceEphemeralStorage, r.EphemeralStorage, req.EphemeralStorage},
 	} {
-		if q.value == "" {
-			continue
+		requestPath := strings.Replace(q.path, "resources.", "resources.requests.", 1)
+		var limit, request *resource.Quantity
+		if q.limit != "" {
+			parsed, err := resource.ParseQuantity(q.limit)
+			if err != nil {
+				return corev1.ResourceRequirements{}, &InvalidFieldError{Path: q.path, Value: q.limit, Err: err}
+			}
+			limit = &parsed
 		}
-		parsed, err := resource.ParseQuantity(q.value)
-		if err != nil {
-			return corev1.ResourceRequirements{}, &InvalidFieldError{Path: q.path, Value: q.value, Err: err}
+		if q.request != "" {
+			parsed, err := resource.ParseQuantity(q.request)
+			if err != nil {
+				return corev1.ResourceRequirements{}, &InvalidFieldError{Path: requestPath, Value: q.request, Err: err}
+			}
+			request = &parsed
 		}
-		list[q.name] = parsed
+		if limit != nil && request != nil && request.Cmp(*limit) > 0 {
+			return corev1.ResourceRequirements{}, &InvalidFieldError{Path: requestPath, Value: q.request,
+				Reason: fmt.Sprintf("exceeds its limit %s", q.limit)}
+		}
+		if limit != nil {
+			limits[q.name] = *limit
+			if request == nil {
+				request = limit
+			}
+		}
+		if request != nil {
+			requests[q.name] = request.DeepCopy()
+		}
 	}
-	if len(list) == 0 {
-		return corev1.ResourceRequirements{}, nil
+	out := corev1.ResourceRequirements{}
+	if len(limits) > 0 {
+		out.Limits = limits
 	}
-	return corev1.ResourceRequirements{Limits: list, Requests: list.DeepCopy()}, nil
+	if len(requests) > 0 {
+		out.Requests = requests
+	}
+	return out, nil
 }
 
 // InvalidFieldError names the spec path at fault, because that path is what
@@ -516,9 +551,15 @@ type InvalidFieldError struct {
 	Path  string
 	Value string
 	Err   error
+	// Reason replaces the "not a valid quantity" wording for a value that
+	// parses but is refused all the same.
+	Reason string
 }
 
 func (e *InvalidFieldError) Error() string {
+	if e.Reason != "" {
+		return fmt.Sprintf("%s=%q %s", e.Path, e.Value, e.Reason)
+	}
 	return fmt.Sprintf("%s=%q is not a valid quantity: %v", e.Path, e.Value, e.Err)
 }
 

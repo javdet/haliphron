@@ -275,16 +275,28 @@ never has to name it. A deny of the server or one of its tools still wins.
 
 ## `resources`
 
-Container limits. The controller sets requests equal to limits, which places
-the pod in the Guaranteed QoS class.
+Container limits, and optionally lower requests. A resource whose request is
+not stated is requested at its limit, so a role that states no `requests` places
+the pod in the Guaranteed QoS class. A lower request is the role's choice of
+Burstable: more runs fit on a node, and the kubelet may evict a run that uses
+more memory than it requested when the node runs short.
 
 | Field | Type | Pattern |
 |---|---|---|
 | `cpu` | string | `^[0-9]+(\.[0-9]+)?(m)?$` |
 | `memory` | string | `^[0-9]+(\.[0-9]+)?(Ki\|Mi\|Gi\|Ti\|k\|M\|G\|T)?$` |
 | `ephemeralStorage` | string | same as `memory` |
+| `requests` | object | `cpu`, `memory`, `ephemeralStorage`, with the patterns above |
 
-Each is at most 32 characters. A malformed quantity is refused, not dropped.
+Each quantity is at most 32 characters. A malformed quantity is refused, not
+dropped, and so is a request above its limit; the run fails dispatch with
+`InvalidSpec` naming the field, for example `runtime.resources.requests.memory`.
+A request with no limit beside it is sent as a request only, and the
+namespace's LimitRange supplies the limit. A Docker host ignores `requests`.
+
+```json
+"resources": {"cpu": "4", "memory": "8Gi", "requests": {"cpu": "500m", "memory": "2Gi"}}
+```
 
 A pod with no `ephemeralStorage` limit is bounded only by the namespace's
 [LimitRange](helm-values.md#limit-range).

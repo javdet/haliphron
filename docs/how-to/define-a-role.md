@@ -213,8 +213,19 @@ A run whose role matches no `Active` cluster stays `Queued`.
 -d '{"resources": {"cpu": "4", "memory": "8Gi", "ephemeralStorage": "40Gi"}}'
 ```
 
-Requests are set equal to limits, which puts the pod in the Guaranteed QoS
-class.
+The values are limits. Each resource is also requested at its limit unless the
+role says otherwise, which makes the pod Guaranteed: Kubernetes reserves the
+whole limit on a node, and the agent is the last candidate for eviction under
+node pressure. A role whose runs mostly wait on the model can request less and
+pack more runs on a node:
+
+```sh
+-d '{"resources": {"cpu": "4", "memory": "8Gi", "requests": {"cpu": "500m", "memory": "2Gi"}}}'
+```
+
+The price is eviction: a node short of memory may evict a run using more than
+it requested, and the run's work and model spend are lost. A request above its
+limit is refused when the run is dispatched. A Docker host ignores requests.
 
 Set `ephemeralStorage` for roles that clone large repositories or install
 dependencies. Without it the pod is bounded only by the namespace's
