@@ -156,6 +156,8 @@ func toolDefinitions(c Caller, tasks bool) []tool {
 	// Configuring roles is for an operator's own agent connecting from
 	// outside, never for an agent this platform started: see roles.go.
 	tools = append(tools, roleToolDefinitions(c)...)
+	// Schedules likewise: see schedules.go.
+	tools = append(tools, scheduleToolDefinitions(c)...)
 	return append(tools, tool{
 		Name:        "list_clusters",
 		Title:       "List clusters",
@@ -230,6 +232,14 @@ func (s *Server) call(r *http.Request, c Caller, raw json.RawMessage) (any, *rpc
 		return s.deleteRole(r, c, args)
 	case "inspect_marketplace":
 		return s.inspectMarketplace(r, c, args)
+	case "list_schedules":
+		return s.listSchedules(r, c)
+	case "put_schedule":
+		return s.putSchedule(r, c, args)
+	case "delete_schedule":
+		return s.deleteSchedule(r, c, args)
+	case "run_schedule":
+		return s.runSchedule(r, c, args)
 	case "set_lock":
 		return s.setLock(r, c, args)
 	case "unset_lock":

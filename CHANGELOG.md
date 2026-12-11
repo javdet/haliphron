@@ -20,6 +20,12 @@ of `VERSION`, and it is the tag of the published images.
   (migration `0029`). See `docs/how-to/connect-a-telegram-bot.md`.
 - **`allowed_chats` on every chat integration.** Empty, the default, keeps
   Mattermost and Slack answering in every channel the bot is in.
+- **Schedules over MCP.** An operator's own agent can now set up recurring
+  work without the UI: `list_schedules`, `put_schedule` (create, or replace by
+  name), `delete_schedule` and `run_schedule` (run now) are the REST schedule
+  endpoints as MCP tools, with the same scopes, validation and role limits. An
+  agent that Haliphron started is never offered them. See
+  `docs/reference/mcp-tools.md#schedules`.
 - **A marketplace pinned to a commit.** A role's marketplace `ref` may now be
   a full commit SHA as well as a branch or a tag. The pod fetches exactly that
   commit and checks it before registering the catalogue, so a moved branch or

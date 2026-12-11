@@ -272,6 +272,98 @@ manifest has them), and, when set, `ref`, `name`, `description`,
 `manifest_path` and `problem`. A marketplace that cannot be read is not a
 refusal: `found` is `false` and `problem` says why.
 
+## Schedules
+
+Four tools let an operator's own agent set up recurring work without the UI:
+"every night, check the dependencies of widgets". They are the
+[REST schedule endpoints](rest-api.md#schedules) under other names, with the
+same scopes and the same validation: a schedule saved here and one saved from
+the UI are admitted by the same rules, and its fires are the same fires.
+
+A schedule is named by its `name`, which is unique, not by its `id`.
+
+**Never offered to a per-run token**, whatever scopes it carries. `tools/list`
+omits them for an agent inside a pod, and a call from one is refused. A
+schedule outlives the run that would have created it and spends on its own for
+as long as nobody notices, which is what a prompt injection would ask an agent
+for.
+
+| Tool | Scope |
+|---|---|
+| `list_schedules` | `runs:read` |
+| `put_schedule` | `runs:write` |
+| `delete_schedule` | `runs:write` |
+| `run_schedule` | `runs:write` |
+
+A token [limited to roles](rest-api.md#role-limits) reaches only the schedules
+whose template names one of its roles. Another schedule is `no schedule named
+"<name>"`, and its name cannot be taken. A refusal is a tool result with
+`isError` set, and starts with the field it concerns, such as `cron: ...` or
+`run.role: ...`.
+
+### `list_schedules`
+
+Every schedule the token reaches, by name. Takes no arguments.
+
+The structured content is `{"schedules": [ ... ]}`, each the
+[schedule object](rest-api.md#the-schedule-object) of the REST API, template
+included. The text block has one line per schedule: its name, cron expression
+and timezone, `enabled` or `disabled`, the concurrency policy, the template's
+role, the next fire and what the last one did, and the description on the line
+below. With no schedules it is `(none)`.
+
+### `put_schedule`
+
+Creates a schedule, or replaces the one with this name whole.
+
+| Argument | Type | Required | Default | Notes |
+|---|---|---|---|---|
+| `name` | string | yes | — | lower-case letters, digits, `-`, `_` and `.`, starting and ending with a letter or digit |
+| `description` | string | no | empty | at most 1024 bytes |
+| `cron` | string | yes | — | five fields, or `@hourly`, `@daily`, `@weekly`, `@monthly`, `@yearly` |
+| `timezone` | string | no | `UTC` | an IANA name such as `Europe/Berlin` |
+| `enabled` | boolean | no | `true` | |
+| `concurrency_policy` | string | no | `Forbid` | `Allow`, `Forbid` or `Replace` |
+| `starting_deadline_seconds` | integer | no | none | positive |
+| `run` | object | yes | — | the template: the fields of [`POST /api/v1/runs`](rest-api.md#post-apiv1runs) except `async` and `wait_seconds` |
+
+Nothing is merged: an argument left out takes its default, not the value the
+schedule had. To edit, read the schedule with `list_schedules`, change it, and
+send it back. The next fire is kept when `cron`, `timezone` and `enabled` are
+unchanged, and computed again from now otherwise. A `run` passed as a string
+that holds a JSON object is accepted as that object. The template is checked
+by the rules a run is admitted by when the schedule is saved, so a role that
+does not exist is refused now and not at the first fire.
+
+The answer is the saved schedule object. The text starts with `schedule
+created` or `schedule replaced`. `created_by` and `updated_by` are the token's
+`subject`, or `token:<name>`.
+
+### `delete_schedule`
+
+| Argument | Type | Required |
+|---|---|---|
+| `name` | string | yes |
+
+The runs it started are kept, with `schedule_id` cleared. To pause a schedule
+instead, `put_schedule` it with `enabled` false. The answer is
+`{"name": "...", "id": "...", "deleted": true}`.
+
+### `run_schedule`
+
+Admits the schedule's template now, once, as `POST /api/v1/schedules/{id}/run`
+does: it ignores the concurrency policy, works on a disabled schedule, and
+leaves the next fire alone. The run is attributed to the caller, with
+`created_via` `mcp`, and has `schedule_id` set.
+
+| Argument | Type | Required | Notes |
+|---|---|---|---|
+| `name` | string | yes | |
+| `idempotency_key` | string | no | a retry with the same key answers with the first run |
+
+The answer is a run object, as `run_agent` returns. Follow it with
+`get_run_result`.
+
 ## Resource locks
 
 Four tools let agents that change shared infrastructure (a load balancer, a
@@ -619,10 +711,12 @@ gives its token none.
 
 The maximum depth is 8.
 
-Such a caller does not see `list_clusters` or any of the
-[role configuration](#role-configuration) tools, and does see the four lock
+Such a caller does not see `list_clusters`, any of the
+[role configuration](#role-configuration) tools or any of the
+[schedule](#schedules) tools, and does see the four lock
 tools (`set_lock`, `unset_lock`, `list_locks` and `schedule_agent`) and the
 four [note](#run-notes) tools (`put_note`, `get_note`, `list_notes` and
-`delete_note`). An operator's token sees `list_locks` and `get_role` (with
-`runs:read`), `put_role`, `delete_role` and `inspect_marketplace` (with
-`admin`), and `list_clusters`. It cannot hold a lock, defer work or have notes.
+`delete_note`). An operator's token sees `list_locks`, `get_role` and
+`list_schedules` (with `runs:read`), `put_schedule`, `delete_schedule` and
+`run_schedule` (with `runs:write`), `put_role`, `delete_role` and
+`inspect_marketplace` (with `admin`), and `list_clusters`. It cannot hold a lock, defer work or have notes.
