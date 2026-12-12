@@ -1,6 +1,6 @@
 // Package callback is the endpoint agent containers talk to: POST /completion,
-// /phase and /artifacts, and GET /inputs, authenticated with the per-run
-// callback token. The handlers are controller/callback's, with the row in
+// /phase and /artifacts, and GET /inputs — and for a run with a session, GET
+// /messages and POST /turns — authenticated with the per-run callback token. The handlers are controller/callback's, with the row in
 // place of the AgentRun and its Secret: the status codes, the size limits, the
 // key allow-lists and the order of obligations are the same, because the image
 // on the other end is the same. GET /inputs serves only a key the row's own
@@ -47,12 +47,29 @@ type InputSource interface {
 	OpenInput(id runv1.ULID, key string) (*os.File, int64, error)
 }
 
+// MessageReader is where a session's messages are read back from: the spool.
+type MessageReader interface {
+	Messages(id runv1.ULID, after int64, limit int) ([]runv1.SessionMessage, error)
+}
+
+// TurnSink takes a session's finished turns, durably, before the container
+// is answered.
+type TurnSink interface {
+	Turn(t spool.SpooledTurn) (existed bool, err error)
+}
+
 // Server receives the agents' reports.
 type Server struct {
 	Store *state.Store
 	Sink  Sink
 	// Inputs serves GET /inputs; nil answers 503.
-	Inputs         InputSource
+	Inputs InputSource
+	// Messages and Turns serve a session's two paths; nil answers 503.
+	Messages MessageReader
+	Turns    TurnSink
+	// PollInterval is how often a waiting messages poll looks again; zero
+	// means session.DefaultPollInterval.
+	PollInterval   time.Duration
 	Addr           string
 	Base           string
 	MaxBytesPerRun int64
@@ -87,6 +104,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST "+s.path(runv1.CallbackPathPhase), s.handlePhase)
 	mux.HandleFunc("POST "+s.path(runv1.CallbackPathArtifacts), s.handleArtifact)
 	mux.HandleFunc("GET "+s.path(runv1.CallbackPathInputs), s.handleInput)
+	mux.HandleFunc("GET "+s.path(runv1.CallbackPathMessages), s.handleMessages)
+	mux.HandleFunc("POST "+s.path(runv1.CallbackPathTurns), s.handleTurn)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	return mux
 }

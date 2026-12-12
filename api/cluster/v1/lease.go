@@ -53,13 +53,13 @@ const (
 
 // ControllerFeatures is what this build of the Kubernetes controller carries
 // out.
-var ControllerFeatures = []Feature{FeatureExtraRepos, FeatureEnvironments}
+var ControllerFeatures = []Feature{FeatureExtraRepos, FeatureEnvironments, FeatureSessions}
 
 // DockerHostFeatures is what this build of the Docker host controller carries
 // out. A list of its own, because the two runtimes no longer carry out the same
 // set: a Docker host mounts no environments, and declaring the feature would
 // hand it runs it can only refuse.
-var DockerHostFeatures = []Feature{FeatureExtraRepos}
+var DockerHostFeatures = []Feature{FeatureExtraRepos, FeatureSessions}
 
 // HasFeature reports whether a poll declared f.
 func (r LeaseRequest) HasFeature(f Feature) bool {

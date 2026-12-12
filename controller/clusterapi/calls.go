@@ -15,7 +15,7 @@ import (
 	runv1 "github.com/automagicops/haliphron/api/run/v1"
 )
 
-// The nine endpoints. Each returns either a decoded response or an error that
+// The eleven endpoints. Each returns either a decoded response or an error that
 // carries an Action; no method interprets a status code on the caller's behalf,
 // with the single exception of the 204 on /leases, which is not a failure at
 // all and is reported as a nil response.
@@ -343,4 +343,52 @@ func (c *Client) LeaseInput(ctx context.Context, runID runv1.ULID, epoch int64, 
 		SizeBytes:  resp.ContentLength,
 		SHA256:     resp.Header.Get(clusterv1.HeaderArtifactSHA256),
 	}, nil
+}
+
+// LeaseMessages reads a session's messages above after: the call a controller
+// makes when a messages command names a seq it does not hold yet (Cluster API
+// §10a). At most runv1.MaxMessagesPerFetch come back, in seq order, and the
+// backend marks them delivered.
+//
+// It is fenced like the ack: a stale epoch comes back as a Problem whose
+// action is abandon, and this function interprets that no more than any other
+// answer. Nothing about a message is logged, not even its size: it is what a
+// person wrote to an agent.
+func (c *Client) LeaseMessages(ctx context.Context, runID runv1.ULID, epoch, after int64) (*clusterv1.LeaseMessagesResponse, error) {
+	auth, err := c.authed()
+	if err != nil {
+		return nil, err
+	}
+	q := url.Values{
+		clusterv1.QueryEpoch: {strconv.FormatInt(epoch, 10)},
+		runv1.QueryAfter:     {strconv.FormatInt(after, 10)},
+	}
+	path := "/leases/" + url.PathEscape(string(runID)) + "/messages?" + q.Encode()
+	var out clusterv1.LeaseMessagesResponse
+	if _, err := c.doMethod(ctx, http.MethodGet, "leases/messages", path, auth, nil, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// IngestTurn forwards one finished turn of a session, as the pod posted it.
+// Idempotent on the far side, so the caller repeats it until it gets an
+// answer other than a retry. The reply is the agent's words to a person and
+// is never logged; the turn's number and outcome are.
+func (c *Client) IngestTurn(ctx context.Context, req clusterv1.TurnIngestRequest) (*clusterv1.TurnIngestResponse, error) {
+	auth, err := c.authed()
+	if err != nil {
+		return nil, err
+	}
+	if req.ClusterID == "" {
+		req.ClusterID = c.signer.ClusterID()
+	}
+	var out clusterv1.TurnIngestResponse
+	if _, err := c.do(ctx, "ingest/turns", "/ingest/turns", auth, req, &out); err != nil {
+		return nil, err
+	}
+	c.log.Info("turn forwarded",
+		"runID", req.RunID, "epoch", req.Epoch, "attempt", req.Attempt,
+		"turn", req.Turn.Turn, "duplicate", out.Duplicate)
+	return &out, nil
 }

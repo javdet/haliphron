@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"slices"
 	"sort"
 	"strconv"
 	"time"
@@ -54,17 +53,6 @@ const annotationSessionCloseRequestedAt = agentrunv1alpha1.GroupName + "/session
 // unanswered, so two rounds is the most a correct backend needs; the bound is
 // what keeps a backend that answers the same page forever from wedging Sync.
 const maxFetchRounds = 8
-
-// features is what this fake declares on every poll: the Kubernetes
-// controller's, plus sessions, which this fake carries out and the shipping
-// list does not declare yet.
-func features() []clusterv1.Feature {
-	out := slices.Clone(clusterv1.ControllerFeatures)
-	if !slices.Contains(out, clusterv1.FeatureSessions) {
-		out = append(out, clusterv1.FeatureSessions)
-	}
-	return out
-}
 
 // sessionEnv is the session's three variables, all or none: the first being
 // present is what makes the run a session to the pod.

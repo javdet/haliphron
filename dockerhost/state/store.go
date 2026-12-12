@@ -61,6 +61,10 @@ var migrations = []string{
 		ref           TEXT PRIMARY KEY,
 		last_used_at  TEXT NOT NULL
 	)`,
+	// A session's close request, the session-close-requested-at annotation
+	// of an AgentRun (Cluster API §10a). A column rather than a field of the
+	// status JSON because it is a command, and commands are column writes.
+	`ALTER TABLE runs ADD COLUMN session_close_requested_at TEXT`,
 }
 
 // Open opens or creates the store at path, in a directory it makes private.
@@ -157,7 +161,7 @@ func (s *Store) migrate(ctx context.Context) error {
 
 const columns = `run_id, epoch, lease_attempt, spec, spec_raw_sha256, status, leased_at, acked_at,
 	cancel_requested_at, cancel_grace_seconds, cancel_reason, abandoned_at, callback_token,
-	materials, version, created_at, terminal_at`
+	materials, version, created_at, terminal_at, session_close_requested_at`
 
 // Insert writes a new row. It fails with ErrExists when the run already has
 // one, whatever its epoch: the caller decides what an existing row means.
@@ -174,7 +178,7 @@ func (s *Store) Insert(ctx context.Context, r Run) (Run, error) {
 	if err != nil {
 		return Run{}, err
 	}
-	_, err = s.db.ExecContext(ctx, `INSERT INTO runs (`+columns+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, vals...)
+	_, err = s.db.ExecContext(ctx, `INSERT INTO runs (`+columns+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, vals...)
 	if err != nil {
 		if isConstraint(err) {
 			return Run{}, ErrExists
@@ -234,7 +238,8 @@ func (s *Store) Update(ctx context.Context, r Run) (Run, error) {
 	res, err := s.db.ExecContext(ctx, `UPDATE runs SET
 		epoch = ?, lease_attempt = ?, spec = ?, spec_raw_sha256 = ?, status = ?, leased_at = ?, acked_at = ?,
 		cancel_requested_at = ?, cancel_grace_seconds = ?, cancel_reason = ?, abandoned_at = ?,
-		callback_token = ?, materials = ?, version = ?, created_at = ?, terminal_at = ?
+		callback_token = ?, materials = ?, version = ?, created_at = ?, terminal_at = ?,
+		session_close_requested_at = ?
 		WHERE run_id = ? AND version = ?`,
 		append(vals[1:], vals[0], expected)...)
 	if err != nil {
@@ -327,11 +332,12 @@ func scan(row scanner) (Run, error) {
 		r                                      Run
 		runID, spec, status, materials, leased string
 		acked, cancelAt, abandoned, terminal   sql.NullString
+		sessionClose                           sql.NullString
 		created                                string
 	)
 	if err := row.Scan(&runID, &r.Epoch, &r.LeaseAttempt, &spec, &r.SpecRawSHA256, &status, &leased, &acked,
 		&cancelAt, &r.CancelGraceSeconds, &r.CancelReason, &abandoned, &r.CallbackToken,
-		&materials, &r.Version, &created, &terminal); err != nil {
+		&materials, &r.Version, &created, &terminal, &sessionClose); err != nil {
 		return Run{}, err
 	}
 	r.RunID = runv1.ULID(runID)
@@ -355,6 +361,7 @@ func scan(row scanner) (Run, error) {
 	r.CancelRequestedAt = parseNull(cancelAt)
 	r.AbandonedAt = parseNull(abandoned)
 	r.TerminalAt = parseNull(terminal)
+	r.SessionCloseRequestedAt = parseNull(sessionClose)
 	return r, nil
 }
 
@@ -379,6 +386,7 @@ func encode(r Run) ([]any, error) {
 		formatTime(r.LeasedAt), nullTime(r.AckedAt), nullTime(r.CancelRequestedAt),
 		r.CancelGraceSeconds, r.CancelReason, nullTime(r.AbandonedAt), r.CallbackToken,
 		string(materials), r.Version, formatTime(r.CreatedAt), nullTime(r.TerminalAt),
+		nullTime(r.SessionCloseRequestedAt),
 	}, nil
 }
 

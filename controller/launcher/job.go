@@ -121,7 +121,7 @@ func (b Builder) Job(cr *agentrunv1alpha1.AgentRun, attempt int32, completedPhas
 	labels := kmeta.Labels(cr.Spec.RunID, cr.Spec.LeaseEpoch, attempt, b.ClusterID, spec.Agent)
 
 	backoffLimit := int32(0)
-	activeDeadline := int64(spec.Runtime.TimeoutSeconds) + b.deadlineSlack()
+	activeDeadline := DeadlineSeconds(spec, b.deadlineSlack())
 	grace := b.grace()
 	automount := false
 	runAsNonRoot, readOnlyRoot, allowEscalation := true, true, false
@@ -217,6 +217,27 @@ func (b Builder) deadlineSlack() int64 {
 	return DefaultDeadlineSlackSeconds
 }
 
+// DeadlineSeconds is the backstop on a run's pod: its timeout plus the slack
+// for the clone and the upload, and for a run with a session its whole
+// lifetime on top (CRD contract §11, agent runtime contract §14a). The
+// lifetime is counted from the start of turn 1 and a turn under way when it
+// passes finishes within its own timeout, so the last turn can start just
+// before maxLifetimeSeconds and still needs timeoutSeconds and the slack.
+// Exported for the Docker host controller, which stops its container on the
+// same figure.
+func DeadlineSeconds(spec runv1.RenderedRunSpec, slack int64) int64 {
+	return int64(spec.Runtime.TimeoutSeconds) + slack + SessionSeconds(spec)
+}
+
+// SessionSeconds is how much longer than its timeout a run's pod may live:
+// the session's lifetime, or nothing for a one-shot run.
+func SessionSeconds(spec runv1.RenderedRunSpec) int64 {
+	if spec.Session == nil {
+		return 0
+	}
+	return int64(spec.Session.MaxLifetimeSeconds)
+}
+
 // env is the non-secret half of the runtime contract, plus the one variable
 // that is neither secret nor a literal.
 //
@@ -286,6 +307,14 @@ func (b Builder) env(cr *agentrunv1alpha1.AgentRun, attempt int32, completedPhas
 		if extras := ExtraReposEnv(spec); extras != "" {
 			vals[runv1.EnvExtraRepos] = extras
 		}
+	}
+	// All three or none: the first being present is what makes the run a
+	// session to the pod (agent runtime contract §14a), and one without the
+	// others is the pod's exit 30.
+	if sess := spec.Session; sess != nil {
+		vals[runv1.EnvSessionIdleSeconds] = strconv.Itoa(int(sess.IdleTimeoutSeconds))
+		vals[runv1.EnvSessionMaxSeconds] = strconv.Itoa(int(sess.MaxLifetimeSeconds))
+		vals[runv1.EnvSessionMaxTurns] = strconv.Itoa(int(sess.MaxTurns))
 	}
 	// The names, in the role's order: that order is the order of the agent's
 	// PATH. The mounts themselves are environmentVolumes'.

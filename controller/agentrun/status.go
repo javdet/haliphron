@@ -124,6 +124,7 @@ func observationFor(cr *agentrunv1alpha1.AgentRun, now time.Time) clusterv1.RunO
 		ExitCode:     cr.Status.ExitCode,
 		FailureClass: cr.Status.FailureClass,
 		ObservedAt:   ptr(now.UTC()),
+		Session:      SessionObservation(cr),
 	}
 	if obs.Attempt < 1 {
 		obs.Attempt = 1
@@ -158,6 +159,12 @@ func reportSettled(cr *agentrunv1alpha1.AgentRun) bool {
 	// for.
 	if c := meta.FindStatusCondition(cr.Status.Conditions,
 		agentrunv1alpha1.ConditionArtifactsRelayed); c != nil && c.Status != metav1.ConditionTrue {
+		return false
+	}
+	// A session's turns likewise: each one is the agent's answer to a person,
+	// spooled here until the backend has it, and collecting the CR finalises
+	// the run and drops the spool.
+	if st := cr.Status.Session; st != nil && st.ForwardedTurn < st.Turn {
 		return false
 	}
 	if meta.IsStatusConditionTrue(cr.Status.Conditions, agentrunv1alpha1.ConditionResultReported) {

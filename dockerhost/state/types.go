@@ -42,6 +42,9 @@ type Run struct {
 	CancelGraceSeconds int32
 	CancelReason       string
 	AbandonedAt        *time.Time
+	// SessionCloseRequestedAt is a closeSession command, recorded: the
+	// container's next messages poll is answered with close: true.
+	SessionCloseRequestedAt *time.Time
 
 	// CallbackToken is minted here and is what stops one agent container
 	// posting a completion for another run.
@@ -113,6 +116,21 @@ type Status struct {
 	ArtifactsRelayed *bool `json:"artifactsRelayed,omitempty"`
 
 	Reported Reported `json:"reported"`
+
+	// Session is a session's bookkeeping, for a run with spec.session; the
+	// messages and the turns themselves are on the spool.
+	Session *SessionStatus `json:"session,omitempty"`
+}
+
+// SessionStatus is AgentRunStatus.session (CRD contract §7): fetchedSeq, the
+// highest of the person's messages on the spool; turn, the highest turn the
+// container has posted; forwardedTurn, the highest the backend has accepted;
+// state, the container's last word.
+type SessionStatus struct {
+	State         runv1.SessionState `json:"state,omitempty"`
+	FetchedSeq    int64              `json:"fetchedSeq,omitempty"`
+	Turn          int32              `json:"turn,omitempty"`
+	ForwardedTurn int32              `json:"forwardedTurn,omitempty"`
 }
 
 // Stop reasons.
@@ -163,6 +181,9 @@ func (r *Run) IsCancelRequested() bool { return r.CancelRequestedAt != nil }
 
 // IsAbandoned reports whether the run was taken away from this host.
 func (r *Run) IsAbandoned() bool { return r.AbandonedAt != nil }
+
+// IsSessionCloseRequested reports whether a closeSession command was recorded.
+func (r *Run) IsSessionCloseRequested() bool { return r.SessionCloseRequestedAt != nil }
 
 // CurrentAttempt is the attempt the controller is working on.
 func (r *Run) CurrentAttempt() int32 {

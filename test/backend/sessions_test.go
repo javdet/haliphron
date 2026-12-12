@@ -301,7 +301,7 @@ func TestMessagesNobodyWillAnswerAreMarkedAndRefused(t *testing.T) {
 	p.Phase(id, lease.Epoch, 1, runv1.PhaseRunning)
 	if _, problem := p.Complete(id, lease.Epoch, 1, runv1.CompletionReport{
 		RunID: id, Attempt: 1, Status: runv1.CompletionSuccess, ExitCode: 0,
-		Reason: string(runv1.SessionEndIdle),
+		Reason:  string(runv1.SessionEndIdle),
 		Session: &runv1.SessionSummary{Turns: 1, EndReason: runv1.SessionEndIdle},
 	}); problem != nil {
 		t.Fatalf("complete: %+v", problem)

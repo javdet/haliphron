@@ -41,7 +41,19 @@ const (
 	// being gone: a controller that crashes in between must not come back and
 	// report on a run that now belongs elsewhere.
 	AnnotationAbandoned = agentrunv1alpha1.GroupName + "/abandoned-at"
+	// AnnotationSessionCloseRequested means the person asked the session to
+	// take no more turns (Cluster API §10a). The pod's next messages poll is
+	// answered with close: true, and the pod ends its session once a turn
+	// under way is done.
+	AnnotationSessionCloseRequested = agentrunv1alpha1.GroupName + "/session-close-requested-at"
 )
+
+// IsSessionCloseRequested reports whether a closeSession command has been
+// recorded.
+func IsSessionCloseRequested(cr *agentrunv1alpha1.AgentRun) bool {
+	_, ok := cr.Annotations[AnnotationSessionCloseRequested]
+	return ok
+}
 
 // IsCancelRequested reports whether a cancel command has been recorded.
 func IsCancelRequested(cr *agentrunv1alpha1.AgentRun) bool {
@@ -106,7 +118,19 @@ func Record(ctx context.Context, c client.Client, cr *agentrunv1alpha1.AgentRun,
 			return nil
 		}
 		annotations[AnnotationAbandoned] = now.UTC().Format(time.RFC3339)
+	case clusterv1.CommandCloseSession:
+		// A run without a session, or one already past it, ignores it: the
+		// contract's words, and the reason is that the annotation would mean
+		// nothing to a pod that never polls.
+		if cr.Spec.Session == nil || IsSessionCloseRequested(cr) || IsAbandoned(cr) ||
+			cr.Status.Phase.IsTerminal() {
+			return nil
+		}
+		annotations[AnnotationSessionCloseRequested] = now.UTC().Format(time.RFC3339)
 	default:
+		// CommandMessages is not recorded: it is carried out, by Apply, and
+		// its record is status.session.fetchedSeq.
+		//
 		// An unknown command type is a no-op and a log line, never a failure:
 		// the control plane may be newer than the controller, and a new command
 		// must not take down every older controller in the fleet.

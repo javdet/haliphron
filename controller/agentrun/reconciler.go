@@ -53,6 +53,12 @@ type InputForgetter interface {
 	ForgetInputs(runID runv1.ULID) error
 }
 
+// SessionForgetter drops a session's messages and unforwarded turns. Called
+// when the AgentRun is finalised, for InputForgetter's reason.
+type SessionForgetter interface {
+	ForgetSession(runID runv1.ULID) error
+}
+
 // BundleRefresher mints a fresh presigned bundle for a lease this cluster still
 // holds.
 type BundleRefresher interface {
@@ -71,6 +77,9 @@ type Reconciler struct {
 	Bundles   BundleRefresher
 	// Inputs is optional; nil means this controller keeps no inputs.
 	Inputs InputForgetter
+	// Sessions is optional; nil means this controller keeps no session
+	// traffic.
+	Sessions SessionForgetter
 
 	// StartupDeadline is how long a pod may fail to start before the attempt is
 	// called a failure. Without it a nonexistent image waits forever, because
@@ -103,6 +112,7 @@ type Config struct {
 	Notifier        Notifier
 	Bundles         BundleRefresher
 	Inputs          InputForgetter
+	Sessions        SessionForgetter
 	StartupDeadline time.Duration
 	BundleSlack     time.Duration
 	HardTTL         time.Duration
@@ -145,6 +155,7 @@ func New(cfg Config) (*Reconciler, error) {
 		Notifier:        cfg.Notifier,
 		Bundles:         cfg.Bundles,
 		Inputs:          cfg.Inputs,
+		Sessions:        cfg.Sessions,
 		StartupDeadline: cfg.StartupDeadline,
 		BundleSlack:     cfg.BundleSlack,
 		HardTTL:         cfg.HardTTL,

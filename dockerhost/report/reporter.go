@@ -37,6 +37,7 @@ type API interface {
 	IngestStatus(ctx context.Context, req clusterv1.StatusIngestRequest) (*clusterv1.StatusIngestResponse, error)
 	IngestCompletion(ctx context.Context, req clusterv1.CompletionIngestRequest) (*clusterv1.CompletionIngestResponse, error)
 	IngestArtifact(ctx context.Context, req clusterv1.ArtifactIngestRequest, body io.Reader) (*clusterv1.ArtifactIngestResponse, error)
+	IngestTurn(ctx context.Context, req clusterv1.TurnIngestRequest) (*clusterv1.TurnIngestResponse, error)
 }
 
 // Host is what the heartbeat says about the machine.
@@ -49,13 +50,16 @@ type Host interface {
 
 // Reporter is the two loops and their shared state.
 type Reporter struct {
-	API       API
-	Store     *state.Store
-	Queue     *ctrlreport.Queue
-	Timings   *config.Timings
-	Spool     *spool.Spool
-	Host      Host
-	Kicker    lease.Kicker
+	API     API
+	Store   *state.Store
+	Queue   *ctrlreport.Queue
+	Timings *config.Timings
+	Spool   *spool.Spool
+	Host    Host
+	Kicker  lease.Kicker
+	// Messages fetches a session's messages on a messages command. Nil
+	// ignores such commands.
+	Messages  lease.MessageFetcher
 	ClusterID runv1.ULID
 	Capacity  int32
 	Version   string
@@ -197,11 +201,16 @@ func (r *Reporter) Start(ctx context.Context) error {
 	}
 }
 
-// Flush delivers artifacts, then completions, then observations: a report
-// never arrives ahead of the objects it names.
+// Flush delivers artifacts, then a session's turns, then completions, then
+// observations: a report never arrives ahead of the objects it names.
 func (r *Reporter) Flush(ctx context.Context) error {
 	r.init()
 	if err := r.flushArtifacts(ctx); err != nil {
+		return err
+	}
+	// A session's turns before its completion, for controller/report's
+	// reason: the backend gives up on unanswered messages as the run ends.
+	if err := r.flushTurns(ctx); err != nil {
 		return err
 	}
 	if err := r.flushCompletions(ctx); err != nil {
@@ -538,6 +547,16 @@ func (r *Reporter) checkUnknown(ctx context.Context, unknown []runv1.ULID) {
 func (r *Reporter) recordCommands(ctx context.Context, commands []clusterv1.Command) {
 	now := r.Clock()
 	for _, cmd := range commands {
+		if cmd.Type == clusterv1.CommandMessages {
+			changed, err := lease.FetchMessages(ctx, r.Store, r.Messages, cmd, now, r.log())
+			if err != nil {
+				r.log().Error("fetching a session's messages", "runID", cmd.RunID, "error", err)
+			}
+			if changed && r.Kicker != nil {
+				r.Kicker.Enqueue(cmd.RunID)
+			}
+			continue
+		}
 		_, err := r.Store.Mutate(ctx, cmd.RunID, func(row *state.Run) bool { return lease.Record(row, cmd, now) })
 		if errors.Is(err, state.ErrNotFound) {
 			continue

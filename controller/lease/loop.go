@@ -55,6 +55,10 @@ type Loop struct {
 	// acknowledged. Nil refuses every lease that has inputs, which is the
 	// honest answer from a controller with nowhere to keep them.
 	Inputs *inputs.Fetcher
+	// Messages fetches a session's messages when an acknowledgement carries
+	// a messages command. Nil leaves such a command to the heartbeat, which
+	// repeats it.
+	Messages agentrun.MessageFetcher
 
 	Namespace string
 	ClusterID runv1.ULID
@@ -83,6 +87,9 @@ const (
 	inputSweepInterval = 10 * time.Minute
 	inputOrphanAge     = time.Hour
 )
+
+// features is what this controller declares on every poll.
+var features = clusterv1.ControllerFeatures
 
 // New builds the loop.
 func New(l Loop) (*Loop, error) {
@@ -174,7 +181,7 @@ func (l *Loop) PollOnce(ctx context.Context) (int, error) {
 		FreeSlots:     free,
 		CapacitySlots: l.Capacity,
 		Runtimes:      l.Runtimes,
-		Features:      clusterv1.ControllerFeatures,
+		Features:      features,
 		WaitSeconds:   timings.MaxWaitSeconds,
 	})
 	cancel()
@@ -331,8 +338,8 @@ func (l *Loop) ack(ctx context.Context, lease clusterv1.Lease, result materializ
 	// it would wait a whole heartbeat interval, having first started a Job that
 	// must immediately be killed.
 	for _, cmd := range resp.Commands {
-		if err := agentrun.Record(ctx, l.K8s, result.AgentRun, cmd, l.Clock()); err != nil {
-			l.Log.Error("recording a command from the ack", "runID", lease.RunID, "error", err)
+		if err := agentrun.Apply(ctx, l.K8s, l.Messages, result.AgentRun, cmd, l.Clock(), l.Log); err != nil {
+			l.Log.Error("recording a command from the ack", "runID", lease.RunID, "type", cmd.Type, "error", err)
 		}
 	}
 }
@@ -407,8 +414,8 @@ func (l *Loop) Resume(ctx context.Context) {
 			l.Log.Error("recording the acknowledgement", "runID", cr.Spec.RunID, "error", err)
 		}
 		for _, cmd := range resp.Commands {
-			if err := agentrun.Record(ctx, l.K8s, cr, cmd, l.Clock()); err != nil {
-				l.Log.Error("recording a command at startup", "runID", cr.Spec.RunID, "error", err)
+			if err := agentrun.Apply(ctx, l.K8s, l.Messages, cr, cmd, l.Clock(), l.Log); err != nil {
+				l.Log.Error("recording a command at startup", "runID", cr.Spec.RunID, "type", cmd.Type, "error", err)
 			}
 		}
 	}
@@ -544,5 +551,16 @@ func (l *Loop) SweepInputs(ctx context.Context) {
 	}
 	if dropped > 0 {
 		l.Log.Info("dropped the inputs of runs this cluster does not hold", "runs", dropped)
+	}
+	// The same net under the session area: a fetch that landed after its run
+	// was finalised leaves messages no pod will read.
+	dropped, err = l.Inputs.Spool.SweepSessions(func(id runv1.ULID) bool { return held[id] },
+		l.Clock().Add(-inputOrphanAge))
+	if err != nil {
+		l.Log.Error("sweeping sessions", "error", err)
+		return
+	}
+	if dropped > 0 {
+		l.Log.Info("dropped the session traffic of runs this cluster does not hold", "runs", dropped)
 	}
 }

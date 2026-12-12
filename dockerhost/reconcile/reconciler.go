@@ -13,6 +13,8 @@ import (
 	runv1 "github.com/automagicops/haliphron/api/run/v1"
 
 	"github.com/automagicops/haliphron/controller/clusterapi"
+	k8slauncher "github.com/automagicops/haliphron/controller/launcher"
+	"github.com/automagicops/haliphron/controller/session"
 
 	"github.com/automagicops/haliphron/dockerhost/docker"
 	"github.com/automagicops/haliphron/dockerhost/launcher"
@@ -36,6 +38,12 @@ type ArtifactForgetter interface {
 // is removed, by whatever path: nothing on this host will read them again.
 type InputForgetter interface {
 	ForgetInputs(runID runv1.ULID) error
+}
+
+// SessionForgetter drops a session's messages and unforwarded turns. Called
+// when the row is removed, for InputForgetter's reason.
+type SessionForgetter interface {
+	ForgetSession(runID runv1.ULID) error
 }
 
 // BundleRefresher mints a fresh presigned bundle, in object-store mode.
@@ -66,9 +74,11 @@ type Reconciler struct {
 	Notifier  Notifier
 	Artifacts ArtifactForgetter
 	// Inputs is optional; nil means this host keeps no inputs.
-	Inputs  InputForgetter
-	Bundles BundleRefresher
-	Auths   *docker.Auths
+	Inputs InputForgetter
+	// Sessions is optional; nil means this host keeps no session traffic.
+	Sessions SessionForgetter
+	Bundles  BundleRefresher
+	Auths    *docker.Auths
 
 	StartupDeadline time.Duration
 	BundleSlack     time.Duration
@@ -207,7 +217,9 @@ func (r *Reconciler) runDeadline(row *state.Run) time.Duration {
 	if slack <= 0 {
 		slack = 600
 	}
-	return time.Duration(int64(row.Spec.Runtime.TimeoutSeconds)+slack) * time.Second
+	// The Kubernetes Job's activeDeadlineSeconds, to the second: a session's
+	// lifetime on top for a run with one.
+	return time.Duration(k8slauncher.DeadlineSeconds(row.Spec, slack)) * time.Second
 }
 
 func (r *Reconciler) startupDeadline() time.Duration {
@@ -355,6 +367,16 @@ func ObservationFor(row *state.Run, now time.Time) clusterv1.RunObservation {
 	}
 	if st.FinishedAt != nil {
 		obs.FinishedAt = ptr(st.FinishedAt.UTC())
+	}
+	if row.Spec.Session != nil {
+		// The rule is session.Reported's: the container's last word, with a
+		// close winning over it.
+		var recorded runv1.SessionState
+		var turn int32
+		if st.Session != nil {
+			recorded, turn = st.Session.State, st.Session.Turn
+		}
+		obs.Session = session.Observation(recorded, row.IsSessionCloseRequested(), turn)
 	}
 	return obs
 }
@@ -865,6 +887,13 @@ func (r *Reconciler) removeRun(ctx context.Context, row *state.Run) error {
 			return err
 		}
 	}
+	// The session's traffic likewise: no container will poll for its
+	// messages again, and the reaper waited for its turns to be forwarded.
+	if r.Sessions != nil {
+		if err := r.Sessions.ForgetSession(row.RunID); err != nil {
+			return err
+		}
+	}
 	return r.Store.Delete(ctx, row.RunID)
 }
 
@@ -925,6 +954,11 @@ func ReportSettled(row *state.Run) bool {
 	// Artifacts before the report: in relay mode this host holds the only copy
 	// until the backend takes it.
 	if st.ArtifactsRelayed != nil && !*st.ArtifactsRelayed {
+		return false
+	}
+	// And a session's turns: each is on this host's spool until the backend
+	// has it, and removing the row drops the spool.
+	if st.Session != nil && st.Session.ForwardedTurn < st.Session.Turn {
 		return false
 	}
 	if st.ResultReported {

@@ -36,6 +36,8 @@ type API interface {
 	// a controller that buffered each one would be a controller an agent can
 	// exhaust with one log.
 	IngestArtifact(ctx context.Context, req clusterv1.ArtifactIngestRequest, body io.Reader) (*clusterv1.ArtifactIngestResponse, error)
+	// IngestTurn forwards one finished turn of a session, from the spool.
+	IngestTurn(ctx context.Context, req clusterv1.TurnIngestRequest) (*clusterv1.TurnIngestResponse, error)
 }
 
 // Reporter is everything the controller says. Two loops share one queue: the
@@ -64,6 +66,10 @@ type Reporter struct {
 	// the heartbeat. Nil reports nothing, which the backend reads as
 	// "unchanged" — the behaviour of a controller that predates them.
 	Environments EnvironmentLister
+	// Messages fetches a session's messages when a response carries a
+	// messages command. Nil ignores such commands; a controller without it
+	// does not declare sessions.
+	Messages agentrun.MessageFetcher
 
 	Clock func() time.Time
 	Log   *slog.Logger
@@ -105,8 +111,10 @@ type Config struct {
 	Spool     *spool.Spool
 	// Environments is optional; see Reporter.Environments.
 	Environments EnvironmentLister
-	Clock        func() time.Time
-	Log          *slog.Logger
+	// Messages is optional; see Reporter.Messages.
+	Messages agentrun.MessageFetcher
+	Clock    func() time.Time
+	Log      *slog.Logger
 }
 
 // EnvironmentLister is what the heartbeat asks for the environments this
@@ -145,6 +153,7 @@ func New(cfg Config) (*Reporter, error) {
 		Spool:        cfg.Spool,
 		Clock:        cfg.Clock,
 		Environments: cfg.Environments,
+		Messages:     cfg.Messages,
 		Log:          cfg.Log,
 		wake:         make(chan struct{}, 1),
 	}, nil
@@ -256,7 +265,7 @@ func (r *Reporter) ingestLoop(ctx context.Context) {
 // which the control plane holds a result pointing at nothing, and the
 // CompletedWithoutResult recovery path reads that window as a lost result.
 //
-// Then completions, because a report is owed to a run that has already
+// Then a session's turns, and then completions, because a report is owed to a run that has already
 // finished. Then the phase observations, which the heartbeat would carry anyway.
 //
 // A failure at any step stops the rest. That is deliberate rather than
@@ -267,6 +276,12 @@ func (r *Reporter) ingestLoop(ctx context.Context) {
 // It is exported so that the delivery path can be driven a step at a time.
 func (r *Reporter) Flush(ctx context.Context) error {
 	if err := r.flushArtifacts(ctx); err != nil {
+		return err
+	}
+	// A session's turns before its completion: the backend marks every
+	// message a run never answered undelivered as the run ends, and a turn
+	// arriving after that would answer messages already given up on.
+	if err := r.flushTurns(ctx); err != nil {
 		return err
 	}
 	if err := r.flushCompletions(ctx); err != nil {
@@ -557,7 +572,7 @@ func (r *Reporter) recordCommands(ctx context.Context, commands []clusterv1.Comm
 			r.Log.Error("reading a run a command names", "runID", cmd.RunID, "error", err)
 			continue
 		}
-		if err := agentrun.Record(ctx, r.K8s, &cr, cmd, r.Clock()); err != nil {
+		if err := agentrun.Apply(ctx, r.K8s, r.Messages, &cr, cmd, r.Clock(), r.Log); err != nil {
 			r.Log.Error("recording a command", "runID", cmd.RunID, "type", cmd.Type, "error", err)
 		}
 	}
@@ -668,6 +683,7 @@ func observationOf(cr *agentrunv1alpha1.AgentRun, now time.Time) clusterv1.RunOb
 		// on every observation is idempotent rather than wasteful.
 		CompletedPhases: cr.Status.CompletedPhases,
 		ObservedAt:      ptrUTC(now),
+		Session:         agentrun.SessionObservation(cr),
 	}
 	if cr.Status.StartedAt != nil {
 		obs.StartedAt = ptrUTC(cr.Status.StartedAt.Time)

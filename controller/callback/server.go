@@ -18,6 +18,13 @@
 //	GET  /inputs      one of the run's input files, which this controller
 //	                  fetched from the backend before acknowledging the lease
 //
+// A run with a session has two more (agent runtime contract §14a):
+//
+//	GET  /messages    the pod's long poll for the person's messages, which
+//	                  this controller fetched onto its volume
+//	POST /turns       one finished turn, held on the volume until the backend
+//	                  has it
+//
 // The GET answers only for a key the run's own manifest names, read from the
 // run's own Secret: a pod reads its own run's inputs and nobody else's. It
 // reads them from this controller's volume and never from the backend, which
@@ -87,6 +94,19 @@ type InputSource interface {
 	OpenInput(id runv1.ULID, key string) (*os.File, int64, error)
 }
 
+// MessageReader is where a session's messages are read back from: the spool
+// a messages command fetched them into.
+type MessageReader interface {
+	Messages(id runv1.ULID, after int64, limit int) ([]runv1.SessionMessage, error)
+}
+
+// TurnSink takes a session's finished turns. Like Artifact, the one obligation
+// it has before the pod is answered is the local disk: it returns once the
+// turn is durable, and whether it already was.
+type TurnSink interface {
+	Turn(t spool.SpooledTurn) (existed bool, err error)
+}
+
 // Server receives completion reports from agent pods.
 type Server struct {
 	K8s       client.Client
@@ -95,7 +115,14 @@ type Server struct {
 	// Inputs serves GET /inputs. Nil answers every such request 503: a
 	// controller with no spool has no inputs to give.
 	Inputs InputSource
-	Addr   string
+	// Messages and Turns serve a session's two paths. Nil answers 503: a
+	// controller with no spool has nowhere to keep either.
+	Messages MessageReader
+	Turns    TurnSink
+	// PollInterval is how often a waiting messages poll looks again; zero
+	// means session.DefaultPollInterval.
+	PollInterval time.Duration
+	Addr         string
 	// Base is the URL prefix the pods were told to post under, taken from the
 	// same callback URL that goes into the CR so that the two cannot drift
 	// apart. Normally empty.
@@ -121,7 +148,11 @@ type Config struct {
 	Namespace string
 	Sink      Sink
 	Inputs    InputSource
-	Addr      string
+	// Messages and Turns are a session's; see Server.
+	Messages     MessageReader
+	Turns        TurnSink
+	PollInterval time.Duration
+	Addr         string
 	// CallbackURL is the URL handed to pods; its path is what this server
 	// listens on, so that the two cannot drift apart.
 	CallbackURL string
@@ -168,6 +199,7 @@ func New(cfg Config) (*Server, error) {
 	}
 	return &Server{
 		K8s: cfg.K8s, Namespace: cfg.Namespace, Sink: cfg.Sink, Inputs: cfg.Inputs,
+		Messages: cfg.Messages, Turns: cfg.Turns, PollInterval: cfg.PollInterval,
 		Addr: cfg.Addr, Base: base, Clock: cfg.Clock, Log: cfg.Log,
 		MaxBytesPerRun: cfg.MaxBytesPerRun, Spent: cfg.Spent,
 	}, nil
@@ -190,6 +222,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST "+s.path(runv1.CallbackPathPhase), s.handlePhase)
 	mux.HandleFunc("POST "+s.path(runv1.CallbackPathArtifacts), s.handleArtifact)
 	mux.HandleFunc("GET "+s.path(runv1.CallbackPathInputs), s.handleInput)
+	mux.HandleFunc("GET "+s.path(runv1.CallbackPathMessages), s.handleMessages)
+	mux.HandleFunc("POST "+s.path(runv1.CallbackPathTurns), s.handleTurn)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})

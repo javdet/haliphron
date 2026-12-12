@@ -194,6 +194,13 @@ func (s *Service) IngestTurn(ctx context.Context, cluster store.Cluster,
 			Code:   clusterv1.CodeInvalidRequest, Action: clusterv1.ActionFatal, RunID: req.RunID,
 		}
 	}
+	if req.Turn.Attempt != 0 && req.Turn.Attempt != req.Attempt {
+		return clusterv1.TurnIngestResponse{}, &clusterv1.Problem{
+			Title: "turn does not match its envelope", Status: 400,
+			Detail: "turn.attempt names a different attempt",
+			Code:   clusterv1.CodeInvalidRequest, Action: clusterv1.ActionFatal, RunID: req.RunID,
+		}
+	}
 	if err := req.Turn.Validate(); err != nil {
 		// The pod's word, refused rather than trimmed: a reply cut to fit is
 		// an answer the person reads as whole.

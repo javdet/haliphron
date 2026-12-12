@@ -175,6 +175,15 @@ func (r *Reconciler) finalize(ctx context.Context, cr *agentrunv1alpha1.AgentRun
 			r.log.Error("discarding a run's inputs", "runID", cr.Spec.RunID, "error", err)
 		}
 	}
+	// The session's traffic for the same reason: no pod will poll for its
+	// messages again. A turn still unforwarded is dropped with it, and that
+	// is a loss only on the bounded wait or the hard TTL, because the TTL
+	// reaper holds the CR until every turn the pod posted has been accepted.
+	if r.Sessions != nil {
+		if err := r.Sessions.ForgetSession(cr.Spec.RunID); err != nil {
+			r.log.Error("discarding a run's session", "runID", cr.Spec.RunID, "error", err)
+		}
+	}
 
 	patch := client.MergeFrom(cr.DeepCopy())
 	controllerutil.RemoveFinalizer(cr, agentrunv1alpha1.FinalizerTerminateJob)

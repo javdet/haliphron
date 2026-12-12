@@ -131,3 +131,60 @@ func TestImagesAreListedMostRecentFirst(t *testing.T) {
 		t.Fatalf("%v %v", imgs, err)
 	}
 }
+
+func TestASessionsCloseAndBookkeepingRoundTrip(t *testing.T) {
+	s, _ := open(t)
+	ctx := context.Background()
+	inserted, err := s.Insert(ctx, row())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inserted.IsSessionCloseRequested() {
+		t.Fatal("a new row has a close requested")
+	}
+	at := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
+	inserted.SessionCloseRequestedAt = &at
+	inserted.Status.Session = &SessionStatus{State: runv1.SessionAwaiting, FetchedSeq: 3, Turn: 2, ForwardedTurn: 1}
+	if _, err := s.Update(ctx, inserted); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Get(ctx, inserted.RunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.SessionCloseRequestedAt == nil || !got.SessionCloseRequestedAt.Equal(at) {
+		t.Fatalf("the close came back as %v", got.SessionCloseRequestedAt)
+	}
+	if st := got.Status.Session; st == nil || *st != (SessionStatus{State: runv1.SessionAwaiting, FetchedSeq: 3, Turn: 2, ForwardedTurn: 1}) {
+		t.Fatalf("status.session came back as %+v", got.Status.Session)
+	}
+}
+
+func TestAStoreFromBeforeSessionsIsMigratedInPlace(t *testing.T) {
+	s, path := open(t)
+	ctx := context.Background()
+	if _, err := s.Insert(ctx, row()); err != nil {
+		t.Fatal(err)
+	}
+	// Back to the schema of a build that predates sessions: the column gone,
+	// the migration unrecorded.
+	for _, stmt := range []string{
+		`ALTER TABLE runs DROP COLUMN session_close_requested_at`,
+		`DELETE FROM schema_migrations WHERE version = 3`,
+	} {
+		if _, err := s.db.ExecContext(ctx, stmt); err != nil {
+			t.Fatalf("%s: %v", stmt, err)
+		}
+	}
+	_ = s.Close()
+
+	reopened, err := Open(path)
+	if err != nil {
+		t.Fatalf("reopen: %v", err)
+	}
+	t.Cleanup(func() { _ = reopened.Close() })
+	got, err := reopened.Get(ctx, row().RunID)
+	if err != nil || got.SessionCloseRequestedAt != nil || got.Materials.Prompt != "p" {
+		t.Fatalf("after the migration: %+v, %v", got, err)
+	}
+}

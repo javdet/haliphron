@@ -164,16 +164,27 @@ func RetryAfter(err error) (time.Duration, bool) {
 // do is the one place a request is built and a response is interpreted. It
 // never logs a body: see the package comment.
 func (c *Client) do(ctx context.Context, op, path, auth string, body, into any) (int, error) {
-	raw, err := json.Marshal(body)
-	if err != nil {
-		return 0, fmt.Errorf("cluster-api %s: encode request: %w", op, err)
+	return c.doMethod(ctx, http.MethodPost, op, path, auth, body, into)
+}
+
+// doMethod is do for a method other than POST. A GET sends no body: body must
+// be nil, and the request's arguments are in path's query.
+func (c *Client) doMethod(ctx context.Context, method, op, path, auth string, body, into any) (int, error) {
+	var reader io.Reader
+	if body != nil {
+		raw, err := json.Marshal(body)
+		if err != nil {
+			return 0, fmt.Errorf("cluster-api %s: encode request: %w", op, err)
+		}
+		reader = bytes.NewReader(raw)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
-		c.base+clusterv1.BasePath+path, bytes.NewReader(raw))
+	req, err := http.NewRequestWithContext(ctx, method, c.base+clusterv1.BasePath+path, reader)
 	if err != nil {
 		return 0, fmt.Errorf("cluster-api %s: %w", op, err)
 	}
-	req.Header.Set("Content-Type", "application/json")
+	if reader != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set(clusterv1.HeaderControllerVersion, c.version)
 	if auth != "" {

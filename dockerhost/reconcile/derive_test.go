@@ -170,3 +170,48 @@ func TestTheReaperWaitsForTheReportAndTheRelay(t *testing.T) {
 		t.Fatal("everything was delivered")
 	}
 }
+
+func TestTheReaperWaitsForEveryTurnToBeForwarded(t *testing.T) {
+	row := &state.Run{Status: state.Status{Attempt: 1, Phase: runv1.PhaseSucceeded,
+		Reported: state.Reported{Attempt: 1, Phase: runv1.PhaseSucceeded},
+		Session:  &state.SessionStatus{Turn: 3, ForwardedTurn: 2}}}
+	if ReportSettled(row) {
+		t.Fatal("a turn is still on the spool")
+	}
+	row.Status.Session.ForwardedTurn = 3
+	if !ReportSettled(row) {
+		t.Fatal("every turn was forwarded")
+	}
+}
+
+func TestASessionsContainerIsStoppedOnlyAfterItsLifetime(t *testing.T) {
+	r := &Reconciler{}
+	row := &state.Run{Spec: runv1.RenderedRunSpec{Runtime: runv1.RuntimeSpec{TimeoutSeconds: 600}}}
+	if got := r.runDeadline(row); got != (600+600)*time.Second {
+		t.Fatalf("a one-shot run's deadline is %s", got)
+	}
+	row.Spec.Session = &runv1.SessionSpec{IdleTimeoutSeconds: 60, MaxLifetimeSeconds: 3600, MaxTurns: 5}
+	if got := r.runDeadline(row); got != (600+600+3600)*time.Second {
+		t.Fatalf("a session's deadline is %s, want timeout + slack + lifetime", got)
+	}
+}
+
+func TestASessionIsReportedByTheContainersLastWordAndACloseWins(t *testing.T) {
+	row := &state.Run{RunID: "01HZRUN0000000000000000000", Status: state.Status{Attempt: 1, Phase: runv1.PhaseRunning}}
+	if obs := ObservationFor(row, time.Now()); obs.Session != nil {
+		t.Fatalf("a one-shot run reported a session: %+v", obs.Session)
+	}
+	row.Spec.Session = &runv1.SessionSpec{IdleTimeoutSeconds: 60, MaxLifetimeSeconds: 300, MaxTurns: 5}
+	if obs := ObservationFor(row, time.Now()); obs.Session == nil || obs.Session.State != runv1.SessionWorking {
+		t.Fatalf("a session with nothing recorded is %+v, want working", obs.Session)
+	}
+	row.Status.Session = &state.SessionStatus{State: runv1.SessionAwaiting, Turn: 2}
+	if obs := ObservationFor(row, time.Now()); obs.Session.State != runv1.SessionAwaiting || obs.Session.Turn != 2 {
+		t.Fatalf("got %+v", obs.Session)
+	}
+	now := time.Now()
+	row.SessionCloseRequestedAt = &now
+	if obs := ObservationFor(row, time.Now()); obs.Session.State != runv1.SessionClosing {
+		t.Fatalf("a session asked to close is %s", obs.Session.State)
+	}
+}

@@ -8,6 +8,7 @@ package lease
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -50,6 +51,9 @@ type Loop struct {
 	// acknowledged, exactly as on Kubernetes. Nil refuses every lease that has
 	// inputs.
 	Inputs *inputs.Fetcher
+	// Messages fetches a session's messages when an acknowledgement carries
+	// a messages command. Nil leaves it to the heartbeat, which repeats it.
+	Messages MessageFetcher
 
 	Network   string
 	ClusterID runv1.ULID
@@ -63,6 +67,9 @@ type Loop struct {
 
 	lastSweep time.Time
 }
+
+// features is what this host declares on every poll.
+var features = clusterv1.DockerHostFeatures
 
 // inputSweepInterval and inputOrphanAge pace the sweep of fetched inputs whose
 // run never became a row; see controller/lease.
@@ -147,7 +154,7 @@ func (l *Loop) PollOnce(ctx context.Context) (int, error) {
 		FreeSlots:     free,
 		CapacitySlots: l.Capacity,
 		Runtimes:      l.Runtimes,
-		Features:      clusterv1.DockerHostFeatures,
+		Features:      features,
 		WaitSeconds:   l.Timings.Get().MaxWaitSeconds,
 	})
 	if err != nil {
@@ -293,6 +300,14 @@ func (l *Loop) acknowledged(ctx context.Context, runID runv1.ULID, epoch int64, 
 	}); err != nil && !errors.Is(err, state.ErrNotFound) {
 		l.log().Error("recording the acknowledgement", "runID", runID, "error", err)
 	}
+	for _, cmd := range commands {
+		if cmd.Type != clusterv1.CommandMessages {
+			continue
+		}
+		if _, err := FetchMessages(ctx, l.Store, l.Messages, cmd, now, l.log()); err != nil {
+			l.log().Error("fetching a session's messages from the ack", "runID", runID, "error", err)
+		}
+	}
 	if l.Kicker != nil {
 		l.Kicker.Enqueue(runID)
 	}
@@ -371,9 +386,88 @@ func Record(r *state.Run, cmd clusterv1.Command, now time.Time) bool {
 		t := now.UTC()
 		r.AbandonedAt = &t
 		return true
+	case clusterv1.CommandCloseSession:
+		// A run without a session, or one already past it, ignores it.
+		if r.Spec.Session == nil || r.IsSessionCloseRequested() || r.IsAbandoned() ||
+			r.Status.Phase.IsTerminal() {
+			return false
+		}
+		t := now.UTC()
+		r.SessionCloseRequestedAt = &t
+		return true
 	default:
+		// CommandMessages is not recorded but carried out, by FetchMessages;
+		// its record is status.session.fetchedSeq.
 		return false
 	}
+}
+
+// MessageFetcher brings a session's messages onto the spool: session.Fetcher.
+type MessageFetcher interface {
+	Fetch(ctx context.Context, runID runv1.ULID, epoch, want int64) (int64, error)
+}
+
+// FetchMessages carries out a messages command against the row, as
+// controller/agentrun does against the AgentRun: when the spool does not hold
+// cmd.Seq yet the messages above what it holds are read onto it, and
+// status.session.fetchedSeq rises to the highest held. A stale epoch is abandon,
+// recorded on the row; any other failure is returned, and the repeat of the
+// command on the next response asks only for what is still missing. It
+// reports whether the row changed, so the caller can wake the reconciler.
+func FetchMessages(ctx context.Context, store *state.Store, fetcher MessageFetcher,
+	cmd clusterv1.Command, now time.Time, log *slog.Logger) (bool, error) {
+	if log == nil {
+		log = slog.Default()
+	}
+	row, err := store.Get(ctx, cmd.RunID)
+	if errors.Is(err, state.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if fetcher == nil || row.Spec.Session == nil || row.IsAbandoned() || row.Status.Phase.IsTerminal() {
+		return false, nil
+	}
+	held := int64(0)
+	if row.Status.Session != nil {
+		held = row.Status.Session.FetchedSeq
+	}
+	got, fetchErr := fetcher.Fetch(ctx, row.RunID, row.Epoch, cmd.Seq)
+	changed := false
+	if got > held {
+		if _, err := store.Mutate(ctx, row.RunID, func(cur *state.Run) bool {
+			if cur.Epoch != row.Epoch {
+				return false
+			}
+			if cur.Status.Session == nil {
+				cur.Status.Session = &state.SessionStatus{}
+			}
+			if cur.Status.Session.FetchedSeq >= got {
+				return false
+			}
+			cur.Status.Session.FetchedSeq = got
+			return true
+		}); err != nil && !errors.Is(err, state.ErrNotFound) {
+			log.Error("recording fetched messages", "runID", row.RunID, "error", err)
+		} else if err == nil {
+			changed = true
+		}
+	}
+	if fetchErr != nil {
+		if clusterapi.ActionOf(fetchErr) == clusterv1.ActionAbandon {
+			log.Info("a session's messages were refused under this epoch; the run is no longer ours",
+				"runID", row.RunID, "epoch", row.Epoch)
+			if _, err := store.Mutate(ctx, row.RunID, func(cur *state.Run) bool {
+				return cur.Epoch == row.Epoch && Record(cur, clusterv1.Command{Type: clusterv1.CommandAbandon, RunID: row.RunID}, now)
+			}); err != nil && !errors.Is(err, state.ErrNotFound) {
+				return changed, err
+			}
+			return true, nil
+		}
+		return changed, fmt.Errorf("fetch the messages of %s: %w", row.RunID, fetchErr)
+	}
+	return changed, nil
 }
 
 func (l *Loop) timings() *config.Timings {
@@ -466,5 +560,16 @@ func (l *Loop) SweepInputs(ctx context.Context) {
 	}
 	if dropped > 0 {
 		l.log().Info("dropped the inputs of runs this host does not hold", "runs", dropped)
+	}
+	// The same net under the session area: a fetch that landed after its row
+	// was removed leaves messages no container will read.
+	dropped, err = l.Inputs.Spool.SweepSessions(func(id runv1.ULID) bool { return held[id] },
+		l.now().Add(-inputOrphanAge))
+	if err != nil {
+		l.log().Error("sweeping sessions", "error", err)
+		return
+	}
+	if dropped > 0 {
+		l.log().Info("dropped the session traffic of runs this host does not hold", "runs", dropped)
 	}
 }

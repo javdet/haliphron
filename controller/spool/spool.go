@@ -291,8 +291,9 @@ func (s *Spool) Done(e Entry) error {
 // collected. Without it the spool keeps the artifacts of every run the
 // controller ever lost.
 //
-// The run's inputs go with it: a run that is not this cluster's any more has
-// no pod here that will read them.
+// The run's inputs and its session traffic go with it: a run that is not this
+// cluster's any more has no pod here that will read them, and its turns belong
+// to an epoch the backend no longer takes reports under.
 func (s *Spool) Forget(id runv1.ULID) error {
 	dir, err := s.runDir(id)
 	if err != nil {
@@ -302,6 +303,9 @@ func (s *Spool) Forget(id runv1.ULID) error {
 		return fmt.Errorf("spool: discard the spool of %s: %w", id, err)
 	}
 	if err := s.ForgetInputs(id); err != nil {
+		return err
+	}
+	if err := s.ForgetSession(id); err != nil {
 		return err
 	}
 	s.mu.Lock()
@@ -325,6 +329,10 @@ func (s *Spool) Pending() ([]Entry, error) {
 			return err
 		case entry.IsDir() && path == filepath.Join(s.root, inputsDir):
 			// Inputs are read by pods, never forwarded; see inputs.go.
+			return filepath.SkipDir
+		case entry.IsDir() && path == filepath.Join(s.root, sessionsDir):
+			// Messages are read by pods, and turns are forwarded on a path
+			// of their own; see session.go.
 			return filepath.SkipDir
 		case entry.IsDir() || !strings.HasSuffix(path, metaSuffix):
 			return nil

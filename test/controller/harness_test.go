@@ -56,6 +56,7 @@ import (
 	"github.com/automagicops/haliphron/controller/lease"
 	"github.com/automagicops/haliphron/controller/materialize"
 	"github.com/automagicops/haliphron/controller/report"
+	"github.com/automagicops/haliphron/controller/session"
 	"github.com/automagicops/haliphron/controller/spool"
 )
 
@@ -168,6 +169,7 @@ type harnessOptions struct {
 	budget       int64
 	artifactMode runv1.ArtifactMode
 	environments *environments.Catalog
+	sessions     *sessionBackend
 }
 
 type harnessOption func(*harnessOptions)
@@ -230,6 +232,13 @@ func withSpoolRoot(root string) harnessOption {
 	return func(o *harnessOptions) { o.spoolRoot = root }
 }
 
+// withSessions puts a session's half of the control plane in front of
+// FakeBackend: the messages a person sent, the commands that announce them,
+// and the turns that come back. See sessions_test.go.
+func withSessions(sb *sessionBackend) harnessOption {
+	return func(o *harnessOptions) { o.sessions = sb }
+}
+
 // withEnvironments gives the controller an environment catalogue, which its
 // heartbeat reports, its materializer checks and its launcher mounts.
 func withEnvironments(c *environments.Catalog) harnessOption {
@@ -267,6 +276,9 @@ func newHarness(t *testing.T, opts ...harnessOption) *harness {
 		}
 		backend = fakebackend.New(backendOpts...)
 		var handler http.Handler = backend.Handler()
+		if options.sessions != nil {
+			handler = options.sessions.wrap(backend, handler)
+		}
 		if options.faults != nil {
 			handler = options.faults.wrap(handler)
 		}
@@ -356,12 +368,14 @@ func newHarness(t *testing.T, opts ...harnessOption) *harness {
 		t.Fatalf("spool: %v", err)
 	}
 
+	messages := &session.Fetcher{API: api, Spool: artifactSpool, Log: log}
+
 	reporter, err := report.New(report.Config{
 		API: api, K8s: k8s, Timings: timings,
 		Namespace: namespace, ClusterID: id.ClusterID(),
 		Capacity: 4, Version: controllerVersion, Spool: artifactSpool,
-		Environments: lister,
-		Clock:        clk.Now, Log: log,
+		Environments: lister, Messages: messages,
+		Clock: clk.Now, Log: log,
 	})
 	if err != nil {
 		t.Fatalf("reporter: %v", err)
@@ -370,7 +384,8 @@ func newHarness(t *testing.T, opts ...harnessOption) *harness {
 	reconciler, err := agentrun.New(agentrun.Config{
 		Client: k8s, Scheme: scheme, ClusterID: id.ClusterID(),
 		Builder: builder, Notifier: reporter, Bundles: api, Inputs: artifactSpool,
-		Clock: clk.Now, Log: log,
+		Sessions: artifactSpool,
+		Clock:    clk.Now, Log: log,
 	})
 	if err != nil {
 		t.Fatalf("reconciler: %v", err)
@@ -389,8 +404,9 @@ func newHarness(t *testing.T, opts ...harnessOption) *harness {
 	leaseLoop, err := lease.New(lease.Loop{
 		API: api, K8s: k8s, Materializer: materializer, Timings: timings,
 		Namespace: namespace, ClusterID: id.ClusterID(), Capacity: 4,
-		Inputs: &inputs.Fetcher{API: api, Spool: artifactSpool, Log: log},
-		Clock:  clk.Now, Log: log,
+		Inputs:   &inputs.Fetcher{API: api, Spool: artifactSpool, Log: log},
+		Messages: messages,
+		Clock:    clk.Now, Log: log,
 	})
 	if err != nil {
 		t.Fatalf("lease loop: %v", err)
@@ -398,7 +414,11 @@ func newHarness(t *testing.T, opts ...harnessOption) *harness {
 
 	callbackServer, err := callback.New(callback.Config{
 		K8s: k8s, Namespace: namespace, Sink: reporter, Inputs: artifactSpool,
-		CallbackURL: materializer.CallbackURL, Clock: clk.Now, Log: log,
+		Messages: artifactSpool, Turns: reporter,
+		// Short, so that a test of the long poll waits on the poll and not
+		// on the interval.
+		PollInterval: 20 * time.Millisecond,
+		CallbackURL:  materializer.CallbackURL, Clock: clk.Now, Log: log,
 		Spent: reporter.Spent,
 	})
 	if err != nil {

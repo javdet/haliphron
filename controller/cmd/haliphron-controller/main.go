@@ -41,6 +41,7 @@ import (
 	"github.com/automagicops/haliphron/controller/lease"
 	"github.com/automagicops/haliphron/controller/materialize"
 	"github.com/automagicops/haliphron/controller/report"
+	"github.com/automagicops/haliphron/controller/session"
 	"github.com/automagicops/haliphron/controller/spool"
 	"github.com/automagicops/haliphron/controller/version"
 )
@@ -175,6 +176,11 @@ func run(ctx context.Context) error {
 	}
 	log.Info("the artifact spool is open", "path", artifactSpool.Root())
 
+	// A session's messages land in the spool too, fetched on a messages
+	// command by whichever loop received it — the heartbeat, mostly — and
+	// read back by the pod's poll, whichever replica it reaches.
+	messages := &session.Fetcher{API: api, Spool: artifactSpool, Log: log}
+
 	reporter, err := report.New(report.Config{
 		API:          api,
 		K8s:          mgr.GetClient(),
@@ -185,6 +191,7 @@ func run(ctx context.Context) error {
 		Version:      version.Version,
 		Spool:        artifactSpool,
 		Environments: environmentLister,
+		Messages:     messages,
 		Log:          log,
 	})
 	if err != nil {
@@ -200,6 +207,7 @@ func run(ctx context.Context) error {
 		Notifier:        reporter,
 		Bundles:         api,
 		Inputs:          artifactSpool,
+		Sessions:        artifactSpool,
 		StartupDeadline: cfg.StartupDeadline,
 		Log:             log,
 	})
@@ -231,6 +239,7 @@ func run(ctx context.Context) error {
 		// that outlives a pod is the one place a run's attachments can wait
 		// for it while the backend is unreachable.
 		Inputs:    &inputs.Fetcher{API: api, Spool: artifactSpool, Log: log},
+		Messages:  messages,
 		Namespace: cfg.AgentNamespace,
 		ClusterID: id.ClusterID(),
 		Capacity:  cfg.CapacitySlots,
@@ -246,6 +255,8 @@ func run(ctx context.Context) error {
 		Namespace:      cfg.AgentNamespace,
 		Sink:           reporter,
 		Inputs:         artifactSpool,
+		Messages:       artifactSpool,
+		Turns:          reporter,
 		Addr:           cfg.CallbackAddr,
 		CallbackURL:    cfg.CallbackURL,
 		MaxBytesPerRun: cfg.MaxArtifactBytesPerRun,

@@ -651,3 +651,52 @@ func TestAnEnvironmentTheCatalogueDoesNotHoldIsRefused(t *testing.T) {
 		})
 	}
 }
+
+// TestASessionRunCarriesItsSessionAndOutlivesItsLifetime. The three variables
+// are what make a run a session to the pod, all three or none; and the
+// backstop is sized for the whole session, so that a last turn started just
+// before maxLifetimeSeconds still has its own timeout and the slack.
+func TestASessionRunCarriesItsSessionAndOutlivesItsLifetime(t *testing.T) {
+	cr := testRun()
+	cr.Spec.Session = &runv1.SessionSpec{IdleTimeoutSeconds: 900, MaxLifetimeSeconds: 7200, MaxTurns: 20}
+	b := Builder{Namespace: "agents", DeadlineSlackSeconds: 600}
+	job, err := b.Job(cr, 1, nil)
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	if got := *job.Spec.ActiveDeadlineSeconds; got != 3600+7200+600 {
+		t.Fatalf("activeDeadlineSeconds is %d, want timeout + lifetime + slack = %d", got, 3600+7200+600)
+	}
+	env := map[string]string{}
+	for _, e := range job.Spec.Template.Spec.Containers[0].Env {
+		env[e.Name] = e.Value
+	}
+	want := map[string]string{
+		runv1.EnvSessionIdleSeconds: "900",
+		runv1.EnvSessionMaxSeconds:  "7200",
+		runv1.EnvSessionMaxTurns:    "20",
+	}
+	for name, value := range want {
+		if env[name] != value {
+			t.Errorf("%s = %q, want %q", name, env[name], value)
+		}
+	}
+}
+
+// TestAOneShotRunHasNoSessionVariablesAndTheUsualDeadline. Any one of the
+// variables present would make the pod wait for messages nobody will send.
+func TestAOneShotRunHasNoSessionVariablesAndTheUsualDeadline(t *testing.T) {
+	b := Builder{Namespace: "agents", DeadlineSlackSeconds: 600}
+	job, err := b.Job(testRun(), 1, nil)
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	if got := *job.Spec.ActiveDeadlineSeconds; got != 3600+600 {
+		t.Fatalf("activeDeadlineSeconds is %d, want %d", got, 3600+600)
+	}
+	for _, e := range job.Spec.Template.Spec.Containers[0].Env {
+		if strings.HasPrefix(e.Name, "HALIPHRON_SESSION_") {
+			t.Errorf("a one-shot run carries %s", e.Name)
+		}
+	}
+}

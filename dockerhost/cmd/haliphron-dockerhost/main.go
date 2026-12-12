@@ -38,6 +38,7 @@ import (
 	ctrlconfig "github.com/automagicops/haliphron/controller/config"
 	ctrlidentity "github.com/automagicops/haliphron/controller/identity"
 	"github.com/automagicops/haliphron/controller/inputs"
+	"github.com/automagicops/haliphron/controller/session"
 	"github.com/automagicops/haliphron/controller/spool"
 
 	"github.com/automagicops/haliphron/dockerhost/callback"
@@ -258,13 +259,16 @@ func serve(ctx context.Context) error {
 	for _, d := range cfg.DNS {
 		dns = append(dns, d.String())
 	}
+	// A session's messages land in the spool, fetched on a messages command
+	// by the loop that received it, and are read back by the container's poll.
+	messages := &session.Fetcher{API: api, Spool: artifactSpool, Log: log}
 	reporter := &report.Reporter{
-		API: api, Store: store, Timings: timings, Spool: artifactSpool, Host: host,
+		API: api, Store: store, Timings: timings, Spool: artifactSpool, Host: host, Messages: messages,
 		ClusterID: id.ClusterID(), Capacity: cfg.CapacitySlots, Version: version.Version, Log: log,
 	}
 	reconciler := &reconcile.Reconciler{
 		Store: store, Engine: engine, Notifier: reporter, Artifacts: reporter, Inputs: artifactSpool,
-		Bundles: api, Auths: auths,
+		Sessions: artifactSpool, Bundles: api, Auths: auths,
 		Host: launcher.Host{
 			ClusterID: id.ClusterID(), CallbackURL: cfg.CallbackURL, Network: cfg.Network, DNS: dns,
 			GraceSeconds: cfg.GraceSeconds, DeadlineSlackSeconds: cfg.DeadlineSlack,
@@ -284,7 +288,8 @@ func serve(ctx context.Context) error {
 
 	loop := &lease.Loop{
 		API: api, Store: store, Timings: timings, Kicker: driver, Slots: host,
-		Inputs: &inputs.Fetcher{API: api, Spool: artifactSpool, Log: log},
+		Inputs:   &inputs.Fetcher{API: api, Spool: artifactSpool, Log: log},
+		Messages: messages,
 		Materializer: &materialize.Materializer{
 			Store: store, Capacity: capChecker, Network: checker, RawSpecs: tap,
 			Runtimes: cfg.Runtimes, CallbackURL: cfg.CallbackURL, Log: log,
@@ -292,7 +297,8 @@ func serve(ctx context.Context) error {
 		Network: cfg.Network, ClusterID: id.ClusterID(), Capacity: cfg.CapacitySlots, Runtimes: cfg.Runtimes, Log: log,
 	}
 	cb := &callback.Server{
-		Store: store, Sink: reporter, Inputs: artifactSpool, Addr: cfg.CallbackAddr, Base: callback.BaseOf(cfg.CallbackURL),
+		Store: store, Sink: reporter, Inputs: artifactSpool, Messages: artifactSpool, Turns: reporter,
+		Addr: cfg.CallbackAddr, Base: callback.BaseOf(cfg.CallbackURL),
 		MaxBytesPerRun: cfg.MaxArtifactBytesPerRun, Spent: reporter.Spent, Log: log,
 	}
 	collector := &gc.Collector{Engine: engine, Store: store, Keep: cfg.ImageKeep, Log: log}
