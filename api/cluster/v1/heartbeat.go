@@ -87,6 +87,20 @@ type RunObservation struct {
 	// decide which of two reports is newer.
 	// +optional
 	ObservedAt *time.Time `json:"observedAt,omitempty"`
+
+	// Session is where a run's session is, for a run that has one. The turns
+	// themselves arrive by POST /ingest/turns; this is the state between
+	// them, which no turn report carries.
+	// +optional
+	Session *SessionObservation `json:"session,omitempty"`
+}
+
+// SessionObservation is a session's state as the controller last saw it.
+type SessionObservation struct {
+	State runv1.SessionState `json:"state"`
+	// Turn is the highest turn the pod has reported finishing; 0 before the
+	// first.
+	Turn int32 `json:"turn"`
 }
 
 // ControllerHealth is the controller reporting on itself.
@@ -195,6 +209,10 @@ type Command struct {
 	// before SIGKILL.
 	// +optional
 	GracePeriodSeconds int32 `json:"gracePeriodSeconds,omitempty"`
+	// Seq is CommandMessages' only argument: the highest message seq the
+	// backend holds for the run's session.
+	// +optional
+	Seq int64 `json:"seq,omitempty"`
 }
 
 // CommandType is what to do. An unknown value is a no-op plus a log line, never
@@ -209,4 +227,13 @@ const (
 	// CommandAbandon means this work is not yours any more — it was reassigned
 	// or deleted. Remove the Job and the CR and report nothing.
 	CommandAbandon CommandType = "abandon"
+	// CommandMessages means the run's session has messages up to Seq the
+	// controller may not hold yet: fetch those above what it holds from
+	// GET /leases/{runID}/messages. Sent while any message the run has not
+	// answered exists; a controller that already holds Seq does nothing.
+	CommandMessages CommandType = "messages"
+	// CommandCloseSession means take no more turns: the pod ends its session
+	// once a turn under way is done, with reason SessionClosed. A run without
+	// a session, or one already past it, ignores it.
+	CommandCloseSession CommandType = "closeSession"
 )

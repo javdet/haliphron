@@ -207,6 +207,33 @@ type AgentRunStatus struct {
 	// the backend has heard the outcome.
 	// +optional
 	Reported ReportStatus `json:"reported,omitempty"`
+
+	// Session is a session's progress, for a run that has one: what the
+	// controller holds of the person's messages and of the pod's turns. Here
+	// rather than in memory for the reason Reported is: a restart must
+	// neither fetch everything again nor lose a turn it has not forwarded.
+	// +optional
+	Session *SessionStatus `json:"session,omitempty"`
+}
+
+// SessionStatus is the controller's bookkeeping for a session.
+type SessionStatus struct {
+	// State is what the pod last said: working, awaiting or closing.
+	// +optional
+	State runv1.SessionState `json:"state,omitempty"`
+	// FetchedSeq is the highest message seq on the controller's volume.
+	// +optional
+	// +kubebuilder:validation:Minimum=0
+	FetchedSeq int64 `json:"fetchedSeq,omitempty"`
+	// Turn is the highest turn the pod has reported finishing.
+	// +optional
+	// +kubebuilder:validation:Minimum=0
+	Turn int32 `json:"turn,omitempty"`
+	// ForwardedTurn is the highest turn the backend has accepted. A turn
+	// between it and Turn is on the controller's volume, waiting to be sent.
+	// +optional
+	// +kubebuilder:validation:Minimum=0
+	ForwardedTurn int32 `json:"forwardedTurn,omitempty"`
 }
 
 // RetryStatus is the local, infra-only retry budget.

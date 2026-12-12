@@ -278,6 +278,8 @@ them.
 | `/ingest/status` | the same, per row | per-row results |
 | `/ingest/completion` | (runID, attempt) | 200, `duplicate: true` |
 | `/ingest/artifacts` | (runID, key) | 200, `duplicate: true` — the same bytes under the same key changed nothing |
+| `/leases/{id}/messages` | a read | the same messages; marking them delivered again changes nothing |
+| `/ingest/turns` | (runID, epoch, attempt, turn) | 200, `duplicate: true` |
 
 The idempotency of `/register` keyed on the pair is not decoration. A controller
 that received a 200 and crashed before writing the `clusterID` into its Secret
@@ -454,6 +456,65 @@ outside the bounds of v1.
 connection sooner, the controller gets disconnects instead of empty responses and
 it looks like network instability.
 
+Sessions add four rows: a message is at most 64 KiB and a fetch returns at most
+16; a turn's reply is at most 64 KiB, with at most 20 questions of 2 KiB.
+
+---
+
+## 10a. Sessions
+
+A run with `spec.session` keeps its pod between turns and takes the person's
+messages (architecture §12.5, agent runtime contract §14a). Nothing in this
+contract changes direction for it: the backend still only answers.
+
+**Messages go down as a command and a read.** The backend holds a run's
+messages in `run_messages`, each with a `seq` from 1. While any message of a
+run has not been answered, every response that carries commands for it — the
+heartbeat, the ack, the completion — carries `{type: messages, seq: N}`, `N`
+the highest seq it holds. A controller whose volume already holds `N` does
+nothing. One that does not calls `GET /leases/{runID}/messages?epoch=E&after=M`,
+`M` the highest it holds, and gets the next 16 at most, in order; it writes them
+to its volume, records the highest in the run's state (`status.session.fetchedSeq`
+on Kubernetes, the row on a Docker host) and serves them to the pod. A command
+rather than a payload because commands are rebuilt from the run's columns on
+every response and have no queue: a stream of messages would need one, a number
+does not. A fetch marks what it returned delivered, which is the only state a
+person sees before the answer. The latency is one heartbeat interval, ten
+seconds by default.
+
+The read is fenced like `/ack`: a stale epoch is `EpochMismatch`, abandon. A
+new epoch is a new attempt that does not reopen the session (runtime contract
+§14a), so messages never follow a run to another cluster.
+
+**Closing is a command.** A person's request to close a session is
+`{type: closeSession}` in the same responses until the run is terminal. The
+controller records it (the annotation `haliphron.io/session-close-requested-at`,
+or the row) and answers the pod's next poll with `close: true`.
+
+**Turns go up as a relayed report.** The pod posts each finished turn to its
+controller, which writes it to its volume before it answers and forwards it to
+`POST /ingest/turns` with the run's epoch and attempt, repeating until it gets
+an answer other than a retry; `status.session.forwardedTurn` records the
+highest the backend has accepted, and the file is removed then. The backend
+validates the report as the pod's word (`TurnReport.Validate`), stores the reply
+as the agent's message of that turn, marks every message up to `consumedSeq`
+answered and raises the run's turn — each idempotent, so a repeat is
+`duplicate: true`. The reply is never in the heartbeat: a heartbeat repeats
+every ten seconds, and a 64 KiB reply per session per heartbeat would be most of
+its weight. What the heartbeat carries is `RunObservation.session`, the state
+between turns (`working`, `awaiting`, `closing`) and the highest turn, so the
+backend can show a session waiting for its person.
+
+**Messages nobody will answer are marked, not dropped.** When a run with a
+session reaches a terminal status, every message of it not yet answered is
+marked undelivered in the same transaction, and the person reading the run's
+messages sees that.
+
+**Credentials outlive the session.** Everything the backend issues for a run
+with a time bound — the per-run MCP token, the object-store bundle's expiry — is
+sized for `maxLifetimeSeconds + timeoutSeconds` rather than `timeoutSeconds`,
+so a session's later turns do not find them expired.
+
 ---
 
 ## 11. Version compatibility
@@ -493,6 +554,7 @@ cluster whose controller does not declare it **waits in Queued** until one does
 |---|---|---|
 | `extraRepos` | a run with `spec.extraRepos` | sets `HALIPHRON_EXTRA_REPOS` from it and mounts a writable `/repos` (agent runtime contract §2) |
 | `environments` | a run with `spec.runtime.environments` | mounts each named environment read-only at `/opt/env/<name>` from its own catalogue and sets `HALIPHRON_ENVIRONMENTS` (agent runtime contract §2.3). Declared by the Kubernetes controller only: a Docker host mounts no environments |
+| `sessions` | a run with `spec.session` | sets the `HALIPHRON_SESSION_*` variables, sizes the pod's deadline for the session, acts on `messages` and `closeSession`, serves the pod's messages poll and relays its turns (section 10a, agent runtime contract §14a) |
 
 A capability list rather than a version comparison: development builds report a
 placeholder version, and a feature is the one thing the backend actually needs
@@ -627,6 +689,11 @@ side.
 - [x] a terminal status without a completion but with `completion.json` in storage → the cost and `prURL` are lifted from it
 - [x] a lease of a run admitted with files carries their manifest, and `GET /leases/{runID}/inputs/{file}` streams each with its digest and `no-store`
 - [x] `GET /leases/{runID}/inputs/{file}` under a stale epoch → 409 `abandon`; for a file the manifest does not name → 404 `InputNotFound`, `fatal`
+- [ ] a run with `spec.session` is leased only to a poll that declares `sessions`, and waits in `Queued` otherwise
+- [ ] while a message is unanswered every command-carrying response holds `messages` with the highest seq; `GET /leases/{runID}/messages` returns those above `after`, at most 16, marks them delivered, and under a stale epoch is 409 `abandon`
+- [ ] a close request is `closeSession` until the run is terminal
+- [ ] `/ingest/turns` stores the reply once, marks messages up to `consumedSeq` answered, raises the turn, and a repeat is `duplicate: true`; a report breaking a limit is 400 `fatal`
+- [ ] a run with a session reaching a terminal status marks its unanswered messages undelivered
 
 Row 4 is the one that changed while it was being implemented. It read "the work
 goes to another cluster"; `expire_ack.sql` keeps the assignment instead, and

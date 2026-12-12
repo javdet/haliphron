@@ -408,4 +408,5 @@ var ContractEnv = []string{
 	EnvPrompt, EnvPromptSHA256, EnvCompletedPhases,
 	EnvLogChunkSeconds, EnvOTLPEndpoint, EnvTraceparent,
 	EnvArtifactMode, EnvStoragePrefix, EnvImageVersion,
+	EnvSessionIdleSeconds, EnvSessionMaxSeconds, EnvSessionMaxTurns,
 }

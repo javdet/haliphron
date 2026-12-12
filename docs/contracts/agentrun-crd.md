@@ -310,6 +310,14 @@ Without it, after a restart the controller either resends everything forever or
 loses the condition "do not delete the CR until the backend has heard the
 outcome".
 
+`status.session` is the same bookkeeping for a run with `spec.session`
+(Cluster API §10a): `fetchedSeq`, the highest of the person's messages on the
+controller's volume; `turn`, the highest turn the pod has reported; and
+`forwardedTurn`, the highest the backend has accepted, so a turn between the two
+is still to be sent after a restart. `state` is the pod's last word — `working`,
+`awaiting` or `closing`. The messages and the turns themselves are on the
+volume, never in the status: a message is up to 64 KiB.
+
 ### Deriving the phase from the Job and the pod
 
 The one place where controller bugs live, so the table is exhaustive:
@@ -409,6 +417,8 @@ acknowledgements by design (a repeat is harmless).
 |---|---|---|
 | `cancel` | delete the Job with `gracePeriodSeconds`, drive to `Cancelled` | reports; including the result, if the pod managed to upload it |
 | `abandon` | delete the Job and the CR | **reports nothing** |
+| `messages` | if `seq` is above `status.session.fetchedSeq`, fetch the messages above it, write them to the volume, raise `fetchedSeq` | nothing of its own; the pod's turns report the answers |
+| `closeSession` | record the annotation `haliphron.io/session-close-requested-at`; the pod's next messages poll answers `close: true` | the pod's completion, with reason `SessionClosed` |
 
 The `haliphron.io/terminate-job` finalizer holds the CR until the Job and the pod
 have stopped. It is removed **unconditionally** after a bounded wait
@@ -453,7 +463,7 @@ interpreted depends on these values.
 |---|---|---|
 | `restartPolicy` | `Never` | a restart inside the pod is invisible from outside |
 | `backoffLimit` | `0` | every attempt is a controller decision, counted and reported |
-| `activeDeadlineSeconds` | `timeoutSeconds` + slack for the clone and the upload | a backstop; the normal timeout must have time to upload the partial result |
+| `activeDeadlineSeconds` | `timeoutSeconds` + slack for the clone and the upload; for a run with `spec.session`, `session.maxLifetimeSeconds` more | a backstop; the normal timeout must have time to upload the partial result, and a session's last turn must have time to run |
 | requests | `runtime.resources.requests`; a resource it does not state is requested **at its limit** | With no requests stated, QoS class Guaranteed: an agent evicted halfway costs an hour of work and a second bill for the model. A lower request is the role's explicit choice of Burstable. A request above its limit is refused (`InvalidSpec`, field `runtime.resources.requests.<name>`), never raised into a limit |
 | `automountServiceAccountToken` | `false` | the pod does not need the cluster API |
 | `securityContext` | non-root, `readOnlyRootFilesystem: true`, `allowPrivilegeEscalation: false`, seccomp `RuntimeDefault` | section 14 of the architecture. Writes are needed in four directories, all emptyDir — five with `/repos`, mounted only for a run with `spec.extraRepos`; the root stays read-only because the image moves the CLI caches into `$HOME` (contract 3, delta R6) |

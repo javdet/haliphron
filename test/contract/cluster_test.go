@@ -59,6 +59,16 @@ func TestClusterAPIGoTypesMatchSchema(t *testing.T) {
 		{"StatusIngestResult", reflect.TypeOf(clusterv1.StatusIngestResult{})},
 		{"CompletionIngestRequest", reflect.TypeOf(clusterv1.CompletionIngestRequest{})},
 		{"CompletionIngestResponse", reflect.TypeOf(clusterv1.CompletionIngestResponse{})},
+		{"SessionObservation", reflect.TypeOf(clusterv1.SessionObservation{})},
+		{"LeaseMessagesResponse", reflect.TypeOf(clusterv1.LeaseMessagesResponse{})},
+		{"SessionMessage", reflect.TypeOf(runv1.SessionMessage{})},
+		{"TurnIngestRequest", reflect.TypeOf(clusterv1.TurnIngestRequest{})},
+		{"TurnIngestResponse", reflect.TypeOf(clusterv1.TurnIngestResponse{})},
+		{"TurnReport", reflect.TypeOf(runv1.TurnReport{})},
+		{"TurnReply", reflect.TypeOf(runv1.TurnReply{})},
+		{"TurnQuestion", reflect.TypeOf(runv1.TurnQuestion{})},
+		{"SessionSummary", reflect.TypeOf(runv1.SessionSummary{})},
+		{"SessionSpec", reflect.TypeOf(runv1.SessionSpec{})},
 	}
 
 	var diffs []string
@@ -105,7 +115,22 @@ func TestProblemCodesMatchSchema(t *testing.T) {
 
 	assertEnumMatches(t, "Command.type",
 		enumOf(t, dig(t, doc, "components", "schemas", "Command", "properties", "type")),
-		[]string{string(clusterv1.CommandCancel), string(clusterv1.CommandAbandon)})
+		[]string{string(clusterv1.CommandCancel), string(clusterv1.CommandAbandon),
+			string(clusterv1.CommandMessages), string(clusterv1.CommandCloseSession)})
+
+	endReasons := make([]string, 0, len(runv1.SessionEndReasons))
+	for _, r := range runv1.SessionEndReasons {
+		endReasons = append(endReasons, string(r))
+	}
+	assertEnumMatches(t, "SessionSummary.endReason",
+		enumOf(t, dig(t, doc, "components", "schemas", "SessionSummary", "properties", "endReason")),
+		endReasons)
+	assertEnumMatches(t, "TurnReply.state",
+		enumOf(t, dig(t, doc, "components", "schemas", "TurnReply", "properties", "state")),
+		[]string{string(runv1.TurnNeedsInput), string(runv1.TurnDone)})
+	assertEnumMatches(t, "SessionState",
+		enumOf(t, dig(t, doc, "components", "schemas", "SessionState")),
+		[]string{string(runv1.SessionWorking), string(runv1.SessionAwaiting), string(runv1.SessionClosing)})
 
 	assertEnumMatches(t, "AckRequest.rejection.code",
 		enumOf(t, dig(t, doc, "components", "schemas", "AckRequest",

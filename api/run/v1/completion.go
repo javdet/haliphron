@@ -96,6 +96,10 @@ type CompletionReport struct {
 	// reconciling depth and cost.
 	// +optional
 	ChildRunIDs []ULID `json:"childRunIDs,omitempty"`
+
+	// Session is present for a run with a session: how many turns this
+	// attempt took and why the session ended (§14a).
+	Session *SessionSummary `json:"session,omitempty"`
 }
 
 // CompletionStatus is the pod's own verdict. It is derivable from the exit code

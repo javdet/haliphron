@@ -178,6 +178,13 @@ type RenderedRunSpec struct {
 
 	Runtime RuntimeSpec `json:"runtime"`
 
+	// Session keeps the pod after the agent's first answer, for follow-up
+	// messages (agent runtime contract §14a). Absent, the run is one-shot.
+	// A controller that does not declare the sessions feature is never leased
+	// a run with one.
+	// +optional
+	Session *SessionSpec `json:"session,omitempty"`
+
 	// +optional
 	ToolPolicy *ToolPolicy `json:"toolPolicy,omitempty"`
 	// +optional

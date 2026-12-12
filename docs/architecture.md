@@ -51,7 +51,7 @@ The contracts worked out (normative; this document is their rationale):
 
 ### Non-goals for v1
 - Multi-tenancy, billing, per-organization quotas.
-- Interactive agents. An agent is one-shot: it starts, does the work, dies.
+- Interactive agents. An agent is one-shot: it starts, does the work, dies. The one exception is a **session** (section 12.5, ADR 40): a role may keep its pod alive after the answer and take follow-up messages over REST and MCP until it falls idle. There is still no terminal, no inbound connection to the pod and no conversation that survives the pod.
 - Our own inference or LLM proxy. The agent talks to OpenRouter or a compatible endpoint directly.
 - Replacing CI. Haliphron opens a PR; the customer's existing CI takes it from there.
 - Verifying that the task was actually solved (see the decision on question 2).
@@ -1077,6 +1077,19 @@ A schedule is a run template, a five-field cron expression (or an `@hourly`-styl
 5. A fire admission refuses (a deleted role) spends its slot and records why on the schedule; a fire that fails for any other reason stays due and is retried on the next pass.
 6. **Run now** admits the template at once, attributed to the caller, outside the policy, and leaves `next_run_at` where it was.
 
+### 12.5 A session: one pod, several turns
+
+A run is one-shot by default. A role may enable a **session** instead: after the agent answers, the pod stays, and a person (through REST or MCP) can send the agent a follow-up message, which continues the same conversation in the same working tree. The point is the second answer's latency and context: no new pod, no clone, no plugin install, no prompt that has to restate what the first turn established. A clarifying question is the typical use: the agent ends its turn with questions, the client shows them, the person's answers are the next message.
+
+1. **A turn is one run of the agent's CLI.** Turn 1 takes the prompt. Each later turn starts the CLI again with the previous conversation resumed from its own transcript on the pod's disk (`claude -p --resume <session id>` and its equivalent in each runtime), and the messages received since as its prompt. The CLI exits between turns; the entrypoint, not the CLI, is what waits. A turn has the run's `timeoutSeconds` of its own.
+2. **Messages flow the way everything flows: outward-initiated.** A message is a row in `run_messages`. The backend tells the owning controller in the heartbeat that messages are waiting; the controller fetches them with the run's epoch and keeps them on its volume; the pod long-polls the controller's callback Service for them. Nothing connects to the pod: its ingress stays closed (section 14), on Kubernetes and on a Docker host alike.
+3. **Every turn is made durable before the next one starts.** `parse`, `output` and `persist` run for every turn, then `commit` and `push` when the turn changed the working tree, and the pull request is opened after the first push. The turn's answer travels back like a report: pod → controller, held on the controller's volume, forwarded until the backend has it, and stored as the agent's message.
+4. **A session ends** when it has been idle for its idle timeout (15 minutes by default), when its lifetime is spent (2 hours by default), when it has used its turns, when the agent says it is done, when somebody closes it, or when the run is cancelled. Ending a session is not a failure: the run's exit code is its last turn's, and a session that ends after a good turn is `Succeeded`, with the reason saying why it ended. A message that arrives after the end is reported back as undelivered, never silently dropped.
+5. **A session holds a slot while it waits**, and an idle pod still pins its requests and any cooperative locks its run holds. So a session is opt-in per role, every bound is a limit the role sets and a request can only narrow, and the installation caps how many sessions may be open at once; admission refuses a session run beyond the cap rather than queueing it behind sessions that may idle for an hour.
+6. **A session lives and dies with its pod.** A retry after an eviction does not reopen it: the new attempt finishes the work already paid for, as any retry does, and ends the session as lost. Resuming a conversation on a new pod needs the transcript to travel back to it, and the pod has no read path from storage (section 9.2); that is deferred, not designed away.
+
+The contracts carry it in their own terms: `sessions` is a controller feature a session run waits for ([Cluster API](contracts/cluster-api.md)), `spec.session` and `status.session` are in the [CRD](contracts/agentrun-crd.md), the turn loop is section 14a of the [runtime contract](contracts/agent-runtime.md), and `run_messages` is in the [store](contracts/run-store.md).
+
 ---
 
 ## 13. Contracts
@@ -1489,6 +1502,7 @@ The split is fundamental: a target cluster needs neither the database, nor the U
 | 34 | The CR's `spec` is immutable; a new epoch means a new CR | Updating `leaseEpoch` in place | The status is obliged to describe the run that actually started. A change of ownership must not inherit somebody else's status |
 | 35 | Pruning of unknown fields is cured by the spec hash and a negative ack | Relying on the "ignore the unfamiliar" rule | In a CR it means "delete silently": the run executes with a lost setting, and nobody finds out |
 | 36 | An attempt is a separate Job, `backoffLimit: 0` | Relying on the Job's `backoffLimit` | A restart by Kubernetes is invisible: it does not grow `attempt`, never reaches the report, and bypasses the "retry only for infra" rule |
+| 40 | A role may keep its pod alive as a **session**: the pod waits between turns, each turn a fresh CLI process resuming the conversation from its own transcript, messages pulled by the pod from its controller | One CLI process kept open on a stream of input for the whole session; or a new run per message, resuming from a transcript stored with the run; or no sessions | A process per turn is the same in all three runtimes, gives every turn the existing timeout, crash and persist rules, and holds no MCP server open through an idle hour. A run per message pays a pod start, a clone and a plugin install for every answer, which is the latency the feature exists to remove. Pulling keeps the pod's ingress closed and works unchanged on a Docker host |
 | 39 | A role may put credentials into the agent's environment, through `secretEnv` and the per-run Secret's `agent-env.json`: the one deliberate exception to ADR 33 | No exception, and no plugin MCP server that needs a credential; or a credential file the agent is pointed at | A plugin's MCP server takes its credential by `${NAME}` expansion from the environment of the CLI that starts it, and there is no other place to put it. The role is the decision to accept that the agent can read the value. Bounded by refusing reserved names on both sides (the model key's, the CLIs', `HALIPHRON_*`, `GIT_*`, `PATH`, `LD_PRELOAD`, …), by redacting every value, and by the operator: the credential is a narrow one — for chat replies, a separate bot account that is a member only of the channels it answers in, never the listener's or another system's bot token |
 
 ---
@@ -1532,6 +1546,8 @@ The scheduler (shipped early, targeting runs; workflow targets follow phase 3), 
 **Phase 5 — approval steps, `run_agent(wait=true)`, parallel code editing with a conflict resolver.** (opencode, originally here, is built ahead of its phase — below.)
 
 **Built ahead of its phase — opencode as the third runtime.** One more column of the role translation table, rules for a CLI whose permissions are configuration rather than flags, and marketplace plugins imported as skills, agents, commands and MCP servers, since opencode has no marketplaces of its own. The contract is section 8 of [agent-runtime.md](contracts/agent-runtime.md).
+
+**Built ahead of its phase — agent sessions.** A role may keep the agent's pod for follow-up messages over REST and MCP (section 12.5, ADR 40). It touches every contract additively: a controller feature, a spec and a status block in the CRD, a turn loop in the image, a table in the store.
 
 **Built ahead of its phase — a single Docker host as a runtime.**
 `haliphron-dockerhost` (module `dockerhost/`) runs agents as containers on one Linux host with Docker, for installations without Kubernetes. It is a controller in the sense of section 7, not a `DockerLauncher` behind the Kubernetes one: it registers as a cluster with `runtimeKind: docker`, leases and reports over the unchanged Cluster API, and runs the unchanged image under contract 3. Its durable state is a SQLite row per run in place of the `AgentRun`, and its isolation is a bridge network with inter-container traffic off plus an installed firewall that the controller verifies behaviourally, in place of the NetworkPolicy (section 14). The Kubernetes controller is untouched; the backend change is the additive `runtimeKind`. Contract: [docker-host.md](contracts/docker-host.md).

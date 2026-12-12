@@ -117,6 +117,9 @@ are inherited by every child process, including the agent itself.
 | `HALIPHRON_TRACEPARENT` | no | `spec.observability.traceparent` | The parent context: workflow → step → attempt |
 | `HALIPHRON_STORAGE_PREFIX` | no | controller | Informational, for log readability. There is deliberately no companion bucket variable: the pod addresses no bucket by name in either mode |
 | `HALIPHRON_IMAGE_VERSION` | no | image | Baked in at build time, returned in the report |
+| `HALIPHRON_SESSION_IDLE_SECONDS` | no | `spec.session.idleTimeoutSeconds` | Present only for a run with a session, and its presence is what makes the run one (§14a): the pod waits this long after a turn for a message before it ends the session |
+| `HALIPHRON_SESSION_MAX_SECONDS` | no | `spec.session.maxLifetimeSeconds` | Counted from the start of the first turn; no turn starts after it. Set with the one above, or the pair is exit 30, `MalformedConfiguration` |
+| `HALIPHRON_SESSION_MAX_TURNS` | no | `spec.session.maxTurns` | Turns of the session, the first included. Set with the one above |
 
 The list is normative: it also lives as `ContractEnv` in
 [api/run/v1/runtime.go](../../api/run/v1/runtime.go), and the contract test
@@ -1369,6 +1372,117 @@ arrive, the controller, which knows it ordered the kill.
 
 ---
 
+## 14a. Sessions
+
+A run whose spec has `session` keeps its pod after the agent's first answer and
+takes follow-up messages from the person who started it, until the session
+ends (architecture §12.5, ADR 40). The three `HALIPHRON_SESSION_*` variables are
+how the pod knows; without them every rule of this section is absent and the
+pod behaves exactly as sections 3 to 14 describe.
+
+**A turn is one run of the agent's CLI.** Turn 1 is the pipeline of section 3
+as it stands, prompt and all. After it the entrypoint does not go on to
+`finalize`; it waits. Each later turn starts the CLI again resuming the same
+conversation from the CLI's own transcript on the pod's disk, with the messages
+received since as its prompt, and goes through `run`, `parse`, `output`,
+`persist`, `commit`, `push` and `pr` again, in that order, under the same
+rules. `finalize` and `notify` run once, when the session ends.
+
+| Runtime | Turn 1 | A later turn |
+|---|---|---|
+| `claude-code` | as in section 8 | the same arguments plus `--resume <session id>`, the id from turn 1's result |
+| `codex` | as in section 8 | `codex exec resume <session id>` with the same options |
+| `opencode` | as in section 8 | the same arguments plus `--session <session id>` |
+
+A turn whose CLI reported no session id cannot be resumed: the session ends
+after it, `SessionLost`. The transcript lives in the CLI's state under `$HOME`,
+which is the pod's own volume, and travels nowhere.
+
+**The prompt of a later turn** is the messages it took, oldest first, each as
+the person wrote it, separated by a line `--- message N ---`. The system prompt
+of a session run carries one more paragraph than section 7b's: that the agent
+is in a session, that the person reads its final message as the answer and can
+reply, and that it may leave `/workspace/.haliphron/turn.json` saying how it
+left the turn: `{"state": "needsInput" | "done", "questions": [{"id", "text",
+"options"}]}`. The file is optional and read the way `output.json` is (no
+symlink, 64 KiB); a file that does not parse is ignored and logged, never a
+failure. Absent, the state is `needsInput` and there are no questions. The
+entrypoint removes it before each turn, so a turn never inherits the last
+one's.
+
+**Messages are pulled.** Between turns the entrypoint long-polls
+`GET {callback}/messages?runID=…&after=N&wait=30`, `N` being the highest seq it
+has taken. The controller answers as soon as it holds messages above `N`, with
+at most 16, or with `close: true` once the session has been asked to close, or
+after the wait with nothing. A refused or failed poll is retried with backoff
+inside the idle window; the poll's failure is never the session's end, only
+the clock is. The pod has no inbound port in this either.
+
+**A turn is reported before the next one starts.** After a turn's `pr` phase the
+entrypoint posts a `TurnReport` to `{callback}/turns`: the turn number, the
+highest seq it answered (`consumedSeq`, 0 for turn 1), its exit code and reason,
+the reply — the CLI's final message, redacted, at most 64 KiB, with the state
+and questions of `turn.json` — and that turn's usage. The controller answers 200
+once the report is on its volume. The post is retried like the completion
+webhook (section 13) and then given up: the turn is persisted and pushed
+whatever happens to its report, and the next turn may start.
+
+**Each turn is durable before the next one starts**, for the same reason
+`persist` precedes git in section 3. `result.md` and `output.json` are written
+again by every turn and hold the latest one's: the run's result is its last
+answer. `commit` is skipped for a turn that changed nothing; `push` pushes the
+target branch with `--force-with-lease`, as for one turn; `pr` opens the pull
+request after the first push and, once one exists, records it and changes
+nothing. The phase reports of section 6 and the checkpoint are turn 1's: a phase
+is reported once per attempt, so `completedPhases` says how far the first turn
+got, which is what a retry needs to know.
+
+**Each turn has `HALIPHRON_TIMEOUT_SECONDS`** for its `run` phase, with the
+timeout behaviour of section 14: a turn that times out exits 11, is reported
+and persisted, and does not end the session. A turn that fails in any other
+way is reported with its code and does not end it either, except a storage
+failure (21) or a configuration failure (30), which end it at once: the next
+turn would meet the same failure with the model already paid for.
+
+**The session ends** at the first of:
+
+| Reason | When |
+|---|---|
+| `SessionIdle` | no message has arrived for `HALIPHRON_SESSION_IDLE_SECONDS` since the last turn ended |
+| `SessionClosed` | the messages poll answered `close: true`; a turn under way finishes first |
+| `SessionDone` | the agent left a turn with `state: done` |
+| `SessionLifetime` | `HALIPHRON_SESSION_MAX_SECONDS` have passed since turn 1 started; a turn under way finishes, no new one starts |
+| `SessionTurns` | the turn just finished was number `HALIPHRON_SESSION_MAX_TURNS` |
+| `SessionLost` | an attempt after the first, or a turn without a session id: see below |
+
+Messages that arrived and were not answered when the session ends are left for
+the backend to mark undelivered; the pod does not take a turn for them. Then
+`finalize` and `notify` run once. The completion report carries
+`session: {turns, endReason}`, and its usage is the sum of every turn's.
+
+**Ending a session is not a failure.** The run's exit code is its last turn's:
+0 after a good turn, whatever ended the session, so a session that went idle
+after a good answer is `Succeeded`, with the end reason as the run's reason. A
+`SIGTERM` (cancellation, eviction) during a wait ends the session at once and
+goes through section 14's shutdown; during a turn it is section 14 as it
+stands.
+
+**A session is not reopened on a new attempt.** The transcript is on the pod
+that died, and the pod has no read path from storage (section 9). An attempt
+after the first runs section 3 as a retry always does — the checkpoint skips
+the model if turn 1 was persisted — and then ends the session at once,
+`SessionLost`, without waiting for messages. Resuming a conversation on a new
+pod is deferred (section 20).
+
+**Deadlines.** The controller sizes the pod's deadline for the whole session:
+`activeDeadlineSeconds` is `maxLifetimeSeconds` plus one turn's
+`timeoutSeconds` plus the slack it adds for a one-shot run, so the backstop
+never cuts the last turn short. The credentials the run carries must outlive
+the session for the same reason, and the backend issues them for that long
+(Cluster API §10a).
+
+---
+
 ## 15. Security inside the pod
 
 Section 14 of the architecture defines the perimeter; here is what the image is
@@ -1477,6 +1591,7 @@ say what they say, and what to look at during review.
 | R15 | The agent child process's environment | inherits everything | reduced to the model key and the MCP headers | this document, §2.2 |
 | R16 | The name of the runtime switch | `AGENT_TYPE` (from nib) | `HALIPHRON_AGENT` | `runtime.go` |
 | R17 | Input files | an init container in phase 3, with credentials of its own | the `inputs` phase after `clone`, reading from the controller with the callback token; the manifest in the Secret as `inputs.json` | this document §2.4, §3, §17; `runtime.go`, `inputs.go`, `progress.go` |
+| R18 | One answer per pod | the pod exits after its answer | a run with `session` waits between turns, resuming the CLI's conversation, pulling messages from the controller and posting each turn to it | §14a, `session.go`, `progress.go` |
 
 ---
 
@@ -1635,3 +1750,4 @@ needs a kubelet.
 | 4 | Verifying cost inside the pod | Not doing it: the pod is an interested party and its arithmetic is untrustworthy by construction | Once there is a proxy in front of the LLM; accounting moves there and becomes unforgeable |
 | 5 | Input artifacts of workflow steps | The `inputs` phase and the controller's callback route (section 2.4), with the previous step's artifacts as the source; no init container (R17) | Phase 3, together with the workflow engine |
 | 6 | Signing the report with a per-pod key | Not doing it: `callback-token` gives the same origin guarantee inside the cluster, and per-pod key management is a separate operational burden | If a non-repudiation requirement for reports appears |
+| 7 | Resuming a session on a new attempt | Not doing it: the session ends `SessionLost` (§14a). The transcript would have to be uploaded after every turn and read back by the next pod, and the pod has no read path from storage | When evictions of session pods are frequent enough to matter. The transcript would travel like an input: uploaded as an artifact, fetched by the controller with the lease, read by the pod from the controller |

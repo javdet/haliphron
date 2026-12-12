@@ -114,6 +114,36 @@ type CompletionIngestResponse struct {
 	Commands []Command `json:"commands,omitempty"`
 }
 
+// TurnIngestRequest is one finished turn of a session, forwarded by the
+// controller as the pod posted it. Idempotent on (runID, epoch, attempt, turn):
+// the controller holds it on its volume and repeats it until the backend has
+// answered.
+type TurnIngestRequest struct {
+	ClusterID runv1.ULID       `json:"clusterID"`
+	RunID     runv1.ULID       `json:"runID"`
+	Epoch     int64            `json:"epoch"`
+	Attempt   int32            `json:"attempt"`
+	Turn      runv1.TurnReport `json:"turn"`
+}
+
+// TurnIngestResponse confirms a turn.
+type TurnIngestResponse struct {
+	RunID runv1.ULID `json:"runID"`
+	// Duplicate means the turn was already recorded and this changed nothing.
+	// +optional
+	Duplicate bool `json:"duplicate,omitempty"`
+	// +optional
+	Commands []Command `json:"commands,omitempty"`
+}
+
+// LeaseMessagesResponse answers GET /leases/{runID}/messages: the session's
+// messages above the controller's `after`, in seq order, at most
+// runv1.MaxMessagesPerFetch. Fetching marks them delivered.
+type LeaseMessagesResponse struct {
+	RunID    runv1.ULID             `json:"runID"`
+	Messages []runv1.SessionMessage `json:"messages"`
+}
+
 // ArtifactIngestRequest is one relayed object. The metadata is here and the
 // bytes are the request body, for the reason the pod's own upload puts them
 // there: base64 in a JSON field costs a third of the size on the one path in

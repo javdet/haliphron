@@ -594,6 +594,43 @@ spec:
                 required:
                 - timeoutSeconds
                 type: object
+              session:
+                description: |-
+                  Session keeps the pod after the agent's first answer, for follow-up
+                  messages (agent runtime contract §14a). Absent, the run is one-shot.
+                  A controller that does not declare the sessions feature is never leased
+                  a run with one.
+                properties:
+                  idleTimeoutSeconds:
+                    description: |-
+                      IdleTimeoutSeconds ends the session when no message has arrived this
+                      long after the last turn ended.
+                    format: int32
+                    maximum: 86400
+                    minimum: 60
+                    type: integer
+                  maxLifetimeSeconds:
+                    description: |-
+                      MaxLifetimeSeconds is counted from the start of the first turn. No turn
+                      starts after it; a turn under way when it passes finishes, within its
+                      own timeout.
+                    format: int32
+                    maximum: 86400
+                    minimum: 300
+                    type: integer
+                  maxTurns:
+                    description: |-
+                      MaxTurns counts turn 1. A session that has used them ends after the
+                      last one.
+                    format: int32
+                    maximum: 1000
+                    minimum: 2
+                    type: integer
+                required:
+                - idleTimeoutSeconds
+                - maxLifetimeSeconds
+                - maxTurns
+                type: object
               toolPolicy:
                 description: |-
                   ToolPolicy is already intersected with the policy ceiling. The controller
@@ -1040,6 +1077,36 @@ spec:
                       tight create/fail loop against the API server.
                     format: date-time
                     type: string
+                type: object
+              session:
+                description: |-
+                  Session is a session's progress, for a run that has one: what the
+                  controller holds of the person's messages and of the pod's turns. Here
+                  rather than in memory for the reason Reported is: a restart must
+                  neither fetch everything again nor lose a turn it has not forwarded.
+                properties:
+                  fetchedSeq:
+                    description: FetchedSeq is the highest message seq on the controller's
+                      volume.
+                    format: int64
+                    minimum: 0
+                    type: integer
+                  forwardedTurn:
+                    description: |-
+                      ForwardedTurn is the highest turn the backend has accepted. A turn
+                      between it and Turn is on the controller's volume, waiting to be sent.
+                    format: int32
+                    minimum: 0
+                    type: integer
+                  state:
+                    description: 'State is what the pod last said: working, awaiting
+                      or closing.'
+                    type: string
+                  turn:
+                    description: Turn is the highest turn the pod has reported finishing.
+                    format: int32
+                    minimum: 0
+                    type: integer
                 type: object
               startedAt:
                 format: date-time

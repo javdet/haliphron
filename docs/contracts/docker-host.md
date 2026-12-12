@@ -70,14 +70,22 @@ with its Secret and its ConfigMap.
 | `epoch`, `lease_attempt` | `spec.leaseEpoch`, the lease's attempt |
 | `spec` (JSON `RenderedRunSpec`) | `spec`, immutable |
 | `spec_raw_sha256` | diagnostic: the digest of the spec as it arrived on the wire |
-| `status` (JSON) | `status`: phase, reason, attempt, container, startup anchor, stop record, retry budget, completed phases, result refs, artifacts-relayed, reported |
+| `status` (JSON) | `status`: phase, reason, attempt, container, startup anchor, stop record, retry budget, completed phases, result refs, artifacts-relayed, reported, session |
 | `leased_at`, `acked_at` | the `leased-at` and `acknowledged-at` annotations |
 | `cancel_requested_at`, `cancel_grace_seconds`, `cancel_reason` | the cancel annotations |
 | `abandoned_at` | the abandon annotation |
+| `session_close_requested_at` | the `session-close-requested-at` annotation |
 | `callback_token` | the Secret's `callback-token` key, minted here |
 | `materials` (JSON: prompt, secrets, role files, artifact bundle, input manifest) | the per-run Secret and ConfigMap |
 | `version` | `resourceVersion`: every write is a compare-and-swap on it |
 | `created_at`, `terminal_at` | creation timestamp; the TTL anchor |
+
+A run with `spec.session` is carried out as on Kubernetes (Cluster API §10a): a
+`messages` command fetches into the same spool the inputs use, under the run's
+own directory; the callback server answers the pod's messages poll and takes
+its turns onto the spool; `status.session` holds `fetchedSeq`, `turn` and
+`forwardedTurn`. The run's deadline (§7.3) gets `session.maxLifetimeSeconds`
+more, as `activeDeadlineSeconds` does.
 
 The rules are the CRD contract's §14, unchanged: **reconciliation remembers
 nothing** — every decision is a function of the row and of what the daemon

@@ -291,6 +291,51 @@ paths:
         '429': {$ref: '#/components/responses/RateLimited'}
         '500': {$ref: '#/components/responses/ServerError'}
 
+  /leases/{runID}/messages:
+    get:
+      tags: [lease]
+      operationId: getLeaseMessages
+      summary: Fetch the messages waiting for a run's session
+      description: |
+        The person's messages to a run's session (agent runtime contract §14a)
+        whose `seq` is above `after`, in `seq` order, at most 16. The controller
+        calls it when a `messages` command names a `seq` above the highest it
+        holds, keeps what it read on its volume, and serves it to the pod; the
+        pod never reaches the backend. Fetching marks the messages delivered.
+
+        Requires the run's current epoch, like `/ack`: a stale one is
+        `EpochMismatch`, action abandon. A run without a session answers an
+        empty list. The response is `no-store`, and neither side logs a
+        message's text.
+      parameters:
+        - $ref: '#/components/parameters/RunID'
+        - $ref: '#/components/parameters/ControllerVersion'
+        - $ref: '#/components/parameters/Traceparent'
+        - name: epoch
+          in: query
+          required: true
+          schema: {$ref: '#/components/schemas/Epoch'}
+        - name: after
+          in: query
+          required: false
+          description: The highest `seq` the controller already holds; 0 or absent for none.
+          schema: {type: integer, format: int64, minimum: 0}
+      responses:
+        '200':
+          description: The messages
+          headers:
+            Cache-Control: {$ref: '#/components/headers/NoStore'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LeaseMessagesResponse'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/RunNotFound'}
+        '409': {$ref: '#/components/responses/EpochMismatch'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '500': {$ref: '#/components/responses/ServerError'}
+
   /clusters/{clusterID}/heartbeat:
     post:
       tags: [heartbeat]
@@ -418,6 +463,42 @@ paths:
         '429': {$ref: '#/components/responses/RateLimited'}
         '500': {$ref: '#/components/responses/ServerError'}
         '503': {$ref: '#/components/responses/Unavailable'}
+
+  /ingest/turns:
+    post:
+      tags: [ingest]
+      operationId: ingestTurn
+      summary: One finished turn of a session
+      description: |
+        The pod posts a finished turn to its controller before it starts the
+        next one; the controller keeps it on its volume and forwards it here
+        unchanged until this answers. The backend records the agent's reply as
+        a message of the run, marks every message up to `turn.consumedSeq`
+        answered, and raises the run's turn. Idempotent on
+        `(runID, epoch, attempt, turn.turn)`: a repeat is `duplicate: true` and
+        changes nothing. A stale epoch is `EpochMismatch`, action abandon.
+      parameters:
+        - $ref: '#/components/parameters/ControllerVersion'
+        - $ref: '#/components/parameters/Traceparent'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/TurnIngestRequest'}
+      responses:
+        '200':
+          description: Accepted, or a duplicate
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TurnIngestResponse'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/RunNotFound'}
+        '409': {$ref: '#/components/responses/EpochMismatch'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '500': {$ref: '#/components/responses/ServerError'}
 
   /ingest/artifacts:
     post:
@@ -997,7 +1078,9 @@ components:
             `spec.extraRepos`: the pod receives `HALIPHRON_EXTRA_REPOS` and a
             `/repos` volume. `environments` is `spec.runtime.environments`: each
             is mounted read-only under `/opt/env` and the pod receives
-            `HALIPHRON_ENVIRONMENTS`. Unknown values are ignored.
+            `HALIPHRON_ENVIRONMENTS`. `sessions` is `spec.session`: the pod
+            receives the session environment and the controller serves its
+            messages and relays its turns. Unknown values are ignored.
           items: {type: string, maxLength: 64}
 
     LeaseResponse:
@@ -1215,6 +1298,7 @@ components:
             declares the `extraRepos` feature.
           items: {$ref: '#/components/schemas/ExtraRepoSpec'}
         runtime: {$ref: '#/components/schemas/RuntimeSpec'}
+        session: {$ref: '#/components/schemas/SessionSpec'}
         toolPolicy: {$ref: '#/components/schemas/ToolPolicy'}
         budget: {$ref: '#/components/schemas/BudgetSpec'}
         retry: {$ref: '#/components/schemas/RetrySpec'}
@@ -1225,6 +1309,33 @@ components:
           minimum: 0
           default: 86400
           description: How long after a terminal state to delete the CR (the Job, Pod, Secret and ConfigMap go with it by ownerReference)
+
+    SessionSpec:
+      type: object
+      description: |
+        Keeps the pod after the agent's first answer, for follow-up messages
+        (agent runtime contract §14a). Absent, the run is one-shot. Issued only
+        to a controller whose lease poll declares the `sessions` feature.
+      required: [idleTimeoutSeconds, maxLifetimeSeconds, maxTurns]
+      properties:
+        idleTimeoutSeconds:
+          type: integer
+          format: int32
+          minimum: 60
+          maximum: 86400
+          description: The session ends when no message has arrived this long after the last turn ended
+        maxLifetimeSeconds:
+          type: integer
+          format: int32
+          minimum: 300
+          maximum: 86400
+          description: Counted from the start of the first turn; no turn starts after it
+        maxTurns:
+          type: integer
+          format: int32
+          minimum: 2
+          maximum: 1000
+          description: Turns of the session, the first included. Not the CLI's own turns, which `runtime.maxTurns` bounds inside each
 
     RepoSpec:
       type: object
@@ -1711,6 +1822,25 @@ components:
             The time by the cluster's clock. A diagnostic detail, **not** a basis
             for ordering: the order is determined by `(attempt, phaseRank)`,
             because cluster clocks are not synchronized.
+        session: {$ref: '#/components/schemas/SessionObservation'}
+
+    SessionObservation:
+      type: object
+      description: |
+        Where a run's session is, for a run that has one. The turns arrive by
+        `/ingest/turns`; this is the state between them.
+      required: [state, turn]
+      properties:
+        state: {$ref: '#/components/schemas/SessionState'}
+        turn:
+          type: integer
+          format: int32
+          minimum: 0
+          description: The highest turn the pod has reported finishing; 0 before the first
+
+    SessionState:
+      type: string
+      enum: [working, awaiting, closing]
 
     ControllerHealth:
       type: object
@@ -1808,9 +1938,17 @@ components:
             reassigned, or the run was deleted): remove the Job and the CR, and
             **report nothing**.
 
+            `messages` — the run's session has messages up to `seq`: fetch
+            those above the highest the controller holds from
+            `GET /leases/{runID}/messages`. Repeated while any message is
+            unanswered; a controller already holding `seq` does nothing.
+
+            `closeSession` — the session takes no more turns and ends, once a
+            turn under way is done, with reason `SessionClosed`.
+
             The controller is obliged to ignore an unknown type rather than
             crash: the control plane may be newer (see the compatibility rule).
-          enum: [cancel, abandon]
+          enum: [cancel, abandon, messages, closeSession]
         runID: {$ref: '#/components/schemas/ULID'}
         epoch: {$ref: '#/components/schemas/Epoch'}
         reason: {type: string}
@@ -1819,6 +1957,11 @@ components:
           type: integer
           format: int32
           description: How long to give the pod to upload the partial result before SIGKILL
+        seq:
+          type: integer
+          format: int64
+          minimum: 0
+          description: For `messages`, the highest message seq the backend holds for the run
 
     # ---------- ingest ----------
 
@@ -1853,6 +1996,94 @@ components:
           description: "The reason for rejection, if `accepted: false`. The values come from `Problem.code`."
         action: {type: string, enum: [retry, backoff, abandon, resync, reregister, fatal]}
         currentEpoch: {$ref: '#/components/schemas/Epoch'}
+
+    TurnIngestRequest:
+      type: object
+      required: [clusterID, runID, epoch, attempt, turn]
+      properties:
+        clusterID: {$ref: '#/components/schemas/ULID'}
+        runID: {$ref: '#/components/schemas/ULID'}
+        epoch: {$ref: '#/components/schemas/Epoch'}
+        attempt: {$ref: '#/components/schemas/Attempt'}
+        turn: {$ref: '#/components/schemas/TurnReport'}
+
+    TurnIngestResponse:
+      type: object
+      required: [runID]
+      properties:
+        runID: {$ref: '#/components/schemas/ULID'}
+        duplicate: {type: boolean}
+        commands:
+          type: array
+          items: {$ref: '#/components/schemas/Command'}
+
+    LeaseMessagesResponse:
+      type: object
+      required: [runID, messages]
+      properties:
+        runID: {$ref: '#/components/schemas/ULID'}
+        messages:
+          type: array
+          maxItems: 16
+          items: {$ref: '#/components/schemas/SessionMessage'}
+
+    SessionMessage:
+      type: object
+      required: [seq, text, createdAt]
+      properties:
+        seq: {type: integer, format: int64, minimum: 1}
+        text: {type: string, maxLength: 65536}
+        createdAt: {type: string, format: date-time}
+
+    TurnReport:
+      type: object
+      description: One finished turn of a session, as the pod posted it to its controller (agent runtime contract §14a).
+      required: [runID, attempt, turn, consumedSeq, exitCode, reply, finishedAt]
+      properties:
+        runID: {$ref: '#/components/schemas/ULID'}
+        attempt: {$ref: '#/components/schemas/Attempt'}
+        turn: {type: integer, format: int32, minimum: 1}
+        consumedSeq:
+          type: integer
+          format: int64
+          minimum: 0
+          description: The highest message seq this turn answered; 0 for turn 1, which answered the prompt
+        exitCode: {type: integer, format: int32}
+        reason: {type: string}
+        reply: {$ref: '#/components/schemas/TurnReply'}
+        usage: {$ref: '#/components/schemas/Usage'}
+        finishedAt: {type: string, format: date-time}
+
+    TurnReply:
+      type: object
+      required: [text, state]
+      properties:
+        text: {type: string, maxLength: 65536}
+        state: {type: string, enum: [needsInput, done]}
+        questions:
+          type: array
+          maxItems: 20
+          items: {$ref: '#/components/schemas/TurnQuestion'}
+
+    TurnQuestion:
+      type: object
+      required: [text]
+      properties:
+        id: {type: string}
+        text: {type: string}
+        options:
+          type: array
+          maxItems: 10
+          items: {type: string}
+
+    SessionSummary:
+      type: object
+      required: [turns, endReason]
+      properties:
+        turns: {type: integer, format: int32, minimum: 0}
+        endReason:
+          type: string
+          enum: [SessionIdle, SessionClosed, SessionDone, SessionLifetime, SessionTurns, SessionLost]
 
     CompletionIngestRequest:
       type: object
@@ -1969,6 +2200,7 @@ components:
           maxItems: 64
           description: Runs spawned by this one through the per-run MCP token. For reconciling depth and cost accounting.
           items: {$ref: '#/components/schemas/ULID'}
+        session: {$ref: '#/components/schemas/SessionSummary'}
 
     RuntimeInfo:
       type: object

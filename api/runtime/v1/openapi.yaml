@@ -369,6 +369,100 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
 
+  /messages:
+    get:
+      tags: [session]
+      operationId: getMessages
+      summary: Long-poll for the person's messages to the session
+      description: |
+        A run with a session only (§14a). The controller answers as soon as it
+        holds a message with a `seq` above `after`, or when the session has been
+        asked to close, or after `wait` seconds with an empty list. It fetched
+        the messages from the backend; this never waits on the control plane
+        beyond the poll itself.
+      parameters:
+        - $ref: '#/components/parameters/RuntimeContract'
+        - name: runID
+          in: query
+          required: true
+          schema: {type: string, minLength: 26, maxLength: 26}
+        - name: after
+          in: query
+          required: true
+          description: The highest seq the pod already has; 0 for none.
+          schema: {type: integer, format: int64, minimum: 0}
+        - name: wait
+          in: query
+          required: false
+          description: How long the controller may hold the request, in seconds.
+          schema: {type: integer, minimum: 0, maximum: 30, default: 0}
+      responses:
+        '200':
+          description: The messages above `after`, in seq order, and whether the session is to close.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MessagesResponse'}
+        '401':
+          description: The token is missing, does not match, or is bound to a different run.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '409':
+          description: This cluster holds no such run, or the run has no session.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '503':
+          description: The controller cannot read its volume right now. The pod retries with backoff.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+
+  /turns:
+    post:
+      tags: [session]
+      operationId: postTurn
+      summary: Report one finished turn of the session
+      description: |
+        Posted after the turn's result is persisted and its commits pushed, and
+        before the next turn starts. The controller answers 200 once the report
+        is on its volume; it forwards it to the backend on its own. Idempotent
+        on `(runID, attempt, turn)`.
+      parameters:
+        - $ref: '#/components/parameters/RuntimeContract'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/TurnReport'}
+      responses:
+        '200':
+          description: Held by the controller.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CompletionAck'}
+        '400':
+          description: The report breaks a limit of §14a.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '401':
+          description: The token is missing, does not match, or is bound to a different run.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '409':
+          description: This cluster holds no such run, or the run has no session.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '503':
+          description: The controller cannot write its volume right now. The pod retries with backoff.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+
 components:
 
   securitySchemes:
@@ -580,6 +674,7 @@ components:
           maxItems: 64
           description: Runs spawned by this one through the per-run MCP token
           items: {$ref: '#/components/schemas/ULID'}
+        session: {$ref: '#/components/schemas/SessionSummary'}
 
     RuntimeInfo:
       type: object
@@ -642,6 +737,65 @@ components:
         duplicate:
           type: boolean
           description: A report for this (runID, attempt) pair has already been accepted; the repeat was ignored
+
+    MessagesResponse:
+      type: object
+      required: [messages]
+      properties:
+        messages:
+          type: array
+          maxItems: 16
+          items:
+            type: object
+            required: [seq, text, createdAt]
+            properties:
+              seq: {type: integer, format: int64, minimum: 1}
+              text: {type: string, maxLength: 65536}
+              createdAt: {type: string, format: date-time}
+        close:
+          type: boolean
+          description: The session is to end; the pod takes no more turns
+
+    TurnReport:
+      type: object
+      required: [runID, attempt, turn, consumedSeq, exitCode, reply, finishedAt]
+      properties:
+        runID: {$ref: '#/components/schemas/ULID'}
+        attempt: {type: integer, format: int32, minimum: 1}
+        turn: {type: integer, format: int32, minimum: 1}
+        consumedSeq: {type: integer, format: int64, minimum: 0}
+        exitCode: {type: integer, format: int32}
+        reason: {type: string}
+        reply:
+          type: object
+          required: [text, state]
+          properties:
+            text: {type: string, maxLength: 65536}
+            state: {type: string, enum: [needsInput, done]}
+            questions:
+              type: array
+              maxItems: 20
+              items:
+                type: object
+                required: [text]
+                properties:
+                  id: {type: string}
+                  text: {type: string}
+                  options:
+                    type: array
+                    maxItems: 10
+                    items: {type: string}
+        usage: {$ref: '#/components/schemas/Usage'}
+        finishedAt: {type: string, format: date-time}
+
+    SessionSummary:
+      type: object
+      required: [turns, endReason]
+      properties:
+        turns: {type: integer, format: int32, minimum: 0}
+        endReason:
+          type: string
+          enum: [SessionIdle, SessionClosed, SessionDone, SessionLifetime, SessionTurns, SessionLost]
 
     Error:
       type: object

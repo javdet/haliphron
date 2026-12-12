@@ -42,6 +42,13 @@ const (
 	// was rolled back to a build without it, while the backend still holds the
 	// newer build's list, from running the task without its toolchain.
 	FeatureEnvironments Feature = "environments"
+
+	// FeatureSessions is RenderedRunSpec.Session: the controller passes the
+	// session environment, sizes the pod's deadline for the session's
+	// lifetime, acts on CommandMessages and CommandCloseSession, serves
+	// CallbackPathMessages and relays CallbackPathTurns. Without it a pod
+	// would answer once and the person's messages would go nowhere.
+	FeatureSessions Feature = "sessions"
 )
 
 // ControllerFeatures is what this build of the Kubernetes controller carries

@@ -1166,16 +1166,77 @@ every agent (for `claude-code` only if it is a subscription token), and the
 default of each. This happens only while `model_credentials` is empty, under the
 same lock, so two replicas cannot both do it.
 
+### Sessions
+
+**A session's conversation is `run_messages`** (0031): one row per message,
+from the person or from the agent (architecture §12.5, Cluster API §10a).
+
+| Column | Meaning |
+|---|---|
+| `id` | a ULID; the order messages are listed in, and the cursor a reader pages by |
+| `run_id` | the run, `ON DELETE CASCADE`: a message goes with its run and never outlives it |
+| `author` | `person` or `agent` |
+| `seq` | a person's message only: its position from 1, without gaps, which the controller fetches by and a turn answers up to |
+| `turn` | an agent's message: the turn it answered; a person's, once answered: the turn that answered it |
+| `text` | at most 64 KiB, a `CHECK` |
+| `state` | a person's message only: `queued`, `delivered` (a controller fetched it), `answered` or `undelivered`; NULL for the agent's |
+| `reply_state`, `questions`, `exit_code` | an agent's message only: how the agent left the turn, its questions (a JSON array), the turn's exit code |
+| `created_by`, `created_at`, `delivered_at`, `answered_at` | who sent it and when it moved |
+
+Two partial unique indexes carry the rules the protocol depends on:
+`(run_id, seq)` for the person's messages, and `(run_id, turn)` for the agent's,
+which is what makes a repeated turn report change nothing (`ON CONFLICT DO
+NOTHING`). The table is not partitioned: a session is bounded by its turns, and
+its messages go with the run, by run retention.
+
+`runs` gains a session's state as observation columns, which `runs_guard` does
+not constrain: `session_user_seq` (the last seq handed out), `session_answered_seq`
+(the highest seq a turn answered), `session_turn` (the highest turn reported),
+`session_state` (`working`, `awaiting`, `closing`, from the heartbeat),
+`session_end_reason` (from the completion), and `session_close_requested_at` and
+`_by`. `spec.session` itself is admission, frozen with the rest of `spec`.
+
+**Four writers, and no other.**
+
+- `AppendMessage` (backend/store/sessions.go) takes the run's row lock, refuses a
+  run whose session is not open — no `spec.session`, a terminal status, a close
+  requested, or an end reason recorded — or which already holds the maximum of
+  unanswered messages, raises `session_user_seq` and inserts the row with that
+  seq, in one transaction. The row lock is what keeps the seq free of gaps and
+  the message from being accepted by a run that is ending.
+- `FetchMessages`, behind `GET /leases/{runID}/messages`, verifies ownership at
+  the epoch, returns the next messages above the controller's `after` and marks
+  them `delivered`.
+- `RecordTurn`, behind `/ingest/turns`, verifies ownership at the epoch, inserts
+  the agent's row for the turn, marks every person's message up to
+  `consumedSeq` `answered` with that turn, and raises `session_turn` and
+  `session_answered_seq` with `GREATEST`, so reports may arrive in any order.
+- The trigger `runs_session_end`, when a run's status turns terminal, marks every
+  `queued` or `delivered` message of the run `undelivered`, on every path that
+  ends a run, as `runs_release_locks` does for locks.
+
+**The number of open sessions is bounded at admission.** `InsertRun` for a run
+with `spec.session` takes the advisory lock `sessionAdmitKey` and counts the
+runs with a session and a status that is not terminal; at the installation's
+limit it refuses with `SessionLimitError` and inserts nothing. The lock
+serialises the count with the insert, so two admissions cannot both take the
+last place. The partial index `runs_session_open` keeps the count off the rest
+of `runs`.
+
 ---
 
 ## 12. There is no table of downward commands
 
-Both Cluster API commands are functions of the current state:
+Every Cluster API command is a function of the current state:
 
 - `cancel` — while `runs.cancel_requested_at` is set and the phase is not
   terminal;
 - `abandon` — when a report arrived under a stale epoch, or a cluster mentioned a
-  run it no longer owns.
+  run it no longer owns;
+- `messages` — while `runs.session_user_seq` is above `session_answered_seq`,
+  carrying the former;
+- `closeSession` — while `runs.session_close_requested_at` is set and the status
+  is not terminal.
 
 That is also why the contract gives the commands no acknowledgements: an
 acknowledgement would have to be stored and to expire. A command queue table would
