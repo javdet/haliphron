@@ -121,6 +121,11 @@ func (s *Service) Heartbeat(ctx context.Context, cluster store.Cluster,
 			})
 		}
 
+		if a.HasSession && !a.Phase.IsTerminal() {
+			resp.Commands = append(resp.Commands, sessionCommands(a.RunID, a.Epoch,
+				a.SessionUserSeq, a.SessionAnsweredSeq, a.SessionCloseRequestedAt)...)
+		}
+
 		// Silence means something only under reportComplete. Without the flag,
 		// "I do not have this run" and "I have not told you about it yet" are
 		// the same message, and reacting to the second is how a controller
@@ -218,6 +223,14 @@ func (s *Service) applyObservation(ctx context.Context, cluster store.Cluster,
 		return appliedObservation{result: result, epoch: applied.Epoch}, nil
 	}
 
+	if obs.Session != nil && validSessionState(obs.Session.State) && obs.Session.Turn >= 0 {
+		// Informational, and best effort: the turns themselves arrive by
+		// IngestTurn, and a lost state is corrected by the next heartbeat.
+		if err := s.store.SetSessionState(ctx, obs.RunID, obs.Epoch, *obs.Session); err != nil {
+			s.log.Warn("could not record a session's state", "run", obs.RunID, "error", err)
+		}
+	}
+
 	if obs.Phase.IsTerminal() {
 		// The result was in storage before the callback was made, so a
 		// terminal status without a report is a read the backend owes itself
@@ -262,6 +275,15 @@ func (s *Service) IngestCompletion(ctx context.Context, cluster store.Cluster,
 			Detail: "completion.runID names a different run",
 			Code:   clusterv1.CodeInvalidRequest, Action: clusterv1.ActionFatal, RunID: req.RunID,
 		}
+	}
+
+	if sess := req.Completion.Session; sess != nil && (!knownEndReason(sess.EndReason) || sess.Turns < 0) {
+		// Dropped rather than refused: the completion is the run's result
+		// and cost, and a session summary the schema does not know is not a
+		// reason to lose them.
+		s.log.Warn("a completion carried a session summary outside the contract; it is ignored",
+			"run", req.RunID, "end_reason", sess.EndReason)
+		req.Completion.Session = nil
 	}
 
 	raw, err := json.Marshal(req.Completion)

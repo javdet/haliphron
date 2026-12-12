@@ -40,8 +40,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST "+p+"/leases/{runID}/ack", s.ack)
 	mux.HandleFunc("POST "+p+"/leases/{runID}/artifacts", s.artifacts)
 	mux.HandleFunc("GET "+p+"/leases/{runID}/inputs/{file}", s.input)
+	mux.HandleFunc("GET "+p+"/leases/{runID}/messages", s.messages)
 	mux.HandleFunc("POST "+p+"/ingest/status", s.ingestStatus)
 	mux.HandleFunc("POST "+p+"/ingest/completion", s.ingestCompletion)
+	mux.HandleFunc("POST "+p+"/ingest/turns", s.ingestTurn)
 	mux.HandleFunc("POST "+p+"/ingest/artifacts", s.ingestArtifacts)
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -246,6 +248,60 @@ func (s *Server) input(w http.ResponseWriter, r *http.Request) {
 		// again; there is nothing to answer.
 		s.log.Warn("an input transfer to a controller was cut", "run", runID, "error", err)
 	}
+}
+
+// messages hands a session's waiting messages to the controller holding the
+// run. no-store, and never logged: they are what a person wrote.
+func (s *Server) messages(w http.ResponseWriter, r *http.Request) {
+	runID := runv1.ULID(r.PathValue("runID"))
+	q := r.URL.Query()
+	epoch, err := strconv.ParseInt(q.Get(clusterv1.QueryEpoch), 10, 64)
+	if err != nil || epoch < 1 {
+		s.problem(w, clusterv1.Problem{
+			Title: "messages are read under the run's current epoch", Status: http.StatusBadRequest,
+			Code: clusterv1.CodeInvalidRequest, Action: clusterv1.ActionFatal, RunID: runID,
+		})
+		return
+	}
+	var after int64
+	if raw := q.Get(runv1.QueryAfter); raw != "" {
+		if after, err = strconv.ParseInt(raw, 10, 64); err != nil || after < 0 {
+			s.problem(w, clusterv1.Problem{
+				Title: "after is the highest seq held, a number", Status: http.StatusBadRequest,
+				Code: clusterv1.CodeInvalidRequest, Action: clusterv1.ActionFatal, RunID: runID,
+			})
+			return
+		}
+	}
+	cluster, ok := s.authenticate(w, r, "")
+	if !ok {
+		return
+	}
+	resp, err := s.app.LeaseMessages(r.Context(), cluster, runID, epoch, after)
+	if err != nil {
+		s.fail(w, r, runID, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	s.write(w, http.StatusOK, resp)
+}
+
+// ingestTurn accepts one finished turn of a session.
+func (s *Server) ingestTurn(w http.ResponseWriter, r *http.Request) {
+	var req clusterv1.TurnIngestRequest
+	if !s.decode(w, r, &req) {
+		return
+	}
+	cluster, ok := s.authenticate(w, r, req.ClusterID)
+	if !ok {
+		return
+	}
+	resp, err := s.app.IngestTurn(r.Context(), cluster, req)
+	if err != nil {
+		s.fail(w, r, req.RunID, err)
+		return
+	}
+	s.write(w, http.StatusOK, resp)
 }
 
 func (s *Server) heartbeat(w http.ResponseWriter, r *http.Request) {

@@ -50,6 +50,11 @@ type NewRun struct {
 	TimeoutSeconds int32
 	MaxCostUSD     runv1.MoneyUSD
 
+	// MaxOpenSessions, for a run with a session, is the installation's limit
+	// on open sessions: the insert is refused with SessionLimitError when
+	// that many are open. Zero for a one-shot run.
+	MaxOpenSessions int
+
 	// ModelCredential is the model key admission chose for the run, empty when
 	// it found none. Fixed here, so the key a run is leased with does not
 	// change when its role is edited while it waits.
@@ -148,6 +153,11 @@ var ErrTooManyChildren = errors.New("store: the parent run has started its full 
 // from its parent's row, and immutable once written (0028).
 func (s *Store) InsertRun(ctx context.Context, r NewRun) error {
 	return s.inTx(ctx, func(tx *sql.Tx) error {
+		if r.MaxOpenSessions > 0 {
+			if err := checkOpenSessions(ctx, tx, r.MaxOpenSessions); err != nil {
+				return err
+			}
+		}
 		if r.ParentRunID != "" && r.MaxChildren > 0 {
 			if err := checkChildBudget(ctx, tx, r.ParentRunID, r.MaxChildren); err != nil {
 				return err
@@ -330,6 +340,9 @@ type Run struct {
 	StartedAt            *time.Time
 	FinishedAt           *time.Time
 	UpdatedAt            time.Time
+
+	// Session is the run's session, nil for a one-shot run.
+	Session *RunSession
 }
 
 // ReportedStatus is the status as a caller outside the database sees it: the
@@ -355,7 +368,9 @@ const runColumns = `
 	       result_summary, result_ref, pr_url, pr_number, pr_action, commit_sha, pushed,
 	       extra_repo_results,
 	       cost_usd, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, num_turns,
-	       completion_received_at, created_at, queued_at, started_at, finished_at, updated_at`
+	       completion_received_at, created_at, queued_at, started_at, finished_at, updated_at,
+	       spec -> 'session', session_user_seq, session_answered_seq, session_turn, session_state,
+	       session_end_reason, session_close_requested_at, session_close_requested_by`
 
 // RunByID reads one run.
 func (s *Store) RunByID(ctx context.Context, id runv1.ULID) (Run, error) {
@@ -645,6 +660,12 @@ type ActiveRun struct {
 	CancelRequestedAt *time.Time
 	CancelReason      string
 	CancelGrace       int32
+
+	// The session's part, for the messages and closeSession commands.
+	HasSession              bool
+	SessionUserSeq          int64
+	SessionAnsweredSeq      int64
+	SessionCloseRequestedAt *time.Time
 }
 
 // Acked reports whether the cluster has confirmed it holds this work. Only an
@@ -657,7 +678,8 @@ func (a ActiveRun) Acked() bool { return a.Status != clusterv1.StatusLeased }
 func (s *Store) ActiveRuns(ctx context.Context, clusterID runv1.ULID) ([]ActiveRun, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id, lease_epoch, attempt, status, observed_phase,
-		       cancel_requested_at, cancel_reason, cancel_grace_seconds
+		       cancel_requested_at, cancel_reason, cancel_grace_seconds,
+		       spec ? 'session', session_user_seq, session_answered_seq, session_close_requested_at
 		FROM runs
 		WHERE cluster_id = $1
 		  AND status IN ('Leased', 'Dispatched', 'Starting', 'Running', 'Unknown')`, clusterID)
@@ -674,15 +696,18 @@ func (s *Store) ActiveRuns(ctx context.Context, clusterID runv1.ULID) ([]ActiveR
 			cancelled sql.NullTime
 			reason    sql.NullString
 			grace     sql.NullInt32
+			closeAt   sql.NullTime
 		)
 		if err := rows.Scan(&a.RunID, &a.Epoch, &a.Attempt, &a.Status, &phase,
-			&cancelled, &reason, &grace); err != nil {
+			&cancelled, &reason, &grace,
+			&a.HasSession, &a.SessionUserSeq, &a.SessionAnsweredSeq, &closeAt); err != nil {
 			return nil, fmt.Errorf("store: scan active run: %w", err)
 		}
 		a.Phase = runv1.Phase(phase.String)
 		a.CancelRequestedAt = timePtr(cancelled)
 		a.CancelReason = reason.String
 		a.CancelGrace = grace.Int32
+		a.SessionCloseRequestedAt = timePtr(closeAt)
 		out = append(out, a)
 	}
 	return out, rows.Err()
@@ -885,6 +910,7 @@ func scanRun(row rowScanner) (Run, error) {
 		completed  sql.NullTime
 		startedAt  sql.NullTime
 		finishedAt sql.NullTime
+		sess       sessionColumns
 	)
 	err := row.Scan(&r.ID, &parent, &r.Depth, &r.CreatedBy, &r.CreatedVia, &r.Priority, &schedule,
 		&alertRecv, &r.Spec, &r.PromptSHA256, &r.Agent, &r.Model, &role,
@@ -896,7 +922,9 @@ func scanRun(row rowScanner) (Run, error) {
 		&summary, &resultRef, &prURL, &prNumber, &prAction, &commit, &pushed,
 		&extras,
 		&r.CostUSD, &r.InputTokens, &r.OutputTokens, &r.CacheReadTokens, &r.CacheWriteTokens, &r.NumTurns,
-		&completed, &r.CreatedAt, &r.QueuedAt, &startedAt, &finishedAt, &r.UpdatedAt)
+		&completed, &r.CreatedAt, &r.QueuedAt, &startedAt, &finishedAt, &r.UpdatedAt,
+		&sess.spec, &sess.userSeq, &sess.answeredSeq, &sess.turn, &sess.state,
+		&sess.endReason, &sess.closeAt, &sess.closeBy)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return Run{}, err
@@ -904,6 +932,9 @@ func scanRun(row rowScanner) (Run, error) {
 		return Run{}, fmt.Errorf("store: scan run: %w", err)
 	}
 
+	if r.Session, err = sess.decode(); err != nil {
+		return Run{}, err
+	}
 	r.ParentRunID = runv1.ULID(parent.String)
 	r.ScheduleID = runv1.ULID(schedule.String)
 	r.AlertReceiverID = runv1.ULID(alertRecv.String)
@@ -1103,4 +1134,31 @@ func runEnvironments(ctx context.Context, tx *sql.Tx, id runv1.ULID) ([]string, 
 		return nil, fmt.Errorf("store: read the environments of %s: %w", id, err)
 	}
 	return needs, nil
+}
+
+// sessionColumns are the session's columns of a run row, as scanned.
+type sessionColumns struct {
+	spec                 []byte
+	userSeq, answeredSeq int64
+	turn                 int32
+	state, endReason     sql.NullString
+	closeAt              sql.NullTime
+	closeBy              sql.NullString
+}
+
+func (c sessionColumns) decode() (*RunSession, error) {
+	if len(c.spec) == 0 || string(c.spec) == "null" {
+		return nil, nil
+	}
+	out := &RunSession{
+		UserSeq: c.userSeq, AnsweredSeq: c.answeredSeq, Turn: c.turn,
+		State:            runv1.SessionState(c.state.String),
+		EndReason:        runv1.SessionEndReason(c.endReason.String),
+		CloseRequestedAt: timePtr(c.closeAt),
+		CloseRequestedBy: c.closeBy.String,
+	}
+	if err := json.Unmarshal(c.spec, &out.Spec); err != nil {
+		return nil, fmt.Errorf("store: decode spec.session: %w", err)
+	}
+	return out, nil
 }

@@ -467,6 +467,9 @@ func (s *Store) ApplyCompletion(ctx context.Context, c Completion) (CompletionOu
 		if err := promoteAttempt(ctx, tx, c.RunID, locked.Epoch, c.Attempt, c.Report); err != nil {
 			return err
 		}
+		if err := endSession(ctx, tx, c.RunID, c.Report.Session); err != nil {
+			return err
+		}
 
 		out.Status = run.StatusFor(locked.Phase, true)
 		if !locked.Phase.IsTerminal() {

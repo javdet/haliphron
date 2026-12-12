@@ -88,6 +88,7 @@ func toolDefinitions(c Caller, tasks bool) []tool {
 					"max_cost_usd":    map[string]any{"type": "string", "description": "Ceiling for this run, as a decimal."},
 					"async":           map[string]any{"type": "boolean", "description": "Default true. False waits for the run to finish."},
 					"wait_seconds":    map[string]any{"type": "integer", "description": "How long to wait when async is false."},
+					"session":         sessionSchema,
 				},
 				"required": []string{"prompt"},
 			},
@@ -158,6 +159,8 @@ func toolDefinitions(c Caller, tasks bool) []tool {
 	tools = append(tools, roleToolDefinitions(c)...)
 	// Schedules likewise: see schedules.go.
 	tools = append(tools, scheduleToolDefinitions(c)...)
+	// Sessions are a person's: see sessions.go.
+	tools = append(tools, sessionToolDefinitions(c)...)
 	return append(tools, tool{
 		Name:        "list_clusters",
 		Title:       "List clusters",
@@ -256,6 +259,12 @@ func (s *Server) call(r *http.Request, c Caller, raw json.RawMessage) (any, *rpc
 		return s.listNotes(r, c, args)
 	case "delete_note":
 		return s.deleteNote(r, c, args)
+	case "send_message":
+		return s.sendMessage(r, c, args)
+	case "get_messages":
+		return s.getMessages(r, c, args)
+	case "close_session":
+		return s.closeSession(r, c, args)
 	case "list_clusters":
 		if c.Parent != nil {
 			return failed("an agent's token does not carry the platform's configuration"), nil
@@ -284,6 +293,9 @@ type runAgentArgs struct {
 
 	Async       *bool `json:"async,omitempty"`
 	WaitSeconds int32 `json:"wait_seconds,omitempty"`
+
+	// Session narrows the role's session: false, or bounds below the role's.
+	Session *restapi.SessionField `json:"session,omitempty"`
 
 	// IdempotencyKey lets a caller that retries on a timeout get the first run
 	// back instead of a second one. Named in the arguments rather than taken
@@ -359,6 +371,7 @@ func (s *Server) admit(r *http.Request, c Caller, raw json.RawMessage) (runAgent
 		TimeoutSeconds: args.TimeoutSeconds,
 		MaxCostUSD:     runv1.MoneyUSD(args.MaxCostUSD),
 		Priority:       args.Priority,
+		Session:        args.Session.Request(),
 		CreatedBy:      c.Name(),
 		CreatedVia:     c.Via(),
 		AllowedRoles:   c.Access().Roles,
@@ -627,6 +640,11 @@ func toolError(err error) toolResult {
 	}
 	if errorsIs(err, store.ErrRunTerminal) {
 		return failed("that run has already ended")
+	}
+	var limit *store.SessionLimitError
+	if errorsAs(err, &limit) {
+		return failed(fmt.Sprintf("%d sessions are open, the installation's limit; close one, or start this run with session false",
+			limit.Limit))
 	}
 	return failed("the request could not be completed")
 }

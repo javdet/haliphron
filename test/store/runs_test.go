@@ -572,7 +572,7 @@ func TestARunNeedingEnvironmentsIsLeasedOnlyToAPollDeclaringTheFeature(t *testin
 		`"runtime": {"timeoutSeconds": 3600, "environments": [{"name": "go-1.24"}]}`, 1))
 
 	lease := func(environments bool) int {
-		rows, err := conn.Query(leaseSQL(t), cluster, []string{"claude-code"}, 1, 30, 300, true, environments)
+		rows, err := conn.Query(leaseSQL(t), cluster, []string{"claude-code"}, 1, 30, 300, true, environments, true)
 		if err != nil {
 			t.Fatalf("lease: %v", err)
 		}

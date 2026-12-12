@@ -30,6 +30,9 @@
 -- and run the task in one repository, which reports success and is the worst
 -- outcome available; the run waits in Queued instead.
 --
+-- And for spec.session: a controller without the sessions feature would run
+-- the agent once and leave the person's messages with nobody to fetch them.
+--
 -- The same for spec.runtime.environments. Placement already puts such a run
 -- only on a cluster that reported its environments; this is what holds when
 -- that controller was since rolled back to a build that would start the agent
@@ -43,6 +46,7 @@ WITH picked AS (
     AND cancel_requested_at IS NULL
     AND ($6::boolean OR NOT (spec ? 'extraRepos'))
     AND ($7::boolean OR NOT (spec -> 'runtime' ? 'environments'))
+    AND ($8::boolean OR NOT (spec ? 'session'))
   ORDER BY priority DESC, created_at
   FOR UPDATE SKIP LOCKED
   LIMIT $3

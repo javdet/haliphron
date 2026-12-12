@@ -81,6 +81,43 @@ type roleSpec struct {
 	// default key of their agent. A role that names one names its agent too,
 	// and the key must be one for that agent.
 	ModelCredential string `json:"modelCredential,omitempty"`
+
+	// Session keeps the pod of the role's runs after the agent's answer, for
+	// follow-up messages over REST and MCP. Present enables it; each bound
+	// left out is its default, and every one is held under the
+	// installation's limit when a run is admitted.
+	Session *roleSession `json:"session,omitempty"`
+}
+
+// roleSession is a role's session block, in the role spec's camelCase.
+type roleSession struct {
+	IdleTimeoutSeconds int32 `json:"idleTimeoutSeconds,omitempty"`
+	MaxLifetimeSeconds int32 `json:"maxLifetimeSeconds,omitempty"`
+	MaxTurns           int32 `json:"maxTurns,omitempty"`
+}
+
+// validateRoleSession refuses a bound outside the schema's range. The
+// installation's limits are applied at admission instead: they can change
+// after the role is saved, and a role is not invalidated by that.
+func validateRoleSession(rs *roleSession) error {
+	if rs == nil {
+		return nil
+	}
+	for _, b := range []struct {
+		field    string
+		v        int32
+		min, max int32
+	}{
+		{"session.idleTimeoutSeconds", rs.IdleTimeoutSeconds, runv1.MinSessionIdleSeconds, runv1.MaxSessionSeconds},
+		{"session.maxLifetimeSeconds", rs.MaxLifetimeSeconds, runv1.MinSessionLifetimeSeconds, runv1.MaxSessionSeconds},
+		{"session.maxTurns", rs.MaxTurns, runv1.MinSessionTurns, runv1.MaxSessionTurns},
+	} {
+		if b.v != 0 && (b.v < b.min || b.v > b.max) {
+			return &run.InvalidRequestError{Field: b.field,
+				Detail: fmt.Sprintf("is %d; it is between %d and %d, or left out for the default", b.v, b.min, b.max)}
+		}
+	}
+	return nil
 }
 
 func parseRole(r store.Role) (*run.Role, error) {
@@ -118,7 +155,19 @@ func parseRole(r store.Role) (*run.Role, error) {
 		SystemPrompt:    spec.SystemPrompt,
 		SecretEnv:       spec.SecretEnv,
 		ModelCredential: spec.ModelCredential,
+		Session:         spec.Session.toRun(),
 	}, nil
+}
+
+func (rs *roleSession) toRun() *run.RoleSession {
+	if rs == nil {
+		return nil
+	}
+	return &run.RoleSession{
+		IdleTimeoutSeconds: rs.IdleTimeoutSeconds,
+		MaxLifetimeSeconds: rs.MaxLifetimeSeconds,
+		MaxTurns:           rs.MaxTurns,
+	}
 }
 
 // settingsPlugins reads the plugin half of a role's own settings.json, if the
@@ -221,6 +270,9 @@ func (s *Service) PutRole(ctx context.Context, name string, spec json.RawMessage
 		return store.Role{}, err
 	}
 	if err := validateSecretEnv(parsed.SecretEnv); err != nil {
+		return store.Role{}, err
+	}
+	if err := validateRoleSession(parsed.Session); err != nil {
 		return store.Role{}, err
 	}
 	if err := s.validateRoleModelCredential(ctx, parsed); err != nil {

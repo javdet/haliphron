@@ -41,6 +41,7 @@ Every field is optional.
 | `nodeSelector` | object of string to string | replaces the installation default outright |
 | `tolerations` | array of [Toleration](#toleration) | replaces the installation default outright |
 | `environments` | array of string | prepared toolchains mounted read-only at `/opt/env/<name>`, each `bin` appended to the agent's PATH; at most 8; see below |
+| `session` | [Session](#session) | keeps the pod after the agent's answer for follow-up messages; see [below](#session) |
 | `toolPolicy` | [ToolPolicy](#toolpolicy) | omit it, or leave `allow` empty, for everything the installation permits |
 | `plugins` | [PluginSpec](#pluginspec) | marketplaces to fetch and plugins to install; when unset, a `settings.json` in `configFiles` may say the same |
 | `configFiles` | object of string to string | **flat** filename to contents — not a path; see below |
@@ -438,6 +439,35 @@ most 8; anything else is refused when the role is saved.
 
 The agent is told in its system prompt which environments it has, where they
 are, and that they are read-only.
+
+## `session`
+
+Present, the role's runs keep a **session**: the pod stays after the agent's
+answer, and a person continues the conversation with the
+[messages API](rest-api.md#sessions) or the MCP `send_message` tool. Each field
+is optional and is held under the installation's limit at admission.
+
+| Field | Default | Range | Installation limit |
+|---|---|---|---|
+| `idleTimeoutSeconds` | `900` | 60 to 86400 | `HALIPHRON_SESSION_MAX_IDLE_SECONDS`, 3600 |
+| `maxLifetimeSeconds` | `7200` | 300 to 86400 | `HALIPHRON_SESSION_MAX_LIFETIME_SECONDS`, 7200 |
+| `maxTurns` | `20` | 2 to 1000 | `HALIPHRON_SESSION_MAX_TURNS`, 100 |
+
+`maxTurns` counts the session's answers, the first included. It is not the
+top-level `maxTurns`, which bounds the agent's own turns inside each answer.
+
+A request may narrow each bound or turn the session off with `"session": false`,
+and may raise none. A session holds its slot, its pod's requests and any locks
+its run holds while it waits, so enable it on roles a person talks to, not on
+roles a schedule or an alert runs: those runs are one-shot whatever the role
+says. The agent's system prompt tells it it is in a session; it ends the session
+itself by leaving `/workspace/.haliphron/turn.json` with `"state": "done"`, and
+asks questions with `"questions": [{"id", "text", "options"}]`.
+
+```json
+{"description": "Answers questions about the payments service and makes the changes agreed",
+ "session": {"idleTimeoutSeconds": 600, "maxTurns": 10}}
+```
 
 ## `toleration`
 

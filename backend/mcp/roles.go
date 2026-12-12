@@ -36,7 +36,10 @@ const roleSpecHint = `The spec is the role spec object, camelCase, every field o
 	`memory, ephemeralStorage (limits), requests {cpu, memory, ephemeralStorage} (each defaults to its ` +
 	`limit; lower is Burstable)}, mcpServers [{name, transport ("stdio", "http", "sse"), url, command, ` +
 	`args}], nodeSelector, tolerations, environments ["go-1.24"] (prepared toolchains, mounted read-only ` +
-	`at /opt/env/<name>, bin on PATH; a run waits for a cluster that has them), toolPolicy {allow, deny}, plugins {marketplaces [{name, url, ` +
+	`at /opt/env/<name>, bin on PATH; a run waits for a cluster that has them), ` +
+	`session {idleTimeoutSeconds (900), maxLifetimeSeconds (7200), maxTurns (20)} (present keeps the pod ` +
+	`after the answer for follow-up messages over send_message; each bound is held under the installation's), ` +
+	`toolPolicy {allow, deny}, plugins {marketplaces [{name, url, ` +
 	`ref}], enabled ["plugin@marketplace"], opencode ["npm-package@version" or "github:owner/repo#ref"] ` +
 	`(opencode runs only)}, configFiles {flat file name: contents}, clusterSelector. ` +
 	`Unknown fields are kept and ignored.`

@@ -108,6 +108,7 @@ Scope: `runs:write`.
 | `max_cost_usd` | string | no | none | ceiling for this run, as a decimal |
 | `async` | boolean | no | `true` | `false` waits for the run to finish |
 | `wait_seconds` | integer | no | — | how long to wait when `async` is false |
+| `session` | boolean or object | no | the role's | for a role that keeps a [session](#sessions): `false` for a one-shot run, or `{idle_timeout_seconds, max_lifetime_seconds, max_turns}`, each at most the role's |
 
 Returns a run object, the same shape the [REST API](rest-api.md#the-run-object)
 returns.
@@ -595,6 +596,49 @@ below you, write your own under the same key.
 
 ---
 
+## Sessions
+
+A run whose role keeps a session waits after the agent's answer for a message,
+and the agent answers it in the same conversation (see the
+[REST reference](rest-api.md#sessions) for when a session ends and who may have
+one). A run's own token sees none of these tools: a person steers a session.
+
+The loop for a client: start the run with `run_agent`, read the first answer
+with `get_messages` and `wait_seconds`, show the person the agent's text and
+its `questions`, send their reply with `send_message`, and read again after the
+`message_id` it returned. `close_session` ends it early and frees its slot.
+
+### `send_message`
+
+Scope: `runs:write`.
+
+| Argument | Type | Required | Notes |
+|---|---|---|---|
+| `run_id` | string | yes | |
+| `text` | string | yes | at most 64 KiB; answers to the agent's questions go here |
+
+The message waits for the agent's next turn; messages sent while it works are
+answered together. Refused when the run has no open session, or ten messages
+already wait.
+
+### `get_messages`
+
+Scope: `runs:read`.
+
+| Argument | Type | Required | Notes |
+|---|---|---|---|
+| `run_id` | string | yes | |
+| `after` | string | no | a `message_id`; only later messages are returned |
+| `wait_seconds` | integer | no | at most 25: wait for a message after `after`, or for the run to end |
+
+The text lists each message with the agent's questions spelled out, and the
+session's state; the structured content is the REST read's body.
+
+### `close_session`
+
+Scope: `runs:write`. Argument `run_id`. The session takes no more turns; a turn
+under way finishes first.
+
 ## Tasks
 
 A client that negotiated `2025-11-25` can call `run_agent` as an
@@ -716,7 +760,9 @@ Such a caller does not see `list_clusters`, any of the
 [schedule](#schedules) tools, and does see the four lock
 tools (`set_lock`, `unset_lock`, `list_locks` and `schedule_agent`) and the
 four [note](#run-notes) tools (`put_note`, `get_note`, `list_notes` and
-`delete_note`). An operator's token sees `list_locks`, `get_role` and
+`delete_note`), and none of the [session](#sessions) tools. A run an agent
+starts never keeps a session. An operator's token sees `get_messages` (with
+`runs:read`), `send_message` and `close_session` (with `runs:write`), `list_locks`, `get_role` and
 `list_schedules` (with `runs:read`), `put_schedule`, `delete_schedule` and
 `run_schedule` (with `runs:write`), `put_role`, `delete_role` and
 `inspect_marketplace` (with `admin`), and `list_clusters`. It cannot hold a lock, defer work or have notes.

@@ -152,6 +152,9 @@ func (s *Service) Lease(ctx context.Context, cluster store.Cluster, req clusterv
 		// Likewise environments: a controller that does not mount them would
 		// start the agent without its toolchain.
 		Environments: req.HasFeature(clusterv1.FeatureEnvironments),
+		// And sessions: a controller that does not carry them out would run
+		// the agent once and leave the person's messages unfetched.
+		Sessions: req.HasFeature(clusterv1.FeatureSessions),
 	}
 
 	for {
@@ -205,7 +208,7 @@ func (s *Service) issue(ctx context.Context, cluster store.Cluster, runtimes []r
 			return nil, err
 		}
 		bundle, err := artifacts.Bundle(s.artifacts, l.RunID,
-			s.bundleTTL(l.TimeoutSeconds), s.limits.MaxArtifactBytesPerRun)
+			s.bundleTTL(runSeconds(spec)), s.limits.MaxArtifactBytesPerRun)
 		if err != nil {
 			return nil, err
 		}
@@ -380,7 +383,7 @@ func (s *Service) ArtifactBundle(ctx context.Context, cluster store.Cluster, run
 	}
 
 	bundle, err := artifacts.Bundle(s.artifacts, runID,
-		s.bundleTTL(r.TimeoutSeconds), s.limits.MaxArtifactBytesPerRun)
+		s.bundleTTL(r.TimeoutSeconds+sessionSeconds(r.Session)), s.limits.MaxArtifactBytesPerRun)
 	if err != nil {
 		return clusterv1.ArtifactBundle{}, err
 	}
@@ -401,18 +404,26 @@ func (s *Service) commandsFor(ctx context.Context, runID runv1.ULID) ([]clusterv
 	if err != nil {
 		return nil, err
 	}
-	if r.CancelRequestedAt == nil || r.ObservedPhase.IsTerminal() {
+	if r.ObservedPhase.IsTerminal() {
 		return nil, nil
 	}
-	issued := s.now()
-	return []clusterv1.Command{{
-		Type:               clusterv1.CommandCancel,
-		RunID:              runID,
-		Epoch:              r.Epoch,
-		Reason:             r.CancelReason,
-		IssuedAt:           &issued,
-		GracePeriodSeconds: 30,
-	}}, nil
+	var out []clusterv1.Command
+	if r.CancelRequestedAt != nil {
+		issued := s.now()
+		out = append(out, clusterv1.Command{
+			Type:               clusterv1.CommandCancel,
+			RunID:              runID,
+			Epoch:              r.Epoch,
+			Reason:             r.CancelReason,
+			IssuedAt:           &issued,
+			GracePeriodSeconds: 30,
+		})
+	}
+	if r.Session != nil {
+		out = append(out, sessionCommands(runID, r.Epoch, r.Session.UserSeq, r.Session.AnsweredSeq,
+			r.Session.CloseRequestedAt)...)
+	}
+	return out, nil
 }
 
 // problemFor turns a store failure into the answer the contract specifies.

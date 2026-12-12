@@ -45,8 +45,17 @@ func TestPartitioningTheAuditLogKeepsEveryRecordWhereItWas(t *testing.T) {
 	if err := db.Migrate(ctx, conn); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	if err := db.Down(ctx, conn); err != nil {
-		t.Fatalf("roll back 0030: %v", err)
+	for {
+		v, err := db.Version(ctx, conn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if v < 30 {
+			break
+		}
+		if err := db.Down(ctx, conn); err != nil {
+			t.Fatalf("roll back %d: %v", v, err)
+		}
 	}
 	now := time.Now().UTC()
 	appendAuditAt(t, conn, "01JAAAAAAAAAAAAAAAAAAAAAAA", time.Date(2025, 3, 1, 12, 0, 0, 0, time.UTC))

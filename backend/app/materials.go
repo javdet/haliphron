@@ -145,7 +145,7 @@ func (s *Service) materials(ctx context.Context, runID runv1.ULID, spec runv1.Re
 func (s *Service) gitTokens(ctx context.Context, runID runv1.ULID, spec runv1.RenderedRunSpec,
 	role *run.Role, secrets map[string]string) error {
 
-	ttl := time.Duration(spec.Runtime.TimeoutSeconds) * time.Second * 2
+	ttl := time.Duration(runSeconds(spec)) * time.Second * 2
 
 	gitURL := gitTokenTarget(spec, role)
 	if gitURL != "" {
@@ -336,7 +336,7 @@ func (s *Service) mcpConfig(ctx context.Context, runID runv1.ULID, spec runv1.Re
 	servers := map[string]any{}
 
 	if s.limits.MCPEndpoint != "" {
-		ttl := time.Duration(float32(spec.Runtime.TimeoutSeconds)*s.limits.RunTokenTTLMultiplier) * time.Second
+		ttl := time.Duration(float32(runSeconds(spec))*s.limits.RunTokenTTLMultiplier) * time.Second
 		token, err := s.store.CreateToken(ctx, store.Token{
 			Name:      "run " + string(runID),
 			Kind:      store.TokenKindRunMCP,
@@ -396,4 +396,17 @@ func (s *Service) bundleTTL(timeoutSeconds int32) time.Duration {
 		timeoutSeconds = 3600
 	}
 	return time.Duration(float32(timeoutSeconds)*multiplier) * time.Second
+}
+
+// runSeconds is how long a run's pod may work: its timeout, and for a run with
+// a session the session's lifetime on top, since a later turn starts up to
+// that late and has a timeout of its own. Every credential and signature the
+// run carries is sized on it (Cluster API §10a), or a session's later turns
+// would find them expired.
+func runSeconds(spec runv1.RenderedRunSpec) int32 {
+	seconds := spec.Runtime.TimeoutSeconds
+	if spec.Session != nil {
+		seconds += spec.Session.MaxLifetimeSeconds
+	}
+	return seconds
 }

@@ -88,6 +88,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET "+BasePath+"/runs/{id}/inputs/{file}", s.scoped(store.ScopeRunsRead, s.runInput))
 	mux.HandleFunc("POST "+BasePath+"/runs/{id}/cancel", s.scoped(store.ScopeRunsWrite, s.cancelRun))
 	mux.HandleFunc("POST "+BasePath+"/runs/{id}/retry", s.scoped(store.ScopeRunsWrite, s.retryRun))
+	mux.HandleFunc("POST "+BasePath+"/runs/{id}/messages", s.scoped(store.ScopeRunsWrite, s.postMessage))
+	mux.HandleFunc("GET "+BasePath+"/runs/{id}/messages", s.scoped(store.ScopeRunsRead, s.listMessages))
+	mux.HandleFunc("POST "+BasePath+"/runs/{id}/session/close", s.scoped(store.ScopeRunsWrite, s.closeSession))
 	// admin, not runs:write. Every agent pod holds a per-run token carrying
 	// runs:write, and the pod runs whatever a repository's prompt injection
 	// tells it to: erasing the record of runs is not a thing it gets to do.
@@ -311,6 +314,9 @@ func (s *Server) failFor(w http.ResponseWriter, r *http.Request, err error) {
 		// notAllowed is a role the caller's limit does not reach.
 		notAllowed *app.RoleNotPermittedError
 	)
+	if s.failForSession(w, err) {
+		return
+	}
 	switch {
 	case errors.As(err, &invalid):
 		s.fail(w, http.StatusUnprocessableEntity, "invalid_request", invalid.Detail, invalid.Field)

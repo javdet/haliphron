@@ -52,6 +52,10 @@ type runFields struct {
 	MaxCostUSD     string `json:"max_cost_usd,omitempty"`
 	MaxTurns       int32  `json:"max_turns,omitempty"`
 	Priority       int32  `json:"priority,omitempty"`
+
+	// Session narrows the role's session: false for a one-shot run, or an
+	// object of bounds below the role's. Absent is the role's own.
+	Session *SessionField `json:"session,omitempty"`
 }
 
 // repoField is one entry of repos.
@@ -80,6 +84,7 @@ func (f runFields) submitRequest() (run.SubmitRequest, error) {
 		MaxCostUSD:     runv1.MoneyUSD(f.MaxCostUSD),
 		MaxTurns:       f.MaxTurns,
 		Priority:       f.Priority,
+		Session:        f.Session.Request(),
 	}
 	if len(f.Repos) > 0 {
 		repos := make([]run.RepoRequest, len(f.Repos))
@@ -107,6 +112,7 @@ func runFieldsOf(req run.SubmitRequest) runFields {
 		MaxCostUSD:     string(req.MaxCostUSD),
 		MaxTurns:       req.MaxTurns,
 		Priority:       req.Priority,
+		Session:        sessionFieldOf(req.Session),
 	}
 	if repos := req.Repos(); repos != nil {
 		f.Repo, f.BaseBranch = "", ""
@@ -159,6 +165,9 @@ type runResponse struct {
 	InputTokens  int64  `json:"input_tokens"`
 	OutputTokens int64  `json:"output_tokens"`
 	NumTurns     int32  `json:"num_turns"`
+
+	// Session is the run's session, absent for a one-shot run.
+	Session *sessionView `json:"session,omitempty"`
 
 	ParentRunID string `json:"parent_run_id,omitempty"`
 	Depth       int16  `json:"depth"`
@@ -263,6 +272,7 @@ func RunView(r store.Run) runResponse {
 		InputTokens:     r.InputTokens,
 		OutputTokens:    r.OutputTokens,
 		NumTurns:        r.NumTurns,
+		Session:         sessionViewOf(r),
 		ParentRunID:     string(r.ParentRunID),
 		Depth:           r.Depth,
 		ScheduleID:      string(r.ScheduleID),

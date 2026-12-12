@@ -367,6 +367,16 @@ func Load() (Config, error) {
 			MaxPromptBytes:          intEnv("HALIPHRON_MAX_PROMPT_BYTES", run.MaxPromptBytes),
 			MaxDepth:                int16(intEnv("HALIPHRON_MAX_RUN_DEPTH", run.MaxDepth)),
 			MaxChildren:             int32(intEnv("HALIPHRON_MAX_RUN_CHILDREN", run.MaxChildren)),
+			// The installation's limits on sessions: no role or request goes
+			// above them, and admission refuses a run with a session once
+			// MaxOpen are open. Bounded in validate.
+			Session: run.SessionLimits{
+				MaxIdleSeconds: int32Env("HALIPHRON_SESSION_MAX_IDLE_SECONDS", run.DefaultSessionMaxIdleSeconds),
+				MaxLifetimeSeconds: int32Env("HALIPHRON_SESSION_MAX_LIFETIME_SECONDS",
+					run.DefaultSessionMaxLifetimeSeconds),
+				MaxTurns: int32Env("HALIPHRON_SESSION_MAX_TURNS", run.DefaultSessionMaxTurns),
+				MaxOpen:  intEnv("HALIPHRON_SESSION_MAX_OPEN", run.DefaultSessionMaxOpen),
+			},
 		},
 
 		Limits: app.Limits{
@@ -586,6 +596,9 @@ func (c Config) validate() error {
 		return fmt.Errorf("config: HALIPHRON_NOTE_RETENTION is %s; it is between %s and %s",
 			r, app.MinNoteRetention, app.MaxNoteRetention)
 	}
+	if err := validateSessionLimits(c.Defaults.Session); err != nil {
+		return err
+	}
 	if r := c.Limits.AuditRetention; r != 0 && r < app.MinAuditRetention {
 		// Partitions are a month wide, so a shorter age would keep a month
 		// anyway, and a value this small is more likely a wrong unit than a
@@ -800,6 +813,26 @@ func boolEnv(name string, fallback bool) bool {
 		return fallback
 	}
 	return v
+}
+
+// validateSessionLimits keeps the installation's limits inside the schema's
+// bounds, so that a role held under them always renders a valid spec.
+func validateSessionLimits(l run.SessionLimits) error {
+	for _, b := range []struct {
+		name     string
+		v        int64
+		min, max int64
+	}{
+		{"HALIPHRON_SESSION_MAX_IDLE_SECONDS", int64(l.MaxIdleSeconds), runv1.MinSessionIdleSeconds, runv1.MaxSessionSeconds},
+		{"HALIPHRON_SESSION_MAX_LIFETIME_SECONDS", int64(l.MaxLifetimeSeconds), runv1.MinSessionLifetimeSeconds, runv1.MaxSessionSeconds},
+		{"HALIPHRON_SESSION_MAX_TURNS", int64(l.MaxTurns), runv1.MinSessionTurns, runv1.MaxSessionTurns},
+		{"HALIPHRON_SESSION_MAX_OPEN", int64(l.MaxOpen), 1, 1000},
+	} {
+		if b.v < b.min || b.v > b.max {
+			return fmt.Errorf("config: %s is %d; it is between %d and %d", b.name, b.v, b.min, b.max)
+		}
+	}
+	return nil
 }
 
 // retentionEnv reads an age after which something is deleted: a Go duration

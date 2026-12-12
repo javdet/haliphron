@@ -53,6 +53,8 @@ type LeaseFeatures struct {
 	ExtraRepos bool
 	// Environments is clusterv1.FeatureEnvironments: spec.runtime.environments.
 	Environments bool
+	// Sessions is clusterv1.FeatureSessions: spec.session.
+	Sessions bool
 }
 
 // EpochError is a message whose epoch is not the current one. Current and
@@ -130,7 +132,7 @@ func (s *Store) Lease(ctx context.Context, clusterID runv1.ULID, runtimes []runv
 
 		rows, err := tx.QueryContext(ctx, db.Query("lease"),
 			clusterID, agentTypeArray(runtimes), limit,
-			ackTimeout.Seconds(), leaseTTL.Seconds(), features.ExtraRepos, features.Environments)
+			ackTimeout.Seconds(), leaseTTL.Seconds(), features.ExtraRepos, features.Environments, features.Sessions)
 		if err != nil {
 			return fmt.Errorf("store: lease for %s: %w", clusterID, err)
 		}

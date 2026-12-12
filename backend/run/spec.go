@@ -45,6 +45,11 @@ type SubmitRequest struct {
 	MaxTurns       int32
 	Priority       int32
 
+	// Session narrows the role's session, or turns it off with Off. Nil is
+	// the role's as it stands; a request cannot open a session its role does
+	// not keep (session.go).
+	Session *SessionRequest
+
 	// ParentRunID and Depth are set when the caller is an agent holding a
 	// per-run MCP token. They are what make a child run accountable: bound to
 	// its parent, checked against the depth limit, charged to the right budget.
@@ -181,6 +186,10 @@ type Defaults struct {
 	// every request, where the UI saves it, and sets it on its copy of the
 	// defaults. Zero is DefaultMaxRepos.
 	MaxRepos int
+
+	// Session is the installation's limits on sessions. Zero fields are
+	// SessionLimits.WithDefaults'.
+	Session SessionLimits
 }
 
 // RepoLimit is the repository limit in force, with zero meaning the default.
@@ -237,6 +246,10 @@ type Role struct {
 	Environments []string
 
 	ToolPolicy *runv1.ToolPolicy
+
+	// Session, when set, keeps the pod of the role's runs for follow-up
+	// messages (session.go). Spec, rendered into spec.session at admission.
+	Session *RoleSession
 
 	// ConfigFiles become the per-run ConfigMap, keyed by the filename mounted
 	// into /haliphron/role/. They travel beside the spec in the lease and never
@@ -385,6 +398,12 @@ func Render(id runv1.ULID, req SubmitRequest, role *Role, def Defaults) (runv1.R
 		ExtraRepos: renderExtraRepos(req),
 		Runtime:    renderRuntime(req, role, def),
 	}
+
+	session, err := renderSession(req, role, def)
+	if err != nil {
+		return runv1.RenderedRunSpec{}, err
+	}
+	spec.Session = session
 
 	if policy := intersect(def.ToolPolicyCeiling, roleToolPolicy(role)); policy != nil {
 		spec.ToolPolicy = policy

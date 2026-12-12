@@ -148,6 +148,14 @@ func (s *Service) prepare(ctx context.Context, req run.SubmitRequest) (prepared,
 	if err := checkRole(req.AllowedRoles, req.Role); err != nil {
 		return prepared{}, err
 	}
+	if !sessionTransport(req.CreatedVia) {
+		// A session is for a person who reads the answer and replies, over
+		// REST, the UI or MCP. Anything else that starts a run — an agent, a
+		// schedule, an alert, a chat bot — has nobody on the other end who
+		// may write to it, and its pod would hold a slot through an idle
+		// window for nothing. Such a run is one-shot whatever its role says.
+		req.Session = &run.SessionRequest{Off: true}
+	}
 	var role *run.Role
 	if req.Role != "" {
 		stored, err := s.store.RoleByName(ctx, req.Role)
@@ -241,7 +249,12 @@ func (s *Service) submit(ctx context.Context, req run.SubmitRequest, links submi
 		return Submitted{}, err
 	}
 
+	maxOpen := 0
+	if spec.Session != nil {
+		maxOpen = s.defaults.Session.WithDefaults().MaxOpen
+	}
 	if err := s.store.InsertRun(ctx, store.NewRun{
+		MaxOpenSessions: maxOpen,
 		ID:              id,
 		ParentRunID:     req.ParentRunID,
 		Depth:           req.Depth,
@@ -286,6 +299,11 @@ func (s *Service) submit(ctx context.Context, req run.SubmitRequest, links submi
 			s.log.Warn("a run was refused because its parent has started its full complement of children",
 				"parent", req.ParentRunID, "limit", s.defaults.ChildLimit())
 			return Submitted{}, run.TooManyChildren(req.ParentRunID, s.defaults.ChildLimit())
+		}
+		var limit *store.SessionLimitError
+		if errors.As(err, &limit) {
+			s.log.Warn("a run with a session was refused: the installation's open sessions are at their limit",
+				"limit", limit.Limit, "role", req.Role)
 		}
 		return Submitted{}, err
 	}
@@ -346,4 +364,9 @@ func actorKindFor(via string) string {
 	default:
 		return "token"
 	}
+}
+
+// sessionTransport reports whether a run started this way may keep a session.
+func sessionTransport(via string) bool {
+	return via == "api" || via == "mcp" || via == "ui"
 }

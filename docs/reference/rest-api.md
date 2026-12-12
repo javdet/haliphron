@@ -141,6 +141,7 @@ Request fields:
 | `max_cost_usd` | string | no | none | decimal, `^[0-9]{1,12}(\.[0-9]{1,6})?$` |
 | `max_turns` | integer | no | role or none | |
 | `priority` | integer | no | 0 | |
+| `session` | boolean or object | no | the role's | for a role that keeps a [session](#sessions): `false` for a one-shot run, or `{idle_timeout_seconds, max_lifetime_seconds, max_turns}`, each at most the role's. A session on a role without one is `422` |
 | `async` | boolean | no | `true` | `false` holds the connection until the run ends |
 | `wait_seconds` | integer | no | — | bounds a synchronous call |
 
@@ -274,6 +275,74 @@ on its next heartbeat. See [the pull model](../explanation/the-pull-model.md).
 
 Scope: `runs:write`. No body. Returns `202` and a [run object](#the-run-object).
 
+## Sessions
+
+A run whose role keeps a **session** stays after the agent's answer: its pod
+waits for a message, and the agent answers it in the same conversation, in the
+same working tree. The session ends when it has been idle for
+`idle_timeout_seconds` (15 minutes by default), when its lifetime or its turns
+are spent, when the agent says it is done, when it is closed, or when the run is
+cancelled. Ending a session is not a failure: the run is `Succeeded` after a good
+last turn, and `status_reason` says why the session ended (`SessionIdle`,
+`SessionClosed`, `SessionDone`, `SessionLifetime`, `SessionTurns` or
+`SessionLost`).
+
+Only a run started over this API, the UI or MCP keeps a session. A run an agent,
+a schedule, an Alertmanager receiver or a chat bot starts is one-shot whatever
+its role says. A run's own token cannot send messages or close a session: a
+person steers it. At most `HALIPHRON_SESSION_MAX_OPEN` sessions (10 by default)
+are open at once; one more is `429 session_limit`, and the same request with
+`"session": false` is admitted.
+
+### `POST /api/v1/runs/{id}/messages`
+
+Scope: `runs:write`. Body `{"text": "..."}`, at most 64 KiB. Returns `202` and a
+[message](#the-message-object) in state `queued`. The run's controller fetches it
+within a heartbeat (10 seconds by default) and the agent answers every message
+waiting when its turn starts, together.
+
+| Status | Code | When |
+|---|---|---|
+| `409` | `session_not_open` | the run has no session, has ended, or its session is closing |
+| `409` | `too_many_pending` | ten messages are already waiting for an answer |
+| `403` | `forbidden` | a run's own token |
+
+### `GET /api/v1/runs/{id}/messages`
+
+Scope: `runs:read`. The conversation after the prompt, oldest first: the
+person's messages and the agent's answer to each turn, turn 1's included.
+
+| Query | Meaning |
+|---|---|
+| `after` | a `message_id`; only later messages are returned |
+| `wait_seconds` | at most 25: wait this long for a message after `after`, or for the run to end, before answering with none |
+
+Returns `{run_id, status, session, messages}`, `session` as in the
+[run object](#the-run-object). A client reading the agent's answer to what it
+sent passes the `message_id` it got back as `after` with a wait, and repeats.
+
+### `POST /api/v1/runs/{id}/session/close`
+
+Scope: `runs:write`. No body. Returns `202` and the
+[run object](#the-run-object), its session `closing`. The session takes no more
+turns; a turn under way finishes first. A second close changes nothing. `409
+session_not_open` for a run without an open session.
+
+### The message object
+
+| Field | Type | Notes |
+|---|---|---|
+| `message_id` | ULID | the order of the conversation, and the cursor for `after` |
+| `author` | string | `person` or `agent` |
+| `seq` | integer | a person's message: its position from 1 |
+| `turn` | integer | the agent's: the turn it answers; a person's: the turn that answered it |
+| `text` | string | |
+| `state` | string | a person's message: `queued`, `delivered` (the controller has it), `answered`, or `undelivered` (the run ended first) |
+| `reply_state` | string | the agent's: `needsInput`, or `done`, which ends the session |
+| `questions` | array | the agent's questions to the person, each `{id, text, options}`; answer them in the next message |
+| `exit_code` | integer | the agent's: that turn's exit code |
+| `created_by`, `created_at`, `delivered_at`, `answered_at` | | |
+
 ### `DELETE /api/v1/runs/{id}`
 
 Scope: `admin`. Deletes a run that has ended. Returns `204`. No request body.
@@ -323,6 +392,7 @@ when it is set.
 | `repos` | array | only for a run with more than one repository: the working one first, then the others, each `{url, path, base_branch, target_branch, pushed, commit_sha, pr_url, pr_number, pr_action}`. `path` is `/workspace` or `/repos/<name>` |
 | `cost_usd` | string | decimal |
 | `input_tokens`, `output_tokens`, `num_turns` | integer | |
+| `session` | object | a run with a [session](#sessions) only: `state` (`starting`, `working`, `awaiting` the person, `closing` or `ended`), `turn`, `unanswered_messages`, `idle_timeout_seconds`, `max_lifetime_seconds`, `max_turns`, `end_reason`, `close_requested_at` |
 | `parent_run_id` | ULID | omitted when the run has no parent |
 | `depth` | integer | 0 for a run with no parent |
 | `schedule_id` | ULID | the schedule that fired the run or was run now; omitted otherwise, and cleared when the schedule is deleted |

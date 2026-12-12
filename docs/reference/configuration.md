@@ -174,6 +174,10 @@ in, which is capped at 1 MiB across all its keys together.
 | `HALIPHRON_SCHEDULE_INTERVAL` | `10s` | how often due schedules are fired; the most a fire can be late |
 | `HALIPHRON_RUN_RETENTION` | `0` (keep forever) | delete a run this long after it finished: a Go duration (`2160h`) or a number of days (`90d`); anything else refuses to start |
 | `HALIPHRON_AUDIT_RETENTION` | `0` (keep forever) | drop the audit log's records once they are this old, a whole month at a time; same syntax, `0` or at least `720h` (`30d`), anything else refuses to start |
+| `HALIPHRON_SESSION_MAX_IDLE_SECONDS` | `3600` | the longest idle timeout a role's [session](role-spec.md#session) may have; 60 to 86400 |
+| `HALIPHRON_SESSION_MAX_LIFETIME_SECONDS` | `7200` | the longest lifetime a session may have; 300 to 86400 |
+| `HALIPHRON_SESSION_MAX_TURNS` | `100` | the most turns a session may have; 2 to 1000 |
+| `HALIPHRON_SESSION_MAX_OPEN` | `10` | how many sessions may be open at once; admission refuses one more with `429 session_limit`; 1 to 1000 |
 | `HALIPHRON_NOTE_RETENTION` | `168h` | how long a run's [notes](mcp-tools.md#run-notes) stay readable, counted from the run's admission; `48h` to `720h`, anything else refuses to start |
 | `HALIPHRON_LOG_LEVEL` | `info` | |
 | `HALIPHRON_LOG_FORMAT` | `json` | |
