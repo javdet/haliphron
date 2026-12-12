@@ -166,6 +166,9 @@ func systemPrompt(r *Run) string {
 	if len(r.nodeSchema) > 0 {
 		fmt.Fprintf(&b, "The output object must satisfy this JSON Schema:\n%s\n", r.nodeSchema)
 	}
+	if r.cfg.Session != nil {
+		b.WriteString(sessionPrompt(r.layout.Turn))
+	}
 	if len(r.missingPlugins) > 0 {
 		b.WriteString("Some plugins configured for this run could not be set up and are not available:\n")
 		for _, m := range r.missingPlugins {
@@ -405,6 +408,11 @@ func (claudeCode) Launch(r *Run) Command {
 	for _, dir := range r.extraRepoDirs() {
 		args = append(args, "--add-dir", dir)
 	}
+	// A later turn of a session continues the conversation of the first:
+	// claude finds the transcript under $HOME by its id (§14a).
+	if id := r.resumeID(); id != "" {
+		args = append(args, "--resume", id)
+	}
 	return Command{Path: "claude", Args: args, Dir: r.layout.Workspace, Env: r.agentEnv,
 		Stdin: bytes.NewReader(r.prompt)}
 }
@@ -602,8 +610,15 @@ func (codex) Launch(r *Run) Command {
 	//
 	// Read from stdin, which "-" forces, for the reasons claude-code's is: an
 	// argument is visible in ps and capped in length.
-	args = append(args, "-")
 	prompt := systemPrompt(r) + "\n\n" + string(r.prompt)
+	// A later turn of a session is exec's resume subcommand, after exec's
+	// own options, with the conversation's id: the instruction is already in
+	// the conversation it resumes, so only the person's messages go in.
+	if id := r.resumeID(); id != "" {
+		args = append(args, "resume", id)
+		prompt = string(r.prompt)
+	}
+	args = append(args, "-")
 	return Command{Path: "codex", Args: args, Dir: r.layout.Workspace, Env: r.agentEnv,
 		Stdin: strings.NewReader(prompt)}
 }

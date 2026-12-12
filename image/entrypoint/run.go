@@ -94,6 +94,10 @@ type Run struct {
 	failure   *Failure
 	cancelled bool
 
+	// session is the session's progress, nil for a one-shot run and until
+	// the first turn's run phase starts (session.go).
+	session *sessionState
+
 	report     *runv1.CompletionReport
 	reportBody []byte
 }

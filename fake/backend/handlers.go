@@ -288,6 +288,7 @@ func (b *Backend) rejectAck(w http.ResponseWriter, r2 *run, c *cluster, req clus
 		r2.reason = "NoEligibleCluster"
 		r2.message = reason
 		r2.terminalPhase = runv1.PhaseFailed
+		b.settleSession(r2)
 		b.auditf(r2.id, AuditNoClusterForRun, "%s", reason)
 	} else {
 		b.requeue(r2, reason)

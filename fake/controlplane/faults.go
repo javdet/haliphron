@@ -37,6 +37,13 @@ type faults struct {
 	inputStatus    int
 	inputRemaining int
 	inputCorrupt   int
+
+	// messagesStatus and turnsStatus are the answers a session's two routes
+	// give while their remaining counts are non-zero; -1 is forever.
+	messagesStatus    int
+	messagesRemaining int
+	turnsStatus       int
+	turnsRemaining    int
 }
 
 type storageFaultRule struct {

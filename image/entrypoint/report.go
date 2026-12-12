@@ -95,6 +95,20 @@ func (r *Run) buildReport() *runv1.CompletionReport {
 	if r.agent.Usage != nil {
 		report.Usage = r.agent.Usage
 	}
+	if summary := r.sessionSummary(); summary != nil {
+		report.Session = summary
+		if r.session != nil && r.session.turn > 0 {
+			// Every turn's, not the last one's alone: the run is charged
+			// for the session.
+			usage := r.session.usage
+			report.Usage = &usage
+		}
+		if report.ExitCode == runv1.ExitSuccess && report.Reason == "" {
+			// A session that ended after a good turn succeeded; the reason
+			// says why it ended (§14a).
+			report.Reason = string(summary.EndReason)
+		}
+	}
 	return report
 }
 

@@ -7,6 +7,27 @@ of `VERSION`, and it is the tag of the published images.
 
 ### Added
 
+- **Agent sessions.** A role with a `session` block keeps the agent's pod after
+  its answer, and a person continues the conversation over REST
+  (`POST/GET /api/v1/runs/{id}/messages`, `POST /api/v1/runs/{id}/session/close`)
+  or MCP (`send_message`, `get_messages`, `close_session`). Each later turn
+  resumes the agent CLI's own conversation in the same working tree; every turn
+  is persisted, committed and pushed before the next, and the pull request opens
+  after the first push. The session ends after `idleTimeoutSeconds` without a
+  message (15 minutes by default), at `maxLifetimeSeconds` (2 hours), at
+  `maxTurns` (20), when the agent says it is done, or when closed; the run is
+  then `Succeeded` with the end as its reason. The agent may end its turn with
+  questions for the person. A request may only narrow a role's session or turn
+  it off; only a run started over REST, the UI or MCP keeps one; a run's own
+  token cannot write to a session; `HALIPHRON_SESSION_MAX_OPEN` (10) bounds how
+  many are open. Messages reach the pod by pull through its controller, whose
+  ingress stays closed. Migration `0031` adds `run_messages`; the Cluster API
+  gains the `sessions` feature, the `messages` and `closeSession` commands,
+  `GET /leases/{id}/messages` and `POST /ingest/turns`; the AgentRun CRD gains
+  `spec.session` and `status.session`. Upgrade the runtime chart before a role
+  enables a session: a run with one waits in Queued for a controller that
+  declares the feature.
+
 - **Audit log retention.** The audit log is partitioned by month (migration
   `0030`), and `backend.auditRetention` (`HALIPHRON_AUDIT_RETENTION`) drops the
   months wholly older than it, which gives their disk space back; a record is

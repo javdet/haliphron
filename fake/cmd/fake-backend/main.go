@@ -11,6 +11,7 @@ package main
 import (
 	"encoding/json"
 	"flag"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -89,6 +90,37 @@ func adminRoutes(b *backend.Backend) http.Handler {
 	mux.HandleFunc("POST /admin/runs/{runID}/cancel", func(w http.ResponseWriter, r *http.Request) {
 		b.Cancel(runv1.ULID(r.PathValue("runID")))
 		w.WriteHeader(http.StatusAccepted)
+	})
+
+	// A session's person: POST a message's text as the body, or close it.
+	// GET .../session is the conversation as the fake holds it.
+	mux.HandleFunc("POST /admin/runs/{runID}/messages", func(w http.ResponseWriter, r *http.Request) {
+		text, err := io.ReadAll(io.LimitReader(r.Body, runv1.MaxMessageBytes+1))
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		seq, err := b.SendMessage(runv1.ULID(r.PathValue("runID")), string(text))
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusConflict)
+			return
+		}
+		writeJSON(w, map[string]int64{"seq": seq})
+	})
+	mux.HandleFunc("POST /admin/runs/{runID}/close", func(w http.ResponseWriter, r *http.Request) {
+		if err := b.CloseSession(runv1.ULID(r.PathValue("runID"))); err != nil {
+			http.Error(w, err.Error(), http.StatusConflict)
+			return
+		}
+		w.WriteHeader(http.StatusAccepted)
+	})
+	mux.HandleFunc("GET /admin/runs/{runID}/session", func(w http.ResponseWriter, r *http.Request) {
+		s, ok := b.Session(runv1.ULID(r.PathValue("runID")))
+		if !ok {
+			http.Error(w, "no such run", http.StatusNotFound)
+			return
+		}
+		writeJSON(w, s)
 	})
 
 	mux.HandleFunc("GET /admin/clusters", func(w http.ResponseWriter, r *http.Request) {

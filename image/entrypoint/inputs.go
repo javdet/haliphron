@@ -225,6 +225,11 @@ func (r *Run) fetchInputOnce(ctx context.Context, ordinal, total int, ref runv1.
 // imageInputs are the fetched inputs that sniffed as an image, for a CLI that
 // takes images as attachments rather than as files to open.
 func (r *Run) imageInputs() []string {
+	if r.resumeID() != "" {
+		// A later turn of a session resumes a conversation that already has
+		// them; attaching them again would only repeat them.
+		return nil
+	}
 	var out []string
 	for _, in := range r.inputs {
 		if strings.HasPrefix(in.MediaType, "image/") {

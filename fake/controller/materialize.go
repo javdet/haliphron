@@ -229,6 +229,11 @@ func (c *Controller) buildJob(state *runState) *batchv1.Job {
 	// A backstop larger than the agent's own budget, so that a normal timeout
 	// still has time to upload its partial result before the Job is killed.
 	activeDeadline := int64(spec.Runtime.TimeoutSeconds) + 600
+	if spec.Session != nil {
+		// A session's last turn may start up to its lifetime late and has
+		// the whole timeout of its own, so the backstop covers both.
+		activeDeadline += int64(spec.Session.MaxLifetimeSeconds)
+	}
 	grace := int64(30)
 	runAsNonRoot, readOnlyRoot, noEscalation := true, true, false
 	// 1000, matching the image's USER line. The CLI caches live in /home/agent
@@ -349,6 +354,7 @@ func (c *Controller) containerEnv(state *runState) []corev1.EnvVar {
 	if len(spec.Runtime.Environments) > 0 {
 		vals[runv1.EnvEnvironments] = strings.Join(runv1.EnvironmentNames(spec.Runtime.Environments), ",")
 	}
+	sessionEnv(spec, vals)
 	if len(state.lease.CompletedPhases) > 0 {
 		names := make([]string, 0, len(state.lease.CompletedPhases))
 		for _, phase := range state.lease.CompletedPhases {

@@ -453,7 +453,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
         '409':
-          description: This cluster holds no such run, or the run has no session.
+          description: This cluster holds no such run, the run has no session, or the attempt is not the run's current one.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}

@@ -74,6 +74,10 @@ const (
 	EnvSessionMaxTurns    = "HALIPHRON_SESSION_MAX_TURNS"
 )
 
+// FileTurn is where the agent may say how it left a turn (§14a): a TurnState
+// and its questions. Optional; removed by the entrypoint before every turn.
+const FileTurn = "/workspace/.haliphron/turn.json"
+
 // Callback paths of a session, beside the four in progress.go.
 const (
 	// CallbackPathMessages is the pod's long poll for the person's messages:

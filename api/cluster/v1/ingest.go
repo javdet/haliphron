@@ -115,9 +115,9 @@ type CompletionIngestResponse struct {
 }
 
 // TurnIngestRequest is one finished turn of a session, forwarded by the
-// controller as the pod posted it. Idempotent on (runID, epoch, attempt, turn):
-// the controller holds it on its volume and repeats it until the backend has
-// answered.
+// controller as the pod posted it. Idempotent on (runID, turn): the first report
+// of a turn stands, whichever attempt or epoch repeats it. The controller holds
+// it on its volume and repeats it until the backend has answered.
 type TurnIngestRequest struct {
 	ClusterID runv1.ULID       `json:"clusterID"`
 	RunID     runv1.ULID       `json:"runID"`

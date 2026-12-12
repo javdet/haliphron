@@ -279,7 +279,7 @@ them.
 | `/ingest/completion` | (runID, attempt) | 200, `duplicate: true` |
 | `/ingest/artifacts` | (runID, key) | 200, `duplicate: true` — the same bytes under the same key changed nothing |
 | `/leases/{id}/messages` | a read | the same messages; marking them delivered again changes nothing |
-| `/ingest/turns` | (runID, epoch, attempt, turn) | 200, `duplicate: true` |
+| `/ingest/turns` | (runID, turn) | 200, `duplicate: true`: the first report of a turn stands, whichever attempt or epoch repeats it |
 
 The idempotency of `/register` keyed on the pair is not decoration. A controller
 that received a 200 and crashed before writing the `clusterID` into its Secret

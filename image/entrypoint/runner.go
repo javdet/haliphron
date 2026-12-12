@@ -3,6 +3,7 @@ package entrypoint
 import (
 	"context"
 	"errors"
+	"os"
 	"runtime/debug"
 	"slices"
 	"time"
@@ -98,8 +99,20 @@ func steps() []step {
 // run.
 func (r *Run) Execute(ctx context.Context) int32 {
 	abandoned := false
+	all := steps()
 
-	for _, s := range steps() {
+	for _, s := range all {
+		switch {
+		case s.phase == runv1.RuntimePhaseRun && r.cfg.Session != nil:
+			// A session's clock starts with its first turn, and no turn
+			// inherits a turn.json the agent left before (§14a).
+			r.markSessionStart()
+			_ = os.Remove(r.layout.Turn)
+		case s.phase == runv1.RuntimePhaseFinalize && r.cfg.Session != nil && !abandoned:
+			// Turn 1 is done: the session's later turns happen here,
+			// before the epilogue that runs once.
+			r.converse(ctx, all)
+		}
 		if abandoned && !s.epilogue {
 			r.record(ctx, s.phase, runv1.PhaseOutcomeSkipped, 0,
 				"the run was abandoned at "+string(r.failure.Phase))

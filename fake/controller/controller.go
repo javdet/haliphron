@@ -64,6 +64,13 @@ type Controller struct {
 	// in memory. Filled before the ack, read by nobody but a test.
 	inputs map[runv1.ULID]map[string][]byte
 
+	// sessionMessages and heldTurns stand in for the session's files on the
+	// controller's volume: the person's messages fetched for each run, and the
+	// pod's turns not yet forwarded. Like inputs, they survive Restart; the
+	// CR's status.session says how far each got.
+	sessionMessages map[runv1.ULID][]runv1.SessionMessage
+	heldTurns       map[runv1.ULID]map[int32]runv1.TurnReport
+
 	// abandoned records work this controller was told to drop. Nothing about a
 	// run in here may ever be reported again — that is the whole meaning of the
 	// abandon action, and the property is worth being able to assert.
@@ -111,6 +118,14 @@ type runState struct {
 	// rides on the ack instead of the run being burned: create the Job, let it
 	// fail, report Failed was the only way to say "I cannot" before delta D16.
 	rejection *clusterv1.AckRejection
+
+	// The session's bookkeeping, mirrored into status.session: the highest
+	// message held, the highest turn the pod reported, the highest the backend
+	// accepted, and the pod's last word on where the session is.
+	fetchedSeq    int64
+	turn          int32
+	forwardedTurn int32
+	sessionState  runv1.SessionState
 }
 
 // SentReport is one thing this controller told the backend. Tests assert on the
@@ -202,6 +217,9 @@ func New(baseURL string, opts ...Option) (*Controller, error) {
 		inputs:      map[runv1.ULID]map[string][]byte{},
 		abandoned:   map[runv1.ULID]bool{},
 		clock:       time.Now,
+
+		sessionMessages: map[runv1.ULID][]runv1.SessionMessage{},
+		heldTurns:       map[runv1.ULID]map[int32]runv1.TurnReport{},
 	}
 	for _, opt := range opts {
 		opt(c)

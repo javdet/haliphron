@@ -1453,7 +1453,7 @@ turn would meet the same failure with the model already paid for.
 | `SessionDone` | the agent left a turn with `state: done` |
 | `SessionLifetime` | `HALIPHRON_SESSION_MAX_SECONDS` have passed since turn 1 started; a turn under way finishes, no new one starts |
 | `SessionTurns` | the turn just finished was number `HALIPHRON_SESSION_MAX_TURNS` |
-| `SessionLost` | an attempt after the first, or a turn without a session id: see below |
+| `SessionLost` | the session cannot go on: an attempt after the first (see below), a turn whose CLI reported no session id, or a turn that failed on storage (21) or configuration (30) |
 
 Messages that arrived and were not answered when the session ends are left for
 the backend to mark undelivered; the pod does not take a turn for them. Then

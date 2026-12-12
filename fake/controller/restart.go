@@ -37,6 +37,7 @@ func (c *Controller) updateStatus(r *runState) {
 	cr.Status.Reported.Phase = r.reportedPhase
 	cr.Status.Reported.Attempt = r.attempt
 	cr.Status.Reported.CompletionDelivered = r.completionDelivered
+	cr.Status.Session = sessionStatus(r)
 
 	setCondition(cr, agentrunv1alpha1.ConditionValidated, metav1.ConditionTrue,
 		agentrunv1alpha1.ReasonMaterialsReady)
@@ -106,6 +107,13 @@ func (c *Controller) Restart(ctx context.Context) error {
 		}
 		if cr.Status.Phase.IsTerminal() {
 			state.terminal = cr.Status.Phase
+		}
+		// The session's bookkeeping, so a restart neither fetches the messages
+		// again nor loses a turn it has not forwarded. The messages and the
+		// turns themselves are on the volume, which a restart keeps.
+		if s := cr.Status.Session; s != nil {
+			state.fetchedSeq, state.turn, state.forwardedTurn = s.FetchedSeq, s.Turn, s.ForwardedTurn
+			state.sessionState = s.State
 		}
 		// status.reported is the delivery bookkeeping. Without it a restarted
 		// controller either re-sends everything forever or drops the guard

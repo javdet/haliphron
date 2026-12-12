@@ -196,6 +196,10 @@ func (openCode) Launch(r *Run) Command {
 	for _, path := range r.imageInputs() {
 		args = append(args, "--file", path)
 	}
+	// A later turn of a session continues the first's (§14a).
+	if id := r.resumeID(); id != "" {
+		args = append(args, "--session", id)
+	}
 
 	prompt := string(r.prompt)
 	instructions := r.openCodeInstructionsPath()

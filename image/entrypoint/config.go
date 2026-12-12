@@ -32,11 +32,13 @@ type Layout struct {
 	Environments string
 	RunIO        string
 	Output       string
-	Inputs       string
-	Artifacts    string
-	RoleConfig   string
-	Secrets      string
-	RunPrivate   string
+	// Turn is where the agent of a session says how it left a turn.
+	Turn       string
+	Inputs     string
+	Artifacts  string
+	RoleConfig string
+	Secrets    string
+	RunPrivate string
 	// Marketplaces is where the plugins phase clones catalogues. Inside
 	// RunPrivate, so it is collected with the pod and never seen by git.
 	Marketplaces string
@@ -51,6 +53,7 @@ func DefaultLayout() Layout {
 		Environments: runv1.MountEnvironments,
 		RunIO:        runv1.DirRunIO,
 		Output:       runv1.FileOutput,
+		Turn:         runv1.FileTurn,
 		Inputs:       runv1.DirInputs,
 		Artifacts:    runv1.DirArtifacts,
 		RoleConfig:   runv1.MountRoleConfig,
@@ -72,6 +75,7 @@ func LayoutUnder(root string) Layout {
 		Environments: under(runv1.MountEnvironments),
 		RunIO:        under(runv1.DirRunIO),
 		Output:       under(runv1.FileOutput),
+		Turn:         under(runv1.FileTurn),
 		Inputs:       under(runv1.DirInputs),
 		Artifacts:    under(runv1.DirArtifacts),
 		RoleConfig:   under(runv1.MountRoleConfig),
@@ -137,6 +141,9 @@ type Config struct {
 	// HALIPHRON_COMPLETED_PHASES. Absent on a first attempt, which is a normal
 	// answer and not a failure.
 	CompletedPhases []runv1.RuntimePhase
+
+	// Session is the run's session, nil for a one-shot run (§14a).
+	Session *SessionConfig
 
 	LogChunkInterval time.Duration
 	OTLPEndpoint     string
@@ -283,6 +290,10 @@ func LoadConfig(environ []string) (*Config, error) {
 	c.Traceparent = env(runv1.EnvTraceparent)
 	c.StoragePrefix = env(runv1.EnvStoragePrefix)
 	c.CompletedPhases = parseCompletedPhases(env(runv1.EnvCompletedPhases))
+	if c.Session, err = parseSession(env(runv1.EnvSessionIdleSeconds), env(runv1.EnvSessionMaxSeconds),
+		env(runv1.EnvSessionMaxTurns)); err != nil {
+		return nil, err
+	}
 
 	switch mode := runv1.ArtifactMode(env(runv1.EnvArtifactMode)); mode {
 	case "", runv1.ArtifactModeRelay:
@@ -732,4 +743,42 @@ func signatureOf(rawURL string) string {
 		}
 	}
 	return ""
+}
+
+// SessionConfig is a run's session (§14a): present only for a run whose spec
+// has one, which is what makes the pod wait between turns.
+type SessionConfig struct {
+	Idle        time.Duration
+	MaxLifetime time.Duration
+	MaxTurns    int
+}
+
+// parseSession reads the three session variables: all of them or none.
+func parseSession(idle, lifetime, turns string) (*SessionConfig, error) {
+	if idle == "" && lifetime == "" && turns == "" {
+		return nil, nil
+	}
+	if idle == "" || lifetime == "" || turns == "" {
+		return nil, fail(runv1.ExitConfig, "MalformedConfiguration",
+			"%s, %s and %s are set together or not at all",
+			runv1.EnvSessionIdleSeconds, runv1.EnvSessionMaxSeconds, runv1.EnvSessionMaxTurns)
+	}
+	var (
+		s   SessionConfig
+		err error
+	)
+	if s.Idle, err = seconds(runv1.EnvSessionIdleSeconds, idle); err != nil {
+		return nil, err
+	}
+	if s.MaxLifetime, err = seconds(runv1.EnvSessionMaxSeconds, lifetime); err != nil {
+		return nil, err
+	}
+	n, err := strconv.Atoi(turns)
+	if err != nil || n < runv1.MinSessionTurns || n > runv1.MaxSessionTurns {
+		return nil, fail(runv1.ExitConfig, "MalformedConfiguration",
+			"%s=%q is not a number of turns between %d and %d",
+			runv1.EnvSessionMaxTurns, turns, runv1.MinSessionTurns, runv1.MaxSessionTurns)
+	}
+	s.MaxTurns = n
+	return &s, nil
 }

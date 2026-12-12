@@ -22,9 +22,11 @@ func (b *Backend) routes() http.Handler {
 	mux.HandleFunc("POST "+p+"/leases/{runID}/ack", b.handleAck)
 	mux.HandleFunc("POST "+p+"/leases/{runID}/artifacts", b.handleArtifacts)
 	mux.HandleFunc("GET "+p+"/leases/{runID}/inputs/{file}", b.handleInput)
+	mux.HandleFunc("GET "+p+"/leases/{runID}/messages", b.handleMessages)
 	mux.HandleFunc("POST "+p+"/ingest/status", b.handleIngestStatus)
 	mux.HandleFunc("POST "+p+"/ingest/completion", b.handleIngestCompletion)
 	mux.HandleFunc("POST "+p+"/ingest/artifacts", b.handleIngestArtifacts)
+	mux.HandleFunc("POST "+p+"/ingest/turns", b.handleIngestTurn)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !b.preflight(w, r) {
 			return

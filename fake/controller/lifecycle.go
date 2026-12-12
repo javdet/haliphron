@@ -53,7 +53,7 @@ func (c *Controller) Poll(ctx context.Context) ([]clusterv1.Lease, error) {
 	}
 	req := clusterv1.LeaseRequest{
 		FreeSlots: free, Runtimes: c.runtimes, WaitSeconds: 1, CapacitySlots: c.capacity,
-		Features: clusterv1.ControllerFeatures,
+		Features: features(),
 	}
 	auth := c.authed()
 	cluster := c.clusterID
@@ -254,6 +254,8 @@ func (c *Controller) heartbeat(ctx context.Context, complete bool) (clusterv1.He
 	}
 	c.mu.Unlock()
 	c.applyCommands(ctx, out.Commands)
+	// Turns the backend could not take when the pod posted them.
+	c.forwardAllTurns(ctx)
 
 	// A run the backend thinks is here and this controller did not mention.
 	// Answering at once is what turns "the agent namespace was recreated" from
@@ -291,6 +293,10 @@ type Outcome struct {
 	// uploading. The backend must reach CompletedWithoutResult and recover the
 	// report from storage.
 	SkipCompletion bool
+
+	// Session is the completion's session summary, for a run with a session:
+	// how many turns the attempt took and why the session ended.
+	Session *runv1.SessionSummary
 }
 
 // Finish ends an attempt. A retriable class inside the budget does not reach
@@ -321,6 +327,10 @@ func (c *Controller) Finish(ctx context.Context, id runv1.ULID, out Outcome) err
 	if retriable {
 		return c.retryLocally(ctx, id, out, class)
 	}
+
+	// A session's turns go before its end, so the last answer is on record
+	// when the run turns terminal.
+	c.forwardTurns(ctx, id)
 
 	exit := out.ExitCode
 	extra := func(o *clusterv1.RunObservation) {
@@ -488,6 +498,7 @@ func (c *Controller) reportCompletion(ctx context.Context, id runv1.ULID, out Ou
 		Agent: r.lease.Spec.Agent, Model: r.lease.Spec.Model,
 		Summary: out.Summary,
 		Usage:   &runv1.Usage{TotalCostUSD: out.CostUSD, DurationMs: 42_000, NumTurns: 5},
+		Session: out.Session,
 	}
 	if out.PRURL != "" {
 		report.Repo = &runv1.RepoResult{
@@ -543,6 +554,7 @@ func (c *Controller) observation(r *runState, phase runv1.Phase) clusterv1.RunOb
 		RunID: r.runID, Epoch: r.epoch, Attempt: r.attempt, Phase: phase,
 		JobName:    agentrunv1alpha1.JobName(r.runID, r.attempt),
 		ObservedAt: &now,
+		Session:    sessionObservation(r),
 	}
 }
 
@@ -568,6 +580,10 @@ func (c *Controller) applyCommands(ctx context.Context, cmds []clusterv1.Command
 			c.cancel(ctx, cmd)
 		case clusterv1.CommandAbandon:
 			c.abandon(cmd.RunID, "abandon command")
+		case clusterv1.CommandMessages:
+			c.fetchMessages(ctx, cmd)
+		case clusterv1.CommandCloseSession:
+			c.requestClose(cmd)
 		default:
 			c.note("ignoring unknown command type %q for run=%s", cmd.Type, cmd.RunID)
 		}
@@ -609,6 +625,8 @@ func (c *Controller) abandon(id runv1.ULID, reason string) {
 	c.abandoned[id] = true
 	delete(c.runs, id)
 	delete(c.inputs, id)
+	delete(c.sessionMessages, id)
+	delete(c.heldTurns, id)
 	c.objects.deleteAgentRun(agentrunv1alpha1.ObjectName(id))
 	c.noteLocked("abandoned run=%s: %s", id, reason)
 }

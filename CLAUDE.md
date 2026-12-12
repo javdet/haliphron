@@ -262,6 +262,15 @@ dropping a whole week (`DropAnalyticsPartitions`), which moves `analytics_state.
 the same transaction. `analytics_totals` only grows, and only in the statement that sets
 `run_attempts.metered_at`, which is what counts an attempt once.
 
+**A session's conversation has four writers, and a session is a person's.** `run_messages` is
+written only by `AppendMessage`, `FetchMessages`, `RecordTurn` (`backend/store/sessions.go`), each
+under the run's row lock, and by the `runs_session_end` trigger that marks what a run never answered
+undelivered when it ends; a person's `seq` is gapless because `AppendMessage` raises
+`runs.session_user_seq` under that lock. Never write a message from another path. The `messages` and
+`closeSession` commands are functions of the run's columns, like `cancel`. Only a run created via
+`api`, `mcp` or `ui` keeps a session (`sessionTransport` in `app/admission.go`), and a per-run token
+can neither send nor close (`ErrSessionFromAgent`). Never log a message's or a reply's text.
+
 **The audit log is never deleted row by row, and never has a month missing.** `audit_log` is
 partitioned by UTC month (0030); retention (`HALIPHRON_AUDIT_RETENTION`, zero keeps everything)
 only drops whole months, through `DropExpiredAuditPartitions` (`backend/store/auditlog.go`), which

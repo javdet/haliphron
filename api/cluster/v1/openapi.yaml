@@ -474,9 +474,10 @@ paths:
         next one; the controller keeps it on its volume and forwards it here
         unchanged until this answers. The backend records the agent's reply as
         a message of the run, marks every message up to `turn.consumedSeq`
-        answered, and raises the run's turn. Idempotent on
-        `(runID, epoch, attempt, turn.turn)`: a repeat is `duplicate: true` and
-        changes nothing. A stale epoch is `EpochMismatch`, action abandon.
+        answered, and raises the run's turn. Idempotent on `(runID, turn.turn)`:
+        the first report of a turn stands, and a repeat — from this attempt or a
+        later one that redid the turn — is `duplicate: true` and changes
+        nothing. A stale epoch is `EpochMismatch`, action abandon.
       parameters:
         - $ref: '#/components/parameters/ControllerVersion'
         - $ref: '#/components/parameters/Traceparent'

@@ -93,6 +93,7 @@ func (b *Backend) failAckExhausted(r *run) {
 	r.reason = "AckTimeoutExhausted"
 	r.message = fmt.Sprintf("%d leases expired without an acknowledgement from the cluster", r.ackExpiries)
 	r.terminalPhase = runv1.PhaseFailed
+	b.settleSession(r)
 	b.auditf(r.id, AuditAckTimeoutExhausted, "%s", r.message)
 }
 
@@ -136,10 +137,13 @@ func (b *Backend) headroom(c *cluster) int {
 // the real backend's lease statement has it, and a run with environments only
 // to a poll that declared clusterv1.FeatureEnvironments from a cluster that
 // reported every one of them — the real backend's placement and lease
-// statement together.
+// statement together. A run with a session goes only to a poll that declared
+// clusterv1.FeatureSessions: a controller without it would run the agent once
+// and leave the person's messages with nobody to fetch them.
 func (b *Backend) issue(c *cluster, limit int, runtimes []runv1.AgentType, features []clusterv1.Feature) []clusterv1.Lease {
 	extraRepos := clusterv1.LeaseRequest{Features: features}.HasFeature(clusterv1.FeatureExtraRepos)
 	environments := clusterv1.LeaseRequest{Features: features}.HasFeature(clusterv1.FeatureEnvironments)
+	sessions := clusterv1.LeaseRequest{Features: features}.HasFeature(clusterv1.FeatureSessions)
 	if limit <= 0 || c.quotaExhausted {
 		return nil
 	}
@@ -154,6 +158,7 @@ func (b *Backend) issue(c *cluster, limit int, runtimes []runv1.AgentType, featu
 		}
 		if len(out) >= limit || r.excluded[c.id] || !runtimeAllowed(r.spec.Agent, runtimes, c.runtimes) ||
 			(len(r.spec.ExtraRepos) > 0 && !extraRepos) ||
+			(r.spec.Session != nil && !sessions) ||
 			!environmentsAvailable(r.spec.Runtime.Environments, environments, c.environments) {
 			remaining = append(remaining, id)
 			continue
@@ -237,7 +242,13 @@ func (b *Backend) mintBundle(r *run) clusterv1.ArtifactBundle {
 	if multiplier <= 0 {
 		multiplier = 2
 	}
-	ttl := time.Duration(float32(r.spec.Runtime.TimeoutSeconds)*multiplier) * time.Second
+	// A session's later turns start up to its lifetime late, each with a
+	// timeout of its own, so its links are sized for both (Cluster API §10a).
+	seconds := r.spec.Runtime.TimeoutSeconds
+	if r.spec.Session != nil {
+		seconds += r.spec.Session.MaxLifetimeSeconds
+	}
+	ttl := time.Duration(float32(seconds)*multiplier) * time.Second
 	expires := b.now().Add(ttl)
 	prefix := "runs/" + string(r.id) + "/"
 
@@ -370,6 +381,9 @@ func (b *Backend) applyObservation(clusterID runv1.ULID, obs clusterv1.RunObserv
 		res.Action = clusterv1.ActionRetry
 	}
 
+	if res.Accepted {
+		b.observeSession(r, obs)
+	}
 	res.AppliedStatus = r.status
 	return res
 }
@@ -402,6 +416,7 @@ func (b *Backend) acceptPhase(r *run, clusterID runv1.ULID, obs clusterv1.RunObs
 			b.applyCompletion(r, report)
 		}
 	}
+	b.settleSession(r)
 }
 
 // applyCompletion charges the run once and resolves it to its terminal status.
@@ -423,6 +438,8 @@ func (b *Backend) applyCompletion(r *run, report *runv1.CompletionReport) {
 	if r.terminalPhase != "" {
 		r.status = clusterv1.StatusForPhase(r.terminalPhase)
 	}
+	b.endSession(r, report.Session)
+	b.settleSession(r)
 	delete(b.stored, r.id)
 }
 
@@ -445,6 +462,9 @@ func (b *Backend) pendingCommands(r *run) []clusterv1.Command {
 			GracePeriodSeconds: 30,
 		})
 	}
+	// The session's commands, rebuilt from its state like cancel: messages
+	// while one is unanswered, closeSession while a close is requested.
+	out = append(out, b.sessionCommands(r)...)
 	out = append(out, r.injected...)
 	r.injected = nil
 	return out

@@ -93,6 +93,12 @@ type RunRequest struct {
 	// which used to require writing a state.json object into the bucket first.
 	CompletedPhases []runv1.RuntimePhase
 
+	// Session makes the run a session, as spec.session does: Prepare renders
+	// the three HALIPHRON_SESSION_* variables from it, and the run's messages
+	// poll and turn reports are served (sessions.go). Nil is a one-shot run,
+	// whose session routes answer 409.
+	Session *runv1.SessionSpec
+
 	// Inputs are the files the request arrived with, as the controller would
 	// have fetched them before acknowledging. Prepare writes their manifest
 	// into the Secret under SecretKeyInputs and serves their bytes on the
@@ -177,6 +183,14 @@ func (c *ControlPlane) Prepare(req RunRequest) *Prepared {
 		state.inputs, secrets[runv1.SecretKeyInputs] = prepareInputs(req.Inputs)
 	} else {
 		state.inputs = nil
+	}
+	switch {
+	case req.Session == nil:
+		state.session = nil
+	case state.session == nil:
+		state.session = &sessionRun{spec: *req.Session}
+	default:
+		state.session.spec = *req.Session
 	}
 	for k, v := range req.Secrets {
 		secrets[k] = v
@@ -437,6 +451,12 @@ func (c *ControlPlane) renderEnv(req RunRequest, p *Prepared, promptDigest strin
 	}
 	if req.LogChunkSeconds > 0 {
 		env[runv1.EnvLogChunkSeconds] = strconv.Itoa(int(req.LogChunkSeconds))
+	}
+	// All three or none, from the spec, as the controller renders them.
+	if s := req.Session; s != nil {
+		env[runv1.EnvSessionIdleSeconds] = strconv.Itoa(int(s.IdleTimeoutSeconds))
+		env[runv1.EnvSessionMaxSeconds] = strconv.Itoa(int(s.MaxLifetimeSeconds))
+		env[runv1.EnvSessionMaxTurns] = strconv.Itoa(int(s.MaxTurns))
 	}
 
 	// Applied last and able to remove: a variable set to the empty string is

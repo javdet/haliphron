@@ -192,6 +192,10 @@ type run struct {
 	inputs       []runv1.InputRef
 	inputBytes   map[string][]byte
 	inputFetches map[string]int
+
+	// sess is the run's session: the person's messages, the agent's replies
+	// and the session columns of the real runs row (sessions.go).
+	sess sessionState
 }
 
 // AttemptRecord is one row of what the real backend keeps in run_attempts.

@@ -36,6 +36,8 @@ package main
 import (
 	"encoding/json"
 	"flag"
+	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -62,6 +64,7 @@ func main() {
 		repo    = flag.String("repo", "", "repository URL, empty for a run without one")
 		role    = flag.String("role", "", "role name")
 		schema  = flag.String("output-schema", "", "file holding the node's output schema")
+		turns   = flag.Int("session-turns", 0, "stage the run as a session of this many turns; 0 for one-shot")
 	)
 	flag.Parse()
 
@@ -81,7 +84,7 @@ func main() {
 	if *prepare != "" {
 		// Staged and then served: the image is about to be pointed at these
 		// links, so the process has to stay up.
-		staged := stage(cp, *prepare, *prompt, *agent, *repo, *role, *schema)
+		staged := stage(cp, *prepare, *prompt, *agent, *repo, *role, *schema, *turns)
 		log.Printf("staged run %s into %s", staged.RunID, *prepare)
 	}
 
@@ -101,11 +104,20 @@ func serve(s *http.Server, name string) {
 	}
 }
 
-func stage(cp *controlplane.ControlPlane, dir, prompt, agent, repo, role, schemaPath string) *controlplane.Prepared {
+func stage(cp *controlplane.ControlPlane, dir, prompt, agent, repo, role, schemaPath string, turns int) *controlplane.Prepared {
 	req := controlplane.RunRequest{
 		Prompt: prompt,
 		Agent:  runv1.AgentType(agent),
 		Role:   role,
+	}
+	if turns > 0 {
+		// The schema's floors for the two clocks: a session staged by hand
+		// is driven by hand, through the admin routes.
+		req.Session = &runv1.SessionSpec{
+			IdleTimeoutSeconds: runv1.MinSessionIdleSeconds * 5,
+			MaxLifetimeSeconds: runv1.MaxSessionSeconds,
+			MaxTurns:           int32(turns),
+		}
 	}
 	if repo != "" {
 		req.RepoURL = repo
@@ -147,7 +159,28 @@ func adminRoutes(cp *controlplane.ControlPlane) http.Handler {
 		writeJSON(w, map[string]any{
 			"keys":    cp.RunKeys(id),
 			"reports": cp.Reports(id),
+			"turns":   cp.Turns(id),
 		})
+	})
+
+	// A session's person, by hand: POST a message's text as the body, or
+	// close the session. A run staged without a session is a 409.
+	mux.HandleFunc("POST /admin/runs/{runID}/messages", func(w http.ResponseWriter, r *http.Request) {
+		text, err := io.ReadAll(io.LimitReader(r.Body, runv1.MaxMessageBytes+1))
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		var seq int64
+		if !guarded(w, func() { seq = cp.PushMessage(runv1.ULID(r.PathValue("runID")), string(text)) }) {
+			return
+		}
+		writeJSON(w, map[string]int64{"seq": seq})
+	})
+	mux.HandleFunc("POST /admin/runs/{runID}/close", func(w http.ResponseWriter, r *http.Request) {
+		if guarded(w, func() { cp.CloseSession(runv1.ULID(r.PathValue("runID"))) }) {
+			w.WriteHeader(http.StatusAccepted)
+		}
 	})
 
 	mux.HandleFunc("GET /admin/runs/{runID}/objects/{key...}", func(w http.ResponseWriter, r *http.Request) {
@@ -205,6 +238,19 @@ func adminRoutes(cp *controlplane.ControlPlane) http.Handler {
 	})
 
 	return mux
+}
+
+// guarded runs a control call that panics on a request the fake refuses, and
+// answers 409 with the reason instead.
+func guarded(w http.ResponseWriter, call func()) (ok bool) {
+	defer func() {
+		if reason := recover(); reason != nil {
+			http.Error(w, fmt.Sprint(reason), http.StatusConflict)
+			ok = false
+		}
+	}()
+	call()
+	return true
 }
 
 func writeJSON(w http.ResponseWriter, body any) {

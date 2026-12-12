@@ -86,6 +86,10 @@ type ControlPlane struct {
 	// exists, so the index is not an optimisation.
 	byToken map[string]runv1.ULID
 
+	// sessionWake is closed and replaced to release every waiting messages
+	// poll: a message was pushed or a session asked to close.
+	sessionWake chan struct{}
+
 	faults faults
 	ids    ulidGen
 	offset time.Duration
@@ -130,6 +134,9 @@ type runState struct {
 	// inputReads counts the GETs of an input that reached the run, refusals
 	// and injected faults included.
 	inputReads int
+	// session is the run's session, nil for a run prepared without one: the
+	// messages a test pushed, the close, and the turns the pod posted.
+	session *sessionRun
 }
 
 // ReceivedReport is one delivery of the completion webhook, as it arrived.
@@ -259,6 +266,9 @@ func (c *ControlPlane) Handler() http.Handler {
 	mux.HandleFunc("POST /runtime/v1"+runv1.CallbackPathPhase, c.handlePhase)
 	mux.HandleFunc("POST /runtime/v1"+runv1.CallbackPathArtifacts, c.handleRelay)
 	mux.HandleFunc("GET /runtime/v1"+runv1.CallbackPathInputs, c.handleInput)
+	// A session's two, beside them (sessions.go).
+	mux.HandleFunc("GET /runtime/v1"+runv1.CallbackPathMessages, c.handleMessages)
+	mux.HandleFunc("POST /runtime/v1"+runv1.CallbackPathTurns, c.handleTurns)
 	return mux
 }
 
