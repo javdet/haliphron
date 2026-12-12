@@ -71,11 +71,22 @@ backend:
 
   # Delete a run this long after it finished — its row, its attempt ledger and
   # its stored logs, results and artifacts — checked every reapInterval. A Go
-  # duration: 720h is 30 days. Empty keeps runs forever. The audit log keeps a
-  # record of every deleted run either way. Failed runs have a retention of
-  # their own, three days by default, which is set on the UI's Settings page
-  # rather than here; a failed run goes at whichever comes first.
+  # duration (2160h) or a number of days (90d); a value that is neither stops
+  # the backend at startup. Empty keeps runs forever, and the install notes
+  # say so: the runs table then grows for as long as the installation runs.
+  # The audit log keeps a record of every deleted run either way. Failed runs
+  # have a retention of their own, three days by default, which is set on the
+  # UI's Settings page rather than here; a failed run goes at whichever comes
+  # first.
   runRetention: ""
+
+  # Drop the audit log's records once they are this old, a whole month at a
+  # time: the log is partitioned by month, and a month goes when all of it is
+  # older than this, so a record is kept between this and one month more.
+  # Same syntax as runRetention; at least 720h (30d). Empty keeps every record
+  # for ever, which is the default because the audit log is the record of
+  # what happened to runs that retention has already deleted.
+  auditRetention: ""
 
   # How long a run's notes (put_note over MCP) stay readable by the runs it
   # started, counted from the run's admission. A Go duration between 48h and

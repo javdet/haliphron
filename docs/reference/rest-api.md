@@ -1483,6 +1483,8 @@ with `max without(instance, pod)`, never `sum`. A scrape result is cached for
 | `haliphron_note_partitions` | gauge | | Day partitions of the run notes table. Steady at about the note retention in days plus four. |
 | `haliphron_note_bytes` | gauge | | Disk taken by the run notes table, counting heap, TOAST and index |
 | `haliphron_notes` | gauge | | Notes stored, including expired ones until their partition is dropped |
+| `haliphron_audit_log_partitions` | gauge | | Partitions of the audit log, one per month plus the migration's. With `HALIPHRON_AUDIT_RETENTION` set, steady at about the retention in months plus three |
+| `haliphron_audit_log_bytes` | gauge | | Disk taken by the audit log, counting heap, TOAST and indexes of every partition |
 | `haliphron_alert_receivers` | gauge | `enabled` | Alert receivers, by whether they are enabled |
 | `haliphron_alert_suppressions` | gauge | | Alerts suppressed now, across every receiver |
 | `haliphron_alert_deliveries_24h` | gauge | `receiver`, `outcome` | Alertmanager notifications received in the last 24 hours |

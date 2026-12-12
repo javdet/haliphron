@@ -73,6 +73,12 @@ var (
 		"Disk taken by the run notes table: heap, TOAST and index of every partition.", nil, nil)
 	descNotes = prometheus.NewDesc("haliphron_notes",
 		"Run notes stored, expired ones included until their partition is dropped.", nil, nil)
+	descAuditPartitions = prometheus.NewDesc("haliphron_audit_log_partitions",
+		"Partitions of the audit log: one per month, plus the one the migration made of the table as it was. "+
+			"With HALIPHRON_AUDIT_RETENTION set it is steady; growing past the retention in months plus three "+
+			"means expired months are not being dropped.", nil, nil)
+	descAuditBytes = prometheus.NewDesc("haliphron_audit_log_bytes",
+		"Disk taken by the audit log: heap, TOAST and indexes of every partition.", nil, nil)
 	descAlertReceivers = prometheus.NewDesc("haliphron_alert_receivers",
 		"Alertmanager receivers configured, by whether they are enabled.", []string{"enabled"}, nil)
 	descAlertSuppressions = prometheus.NewDesc("haliphron_alert_suppressions",
@@ -145,7 +151,7 @@ func NewCollector(service *app.Service, logger *slog.Logger) *Collector {
 func (c *Collector) Describe(ch chan<- *prometheus.Desc) {
 	for _, d := range []*prometheus.Desc{descRuns, descDuration, descQueueWait, descActive,
 		descCapacity, descFree, descHeartbeat, descClusterStatus,
-		descNotePartitions, descNoteBytes, descNotes,
+		descNotePartitions, descNoteBytes, descNotes, descAuditPartitions, descAuditBytes,
 		descAlertReceivers, descAlertSuppressions, descAlertDeliveries, descChatAlertThreads,
 		descAgentAttempts, descAgentTokens, descAgentCost, descAgentTurns, descAgentDuration,
 		descAnalyticsBytes, descAnalyticsPartitions, descAnalyticsLag, descUp} {
@@ -239,6 +245,14 @@ func (c *Collector) series(ctx context.Context) ([]prometheus.Metric, error) {
 		prometheus.MustNewConstMetric(descNotePartitions, prometheus.GaugeValue, float64(notes.Partitions)),
 		prometheus.MustNewConstMetric(descNoteBytes, prometheus.GaugeValue, float64(notes.Bytes)),
 		prometheus.MustNewConstMetric(descNotes, prometheus.GaugeValue, float64(notes.Notes)))
+
+	audit, err := c.service.AuditUsage(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out = append(out,
+		prometheus.MustNewConstMetric(descAuditPartitions, prometheus.GaugeValue, float64(audit.Partitions)),
+		prometheus.MustNewConstMetric(descAuditBytes, prometheus.GaugeValue, float64(audit.Bytes)))
 
 	alerts, err := c.service.AlertUsage(ctx)
 	if err != nil {

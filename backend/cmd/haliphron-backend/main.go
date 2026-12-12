@@ -239,6 +239,11 @@ func run() error {
 		}()
 	}
 
+	// The audit log's months ahead, made before any listener serves: every
+	// mode appends audit records, inside the transaction of what they record.
+	// A failure is logged and not fatal.
+	service.PrepareAuditLog(ctx)
+
 	// The chat bot runs beside the public API: it is another way in for a
 	// person, and it belongs with the listener a person reaches rather than
 	// with the Cluster API, which may face remote clusters and has no reason
@@ -300,7 +305,7 @@ func run() error {
 	// schedule's next_run_at inside the transaction that inserts its run, so
 	// the replica that loses has its run rolled back.
 	if cfg.Mode.Serves(config.ModeCluster) {
-		wg.Add(7)
+		wg.Add(8)
 		go func() { defer wg.Done(); service.RunSweeper(ctx, cfg.SweepInterval) }()
 		go func() { defer wg.Done(); service.RunScheduler(ctx, cfg.ScheduleInterval) }()
 		go func() { defer wg.Done(); service.RunReaper(ctx, cfg.ReapInterval) }()
@@ -312,6 +317,9 @@ func run() error {
 		// expired ones whole, which is what gives their space back. Every
 		// replica may run it; each create and drop is serialised in the store.
 		go func() { defer wg.Done(); service.RunNoteMaintenance(ctx, cfg.ReapInterval) }()
+		// The audit log: create its months ahead of need, and drop the months
+		// older than HALIPHRON_AUDIT_RETENTION whole, if it is set.
+		go func() { defer wg.Done(); service.RunAuditMaintenance(ctx, cfg.ReapInterval) }()
 		// Run analytics: copy ended runs, count ended attempts, drop old weeks.
 		go func() { defer wg.Done(); service.RunAnalytics(ctx, cfg.ReapInterval) }()
 		// Retention for the artifact volume. A no-op in object-store mode,

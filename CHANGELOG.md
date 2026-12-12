@@ -3,6 +3,31 @@
 All notable changes to Haliphron are recorded here. The version is the content
 of `VERSION`, and it is the tag of the published images.
 
+## Unreleased
+
+### Added
+
+- **Audit log retention.** The audit log is partitioned by month (migration
+  `0030`), and `backend.auditRetention` (`HALIPHRON_AUDIT_RETENTION`) drops the
+  months wholly older than it, which gives their disk space back; a record is
+  kept between the retention and one month more, and every drop is itself
+  recorded as `audit_log.partition_dropped` with the number of records it
+  removed. Empty keeps every record, as before; a set value is at least `30d`.
+  The migration copies nothing: the existing table becomes the first partition
+  in place. Two gauges, `haliphron_audit_log_partitions` and
+  `haliphron_audit_log_bytes`.
+- **A warning in the install notes** when `backend.runRetention` is not set,
+  since every finished run is then kept for ever.
+
+### Changed
+
+- **Retention ages accept days and refuse what they cannot read.**
+  `HALIPHRON_RUN_RETENTION` and `HALIPHRON_AUDIT_RETENTION` take a Go duration
+  (`2160h`) or a number of days (`90d`). A value that is neither now stops the
+  backend at startup; before, `HALIPHRON_RUN_RETENTION=90d` was read as unset
+  and kept every run. An installation that set it that way starts deleting runs
+  older than the age it wrote.
+
 ## 0.7.6 — 2026-12-11
 
 ### Added

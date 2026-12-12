@@ -338,6 +338,34 @@ ingest against a heartbeat carrying the same observation.
 retention is a real operation with a boundary set by the chart, and an audit
 record that can be edited in place is not an audit record.
 
+**`audit_log` is partitioned by month** (0030), and its retention drops months,
+never rows. Every admitted run, fired alert and deleted run appends a record, so
+it is the one table that grows for as long as the installation runs; a `DELETE`
+would leave it at its peak size for the reasons run notes give (below). The
+partitions are `RANGE` on `at`, one UTC month each, named `audit_log_YYYYMM`.
+The migration made the table as it was into one partition,
+`audit_log_until_YYYYMM`, holding everything before the first day of that month:
+it was attached under a validated `CHECK` implying its bound, so no record was
+copied and no index built. The parent has no primary key, because one would have
+to include `at`; each partition has its own on `id`, and nothing needs `id`
+unique across months. The `UPDATE` trigger is on the parent and is cloned into
+every partition.
+
+The backend's audit maintenance ([backend/store/auditlog.go](../../backend/store/auditlog.go))
+creates the current month and the two after it, once at startup in every mode and
+every `HALIPHRON_REAP_INTERVAL` where the Cluster API runs, standalone and then
+`ATTACH`ed under the advisory lock `auditPartitionKey`. A record is appended inside
+the transaction it records, run admission's among them, so a month that does not
+exist fails that transaction; there is no default partition to catch it, because
+a row in one would stop the month it belongs to from being attached later. With
+`HALIPHRON_AUDIT_RETENTION` set, a partition whose whole range is older than it is
+dropped, with `lock_timeout` 2 s: a drop takes `ACCESS EXCLUSIVE` on `audit_log`
+and every later append waits behind it, so one that cannot have its lock is left
+for the next pass. The same transaction appends an `audit_log.partition_dropped`
+record naming the partition and how many records went with it. Zero, the default,
+keeps every record. A record therefore goes between the retention and one month
+after it.
+
 **Deleting a run** is done only by
 [backend/store/deletion.go](../../backend/store/deletion.go), and only for a
 run whose `status` is terminal. The condition is part of the `DELETE`
@@ -1167,7 +1195,7 @@ The schema covers `run_agent` end to end and nothing beyond it.
 | `budgets` | phase 4 | `runs.max_cost_usd` covers the ceiling of a single run, and that is all phase 1 admission checks |
 | users and RBAC | phase 4 | `api_tokens.scopes` is enough for the three v1 roles |
 | `artifacts` | phase 3 | the key layout is derived from `runs.id`; enumerating artifacts and chunks is a `LIST` by prefix, not a table that must be kept in agreement with the bucket |
-| partitioning `runs`, `audit_log` | by measurement | hundreds to thousands of runs a day; monthly partitioning is an additive migration, to be introduced on evidence rather than on a hunch |
+| partitioning `runs` | by measurement | hundreds to thousands of runs a day; a run's rows are deleted by retention in batches, and its many foreign keys would all have to carry the partition key. `audit_log` is partitioned by month (0030) |
 
 `tenant_id` exists everywhere and takes part in no key and no index. A column
 constant across all rows is dead weight in an index; adding it to the indexes
@@ -1231,6 +1259,8 @@ real PostgreSQL — generated columns, domains, partial indexes,
 - [x] `result_ref` round-trips both schemes
 - [x] `(run_id, lease_epoch, attempt)` separates the attempts of two owners, and the total cost adds up
 - [x] `audit_log` cannot be edited but can be deleted by retention
+- [x] partitioning `audit_log` keeps the existing records in their files, under one partition, without rebuilding an index; a later month inherits the `UPDATE` trigger; a record with no month for it is refused
+- [x] audit months are created ahead, once; with a retention, months wholly older than it are dropped and the drop is recorded with its count; a drop that cannot get its lock is left for the next pass
 - [x] `idempotency_keys` is separated by scope, and a different body gives a different digest
 - [x] a chat message can be claimed once; a second claim of the same message by another replica loses
 - [x] a chat trigger cannot carry both a run and a refusal, nor be both replied and abandoned; one run answers at most one message
@@ -1370,7 +1400,7 @@ from.
 
 | # | Question | Decision | Condition for revisiting |
 |---|---|---|---|
-| 1 | Partitioning `runs` and `audit_log` | Not doing it. The order of the load is hundreds to thousands of runs a day | A measured `VACUUM` time or index size; monthly partitions are an additive migration |
+| 1 | Partitioning `runs` | Not doing it. The order of the load is hundreds to thousands of runs a day, and retention deletes runs in batches. `audit_log`, which nothing deleted, is partitioned by month (0030) | A measured `VACUUM` time or index size |
 | 2 | A separate queue (NATS/Redis) | Not doing it. `SKIP LOCKED` gives a correct queue on the same Postgres and adds no component to the chart | A measured throughput ceiling, not a hunch |
 | 3 | KEK rotation | The `kek_id` column is in place, the re-encryption procedure is not | A customer's key rotation policy |
 | 4 | A read replica for the UI | Not in v1 | When the run list starts to get in the way of the lease path — and it runs on different indexes, so not soon |

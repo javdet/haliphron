@@ -130,6 +130,19 @@ Listeners in this mode:
 {{- end }}
 {{- end }}
 
+{{- if or (not .Values.backend.runRetention) (eq (toString .Values.backend.runRetention) "0") }}
+
+   WARNING: backend.runRetention is not set, so finished runs are kept for
+   ever: their rows, attempt ledgers and stored results, and the runs table
+   grows for as long as this installation runs. Only failed runs are deleted,
+   after the age on the UI's Settings page. Choose an age, for example:
+
+   helm upgrade {{ .Release.Name }} ... --reuse-values --set backend.runRetention=90d
+
+   The audit log keeps a record of every deleted run either way
+   (backend.auditRetention, empty keeps it for ever).
+{{- end }}
+
 {{- if .Values.postgresql.enabled }}
 
    WARNING: the bundled PostgreSQL is on. It is meant for an evaluation: it

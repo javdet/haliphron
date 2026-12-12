@@ -378,12 +378,9 @@ func Load() (Config, error) {
 			MaxArtifactBytesPerRun: int64(intEnv("HALIPHRON_ARTIFACT_MAX_BYTES_PER_RUN",
 				clusterv1.DefaultMaxBytesPerRun)),
 			MaxAckExpiries: intEnv("HALIPHRON_MAX_ACK_EXPIRIES", clusterv1.DefaultMaxAckExpiries),
-			// Deletes a run this long after it finished, together with its
-			// attempts and its stored objects. Zero keeps runs forever and is
-			// the default: history is deleted because somebody chose a number,
-			// not because a value was left unset. Failed runs have a shorter
-			// age of their own, set from the UI.
-			RunRetention: durationEnv("HALIPHRON_RUN_RETENTION", 0),
+			// RunRetention (HALIPHRON_RUN_RETENTION) and AuditRetention
+			// (HALIPHRON_AUDIT_RETENTION) are read below, by retentionEnv,
+			// because a value that does not parse is an error there.
 			// How long a run's notes stay readable by the runs below it,
 			// counted from the run's admission. Bounded in validate.
 			NoteRetention: durationEnv("HALIPHRON_NOTE_RETENTION", app.DefaultNoteRetention),
@@ -465,6 +462,21 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 	cfg.KEK = kek
+
+	// Deletes a run this long after it finished, together with its attempts
+	// and its stored objects. Zero keeps runs forever and is the default:
+	// history is deleted because somebody chose a number, not because a value
+	// was left unset. Failed runs have a shorter age of their own, set from
+	// the UI.
+	if cfg.Limits.RunRetention, err = retentionEnv("HALIPHRON_RUN_RETENTION"); err != nil {
+		return Config{}, err
+	}
+	// Drops the audit log's month partitions once a whole month is older than
+	// this. Zero keeps every record for ever and is the default, for the same
+	// reason.
+	if cfg.Limits.AuditRetention, err = retentionEnv("HALIPHRON_AUDIT_RETENTION"); err != nil {
+		return Config{}, err
+	}
 
 	bootstrap, err := loadSecret("HALIPHRON_BOOTSTRAP_TOKEN")
 	if err != nil {
@@ -573,6 +585,13 @@ func (c Config) validate() error {
 		// of every run's notes for a feature meant to hand work on.
 		return fmt.Errorf("config: HALIPHRON_NOTE_RETENTION is %s; it is between %s and %s",
 			r, app.MinNoteRetention, app.MaxNoteRetention)
+	}
+	if r := c.Limits.AuditRetention; r != 0 && r < app.MinAuditRetention {
+		// Partitions are a month wide, so a shorter age would keep a month
+		// anyway, and a value this small is more likely a wrong unit than a
+		// decision to discard the record of what happened to runs.
+		return fmt.Errorf("config: HALIPHRON_AUDIT_RETENTION is %s; it is 0, which keeps every record, or at least %s",
+			r, app.MinAuditRetention)
 	}
 	if n := c.Limits.MaxInputFiles; n < 0 || n > clusterv1.MaxInputsPerLease {
 		return fmt.Errorf("config: HALIPHRON_INPUT_MAX_FILES is %d; it is between 0 and %d",
@@ -781,6 +800,30 @@ func boolEnv(name string, fallback bool) bool {
 		return fallback
 	}
 	return v
+}
+
+// retentionEnv reads an age after which something is deleted: a Go duration
+// ("2160h") or a whole number of days ("90d"). Unset, empty or zero is zero,
+// which keeps for ever. Anything else is an error rather than durationEnv's
+// silent fallback: "90d" used to read as unset, so a retention somebody chose
+// was quietly not applied.
+func retentionEnv(name string) (time.Duration, error) {
+	raw := strings.TrimSpace(os.Getenv(name))
+	if raw == "" {
+		return 0, nil
+	}
+	if days, ok := strings.CutSuffix(raw, "d"); ok {
+		n, err := strconv.Atoi(days)
+		if err != nil || n < 0 {
+			return 0, fmt.Errorf("config: %s is %q; it is a Go duration such as 2160h or a number of days such as 90d", name, raw)
+		}
+		return time.Duration(n) * 24 * time.Hour, nil
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil || d < 0 {
+		return 0, fmt.Errorf("config: %s is %q; it is a Go duration such as 2160h or a number of days such as 90d", name, raw)
+	}
+	return d, nil
 }
 
 func durationEnv(name string, fallback time.Duration) time.Duration {

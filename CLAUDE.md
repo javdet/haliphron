@@ -262,6 +262,15 @@ dropping a whole week (`DropAnalyticsPartitions`), which moves `analytics_state.
 the same transaction. `analytics_totals` only grows, and only in the statement that sets
 `run_attempts.metered_at`, which is what counts an attempt once.
 
+**The audit log is never deleted row by row, and never has a month missing.** `audit_log` is
+partitioned by UTC month (0030); retention (`HALIPHRON_AUDIT_RETENTION`, zero keeps everything)
+only drops whole months, through `DropExpiredAuditPartitions` (`backend/store/auditlog.go`), which
+records each drop in the same transaction. A record is appended inside the transaction it records,
+run admission's included, so the current month and two ahead are created at startup in every mode
+and by the maintenance loop; there is deliberately no default partition. Months are created
+standalone and `ATTACH`ed under `auditPartitionKey`, like note partitions. The parent has no primary
+key; never add a foreign key to or from it.
+
 **A role limit only ever narrows, and `runs.allowed_roles` has one writer.** A token's
 `allowed_roles` (NULL is every role, never with `admin`) is applied in `app` (`access.go`), never in
 a listener: every use case that reads or acts on a run, role, schedule, deferred run or alert

@@ -172,7 +172,8 @@ in, which is capped at 1 MiB across all its keys together.
 | `HALIPHRON_SWEEP_INTERVAL` | `5s` | lease and ack expiry scan |
 | `HALIPHRON_REAP_INTERVAL` | `1h` | artifact retention scan (relay mode) and run retention scan |
 | `HALIPHRON_SCHEDULE_INTERVAL` | `10s` | how often due schedules are fired; the most a fire can be late |
-| `HALIPHRON_RUN_RETENTION` | `0` (keep forever) | delete a run this long after it finished, e.g. `720h` for 30 days |
+| `HALIPHRON_RUN_RETENTION` | `0` (keep forever) | delete a run this long after it finished: a Go duration (`2160h`) or a number of days (`90d`); anything else refuses to start |
+| `HALIPHRON_AUDIT_RETENTION` | `0` (keep forever) | drop the audit log's records once they are this old, a whole month at a time; same syntax, `0` or at least `720h` (`30d`), anything else refuses to start |
 | `HALIPHRON_NOTE_RETENTION` | `168h` | how long a run's [notes](mcp-tools.md#run-notes) stay readable, counted from the run's admission; `48h` to `720h`, anything else refuses to start |
 | `HALIPHRON_LOG_LEVEL` | `info` | |
 | `HALIPHRON_LOG_FORMAT` | `json` | |
@@ -188,6 +189,16 @@ have not ended are never deleted. The scan runs where the Cluster API runs
 `run.deleted` audit record for every run it removes. The artifact retentions
 above still apply on their own terms. A run can outlive its logs, but no
 object outlives its run.
+
+`HALIPHRON_AUDIT_RETENTION` drops the audit log's months. The log is
+partitioned by UTC month, and a month is dropped whole once all of it is older
+than the retention, which gives its disk space back, so a record is kept between
+the retention and one month more. Each drop appends an
+`audit_log.partition_dropped` record with the number of records it removed. It
+is zero by default: the audit log is the record of what happened to runs that
+run retention has already deleted, and it is kept until somebody chooses an age.
+Months are created ahead of need at startup and every `HALIPHRON_REAP_INTERVAL`;
+`haliphron_audit_log_partitions` and `haliphron_audit_log_bytes` show the result.
 
 `HALIPHRON_NOTE_RETENTION` counts from a run's admission, not from its end. All
 notes of one run expire together, and deleting a run deletes its notes at once.

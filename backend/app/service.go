@@ -97,6 +97,11 @@ type Limits struct {
 	// it is set from the UI and read from the store on every pass.
 	RunRetention time.Duration
 
+	// AuditRetention drops the audit log's month partitions once the whole
+	// month is older than this; zero keeps every record for ever. Config
+	// bounds a non-zero value to at least MinAuditRetention.
+	AuditRetention time.Duration
+
 	// NoteRetention is how long a run's notes stay visible, counted from the
 	// run's admission, and so how long their partition is kept. Zero is
 	// DefaultNoteRetention; config bounds it to MinNoteRetention ...
