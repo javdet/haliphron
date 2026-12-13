@@ -18,11 +18,12 @@ did not choose. Nothing here assumes otherwise.
 | `Dockerfile` | Debian slim, Node, the three agent CLIs, non-root, read-only root |
 
 Inside `entrypoint/`, the files follow the pipeline rather than the type
-hierarchy: `phases.go` is init through role, except `inputs.go`, which reads the
-files a request arrived with from the controller; `agent.go` and `runtimes.go`
-are the model and the three CLIs, `opencode.go` and `opencode_plugins.go` are
+hierarchy: `phases.go` is init, validate, fetch, checkpoint and role;
+`inputs.go` reads the files a request arrived with from the controller;
+`agent.go` and `runtimes.go` are auth, the MCP phases, run, parse and the three
+CLIs, `plugins.go` is the plugins phase, `opencode.go` and `opencode_plugins.go` are
 opencode's configuration and the import of marketplace plugins into it,
-`persist.go` is output through finalize, `git.go` is the five git phases
+`persist.go` is output, persist and finalize, `git.go` is the five git phases
 (`clone`, `clone-extra`, `commit`, `push`, `pr`), `report.go` is the completion
 webhook.
 `runner.go` is the spine and the only place that decides what happens after
@@ -41,12 +42,15 @@ runs discovering the same answer.
 `persist` runs immediately after the result exists and before the git phases, so
 a retry never pays for the model twice. This is the single most load-bearing
 ordering decision in the contract, and
-[TestAFailedPushLeavesTheResultAlreadyInStorage](entrypoint/contract_test.go) is
+[TestAFailedPushLeavesTheResultAlreadyInStorage](../test/image/contract_test.go) is
 what keeps it true.
 
 **Nothing secret leaves.** Every byte uploaded goes through the redactor, and
 the agent's child process gets an environment that was built rather than
-inherited — the model key and the MCP headers, and nothing else.
+inherited. Of what is secret it carries the model key, the MCP headers and the
+role's `agent-env.json` variables, and nothing else: not the git token, not the
+callback token, not a presigned link. For claude-code it also carries the
+container's `CLAUDE_CODE_*` settings.
 
 ## Running the tests
 

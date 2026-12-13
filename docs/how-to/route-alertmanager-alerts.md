@@ -119,7 +119,7 @@ If the same alerts are also posted to a Mattermost or Slack channel, the
 receiver can post each run's answer in the thread of that channel post, where
 the people on call are already looking. The agent needs no chat access for
 this: the backend finds the post and replies, as it does for a chat-started
-run.
+run. The platform is `mattermost` or `slack`; a Telegram channel is refused.
 
 1. Connect the bot ([Mattermost](connect-a-mattermost-bot.md),
    [Slack](connect-a-slack-bot.md)) and invite it to the channel. It must be a
@@ -131,8 +131,9 @@ run.
    {"chat_reply": {"platform": "mattermost", "channel_id": "4xp9…"}}
    ```
 
-   The save is refused if the integration is off, the channel does not exist,
-   or the bot is not in it.
+   The save is refused if the integration is off, its bot is not running yet
+   (it may be starting, or have failed to start: see the backend's log), the
+   channel does not exist, or the bot is not in it.
 3. **Required:** make the chat notification print the fingerprints. The answer
    is matched to the post by Alertmanager's alert fingerprints, and nothing else.
    Route the alerts to both receivers with `continue: true`, and add a line

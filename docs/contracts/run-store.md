@@ -32,6 +32,7 @@ decided not to do in phase 1.
 | backend ↔ controller | [Cluster API](cluster-api.md) |
 | controller ↔ kubernetes | [CRD `AgentRun`](agentrun-crd.md) |
 | controller ↔ pod | [the agent image runtime contract](agent-runtime.md) |
+| controller ↔ Docker, on a Docker host | [Docker host runtime](docker-host.md) |
 | unbounded content (logs, results, artifacts) | the artifact store, key layout in section 9.2 of the architecture |
 
 There is no *unbounded* content anywhere in the schema. There are three
@@ -43,6 +44,9 @@ deliberate bounded cases:
 - `runs.result_summary` (64 KiB), a duplicate so that the run list does not hit
   storage row by row;
 - `run_attempts.completion` (the pod's report in full, see section 8).
+
+Later tables keep to the rule: a run note's value is at most 16 KiB (0018) and a
+journalled chat message's text at most 64 KiB (0029), each a `CHECK`.
 
 Everything else is references, and references are derived from `runs.id`: the
 `runs/{id}/` layout is fixed by the contract, so there are no columns for keys.
@@ -87,6 +91,12 @@ and the ordering an enum brings with it is a trap here — the only significant
 ordering in this schema (the phase rank) is not alphabetical and is set
 explicitly.
 
+A domain is widened by dropping its `CHECK` and adding it back, `NOT VALID`,
+with the whole list written out: `runtime_phase` in 0006, 0020 and 0023,
+`created_via` in 0007, 0019 and 0029, and `agent_type`, which gains `opencode`
+in 0022. The down migration of 0022 removes `opencode` from `clusters.runtimes`
+before narrowing back, and leaves an opencode run's `agent` alone.
+
 ---
 
 ## 3. Identifiers, money, time
@@ -120,7 +130,7 @@ takes it into its head to order by it would look wrong.
 
 | Group | Columns | Written by | When |
 |---|---|---|---|
-| admission | `spec`, `prompt`, `prompt_sha256`, `agent`, `model`, `timeout_seconds`, `repo_*`, `model_credential` | backend | once, at `INSERT` |
+| admission | `spec`, `prompt`, `prompt_sha256`, `agent`, `model`, `timeout_seconds`, `repo_*`, `model_credential`, `lineage`, `allowed_roles` | backend | once, at `INSERT` |
 | ownership | `cluster_id`, `lease_epoch`, `attempt`, `ack_deadline`, `lease_deadline`, `ack_expiries` | backend | lease, ack, heartbeat, expiry; `ack_expiries` is reset only by an operator's retry |
 | observation | `status`, `observed_phase`, the result, the cost, `extra_repo_results` | backend, from the controller's reports | ingest |
 
@@ -319,6 +329,11 @@ produces:
 | `attempt` does not decrease within an epoch | Cluster API, section 3 |
 | a terminal status changes only when the epoch or the attempt grows | Cluster API, section 5 |
 
+Two columns written once by `InsertRun` have triggers of their own rather than a
+clause in `runs_guard`: `lineage` (`runs_lineage_guard`, 0018) and
+`allowed_roles` (`runs_allowed_roles_guard`, 0028). Both refuse any change; see
+section 11.
+
 The last rule is a precise retelling of two rows of the report application table:
 "attempt greater than current → accept, reset phaseRank" and "attempt equal,
 rank 40, a different terminal phase → the first one won". Without it a defect in
@@ -371,11 +386,17 @@ after it.
 run whose `status` is terminal. The condition is part of the `DELETE`
 statement, so a retry that has already requeued the run wins. Everything keyed
 by the run cascades: `run_attempts`, `run_cluster_exclusions`, the per-run
-`api_tokens` row and the `idempotency_keys` row. A child run's `parent_run_id`
-is set to NULL. `runs_guard` allows that because the parent link is not part of
+`api_tokens` row, the `idempotency_keys` row, the `chat_triggers` row that
+links it, its `run_inputs`, its `resource_locks` and the `deferred_runs` it
+saved. Its notes go through the trigger `runs_delete_notes` (Run notes, below).
+A child run's `parent_run_id` is set to NULL, and so is every other reference
+that only names the run: `schedules.last_run_id`, `alert_receivers.last_run_id`,
+and `run_id` in `deferred_runs`, `alert_fingerprints` and `alert_deliveries`.
+`runs_guard` allows the first because the parent link is not part of
 the admission group. `audit_log` has no foreign key, so it keeps the run's
 history. The same transaction appends a `run.deleted` record with the final
-status and cost. Retention selects on `finished_at`, oldest first, in batches
+status and cost; an operator's delete (`DeleteRun`) also removes the run's
+`run_analytics` row there, and retention does not. Retention selects on `finished_at`, oldest first, in batches
 with `SKIP LOCKED`, so a run held under `lock_run.sql` is skipped until the
 next pass. The run's objects are removed after the row is gone, never before.
 
@@ -433,7 +454,7 @@ same text**: a test that retypes the lease query is checking its own copy.
 
 | Query | What in it is contract |
 |---|---|
-| `lease.sql` | `FOR UPDATE SKIP LOCKED`; the ordering matches the index; the epoch is read, not raised; cancelled runs are not handed out |
+| `lease.sql` | `FOR UPDATE SKIP LOCKED`; the ordering matches the index; the epoch is read, not raised; cancelled runs are not handed out; a run that needs `extraRepos` or `environments` goes only to a poll that declared the feature |
 | `expire_ack.sql` | `→ Queued`, epoch +1 **in the same statement**, the assignment is preserved; `ack_expiries` +1, and the expiry that reaches the ceiling (`$1`) goes `→ Failed` (`AckTimeoutExhausted`, class `infra`) instead |
 | `expire_lease.sql` | `→ Unknown`, the epoch is untouched, `observed_phase` is untouched |
 | `lock_run.sql` | the single entry point of all three report application paths |
@@ -481,7 +502,12 @@ wrapped under a KEK that lives in an env var, a file or a KMS and **never appear
 in the database**. The property being bought is narrow and worth naming plainly:
 a database dump is not a credential leak. `referenced`: the value lives in the
 customer's Vault or External Secrets, the database holds only a reference, and
-the backend never sees the value. The mutual exclusivity and the completeness of
+the backend never sees the value. **`referenced` is not yet implemented past
+storage:** a reference can be written and listed, but no resolver for it exists,
+and `ResolveSecret` answers `ErrSecretNotManaged` for it before it looks for a KEK
+(`backend/store/secrets.go`). A lease therefore cannot carry a referenced model
+key or git token, and a role's `secretEnv` naming one is left out of the agent's
+environment. The mutual exclusivity and the completeness of
 each mode are `CHECK`s, because a half-filled managed secret is a failure in the
 pod at the `auth` phase, five minutes and one image pull after the mistake.
 
@@ -698,7 +724,7 @@ it is about to read.
 
 **Slack is the second platform** (0011). `chat_triggers.platform` and
 `chat_integrations.platform` accept `slack` beside `mattermost`; nothing else
-about either table changes, and `created_via` has accepted `slack` since 0007.
+about either table changes, and `created_via` has accepted `slack` since 0001.
 A Slack message is identified by its channel and its timestamp together, so the
 adapter writes `message_id` and `thread_id` as `<channel>:<ts>`, within the
 existing 64-character bound. Slack's credentials are the managed secrets
@@ -873,7 +899,8 @@ run.
 
 **An alert receiver may answer in a team-chat thread** (0021).
 `alert_receivers.chat_platform` and `chat_channel_id` name one channel, both or
-neither (`alert_receivers_chat_pair`); `chat_channel_name` is what the platform
+neither (`alert_receivers_chat_pair`), and the platform is `mattermost` or
+`slack` — 0029 did not widen it to `telegram`; `chat_channel_name` is what the platform
 called it when the receiver was saved, for display only. The channel is
 checked against the running bot when it is set or changed: the integration is
 enabled, the channel exists, and the bot is a member. When a notification is
@@ -936,7 +963,7 @@ deletes the run's locks. It is a trigger and not a line next to
 paths to a terminal status, and the next one is the one that forgets. A
 requested cancellation sets `cancel_requested_at`, not the status, and releases
 nothing: the pod is alive until the heartbeat delivers the cancel. A run that
-leaves a terminal status again under a higher attempt (`runs_guard` allows it)
+leaves a terminal status again under a higher attempt or epoch (`runs_guard` allows it)
 has already lost its locks; the attempt that ended has no pod, and the next one
 sets its locks again. A lock belongs to the run, not the epoch: an epoch rise
 releases nothing, because the old pod on a partitioned cluster may still be
@@ -1162,7 +1189,7 @@ writes overlap:
 
 **An installation upgraded from a single key keeps it.** The first time keys are
 read, the secret named by `HALIPHRON_LLM_SECRET` becomes the key `default`, for
-every agent (for `claude-code` only if it is a subscription token), and the
+every agent (or for `claude-code` alone if it is a subscription token), and the
 default of each. This happens only while `model_credentials` is empty, under the
 same lock, so two replicas cannot both do it.
 

@@ -4,8 +4,10 @@ An agent run needs two credentials it does not carry itself: a token for the
 forge, and a key for the model provider. Both are held by the control plane
 and handed to a pod for the life of one run.
 
-The pod never receives a credential it can keep. Nothing here puts a secret
-into a role, a prompt, or a Kubernetes Secret you manage.
+A credential reaches the pod only through the per-run Secret, which is
+deleted with the run's other objects. Nothing here puts a secret into a role, a
+prompt, or a Kubernetes Secret you manage. The git token, though, is handed
+over as you stored it, so [scope it](#scope-the-git-token).
 
 ## Set the model credential
 
@@ -29,8 +31,11 @@ A value whose shape contradicts the declared type is refused with `422`: a
 subscription token pasted as an API key would otherwise be sent to the model as
 one and fail in the pod with a `401`.
 
-It is stored as the secret `llm-api-key` (see [Use different
-names](#use-different-names)). Until it is set, every page of the UI says so.
+This endpoint sets the default key of the installation's default agent. When
+that agent has no default key yet, it creates the key `default`, stored as the
+secret `llm-api-key` (see [Use different names](#use-different-names)), for
+every agent the key works with, and makes it the default of each one that has
+none. Until a key is set, every page of the UI says so.
 
 ### Go through OpenRouter or another gateway
 
@@ -54,8 +59,8 @@ What the pod does with it:
 - **claude-code** gets `ANTHROPIC_BASE_URL` set to the root,
   `ANTHROPIC_AUTH_TOKEN` set to the key and `ANTHROPIC_API_KEY` set to an
   empty string. If `ANTHROPIC_API_KEY` held the key, the CLI would send it
-  instead. Every model class (`ANTHROPIC_DEFAULT_OPUS_MODEL`, `…_SONNET_…`,
-  `…_HAIKU_…`, `ANTHROPIC_SMALL_FAST_MODEL`) is pinned to the run's model. The
+  instead. Every model class (`ANTHROPIC_DEFAULT_OPUS_MODEL`, `…_FABLE_…`,
+  `…_SONNET_…`, `…_HAIKU_…`, `ANTHROPIC_SMALL_FAST_MODEL`) is pinned to the run's model. The
   CLI's background calls would otherwise use bare Anthropic names, which the
   gateway does not route.
 - **codex** gets a model provider declared on its command line, with
@@ -103,8 +108,9 @@ relying on it for more than trying Haliphron out.
 You can store more than one key, for example one per team or one per
 provider. Each key has a name and a list of agents it works with.
 
-- Each agent (`claude-code`, `codex`, `opencode`) has one **default** key.
-  Its runs use that key.
+- Each agent (`claude-code`, `codex`, `opencode`) has at most one **default**
+  key. Its runs use that key. A key you add is nobody's default until you make
+  it one.
 - A role can pick another key for its agent with
   [`modelCredential`](../reference/role-spec.md#modelcredential).
 - A run itself cannot pick a key. Only a role can.
@@ -139,8 +145,11 @@ Then point a role at a key:
 ```
 
 The key is chosen when a run is accepted and saved on the run. The run page
-shows it, and **Statistics → Spend by model key** adds up runs and cost per
-key.
+shows it (`model_credential` in `GET /api/v1/runs/{id}`), and **Statistics →
+Spend by model key** adds up runs and cost per key.
+
+A `PUT` with only `agents` (and `description`) changes which agents a key is
+for and keeps its value. A subscription token can list only `claude-code`.
 
 A key cannot be deleted while it is an agent's default, a role uses it, or an
 unfinished run was accepted with it. The answer says which.
@@ -167,9 +176,11 @@ names](#use-different-names)), and a plain `PUT /api/v1/secrets/git-token`
 does the same thing. The dedicated endpoint also refuses a pasted value with
 whitespace in it, and a reference, which a lease would fail on.
 
-If an installation only ever runs against public repositories without pull
-requests, it needs no token: choose **Not needed** on the prompt, and this
-browser stops showing it.
+The prompt offers **Not needed**, which only stops this browser showing it.
+Today every run that names a `repo` needs a stored git token, public
+repositories included: without one the pod stops before its first phase (see
+[Check that a run got them](#check-that-a-run-got-them)). Only an installation
+whose runs never name a repository can do without one.
 
 A stored value is encrypted under a data key of its own, wrapped by the
 installation's key encryption key. The API never returns it again — listing
@@ -194,7 +205,8 @@ is the default for, and a `problem` when a stored key cannot reach a pod — a m
 the backend does not resolve. The second lists `git-token`,
 `git-token-github` and `git-token-gitlab`, each with `configured` and, when it
 cannot reach a pod, a `problem`. A git token that is a reference is worse than
-none: a lease fails on it, and the run stays queued.
+none: no lease can be built with it, so the run is never started (see
+[below](#reference-a-secret-you-already-manage)).
 
 ## Rotate one
 
@@ -212,20 +224,16 @@ curl -sX PUT https://haliphron.example.com/api/v1/secrets/git-token \
 
 ## Reference a secret you already manage
 
-If your secrets live in Vault or External Secrets, store a pointer instead of
-a value. The backend never resolves it itself.
-
-```sh
-curl -sX PUT https://haliphron.example.com/api/v1/secrets/llm-api-key \
-  -H "Authorization: Bearer $ADMIN_TOKEN" \
-  -H 'Content-Type: application/json' \
-  -d '{"ref":"vault://secret/data/haliphron#llm"}'
-```
+A secret can be stored as a pointer (`{"ref":"vault://…"}`) instead of a value,
+and then needs no key encryption key. But the backend never resolves a
+reference, so a model key or git token stored that way can never reach a pod:
+the lease cannot be built, the run is never acknowledged, and after repeated
+ack timeouts it fails with `AckTimeoutExhausted`. The listing in [Confirm they
+are there](#confirm-they-are-there) reports such a key with a `problem`. Store
+the value.
 
 A secret is either managed or referenced. Sending both `value` and `ref` is
 refused with `422`.
-
-Referenced secrets need no key encryption key.
 
 ## Use a different token per forge
 
@@ -273,27 +281,33 @@ Store the secrets under the new names before you roll the Deployment.
 
 ## Scope the git token
 
-The token is handed to the pod with about an hour of life, through the
-per-run Secret. It is never written into `.git/config`, and it is never
-logged.
+The pod gets the stored token unchanged, through the per-run Secret. Nothing
+narrows it: its scope and its lifetime are exactly what you gave it, and an
+agent that misbehaves holds it for as long as its run does. It is never written
+into `.git/config`, and it is never logged.
 
-It still has whatever access you gave it. Give it the least that opens a pull
+So scope it yourself. Give it the least that clones, pushes and opens a pull
 request on the repositories you intend runs to touch, and no more. See [the
 untrusted agent pod](../explanation/the-untrusted-agent-pod.md).
 
-Include the right to read pull requests. The analytics will use it to see
-whether a run's pull request was merged or closed:
-
 | Token | Permission |
 |---|---|
-| GitHub, fine-grained | **Pull requests: Read and write** (opening one needs write already) |
+| GitHub, fine-grained | **Contents: Read and write** and **Pull requests: Read and write**, on the chosen repositories |
 | GitHub, classic | `repo` |
-| GitLab | `api` (opening a merge request needs it already; reading alone is `read_api`) |
+| GitLab | `write_repository`, and `api` when runs open merge requests |
+
+Haliphron does not read a pull request's state after opening it.
+
+A role whose plugins come from a private marketplace repository needs the
+token to read that repository too: the role form reads the marketplace with
+it, and a run without a repository clones the marketplace with it.
 
 ## Run without a repository
 
-A run that names no `repo` gets no git token at all, and skips the git
-phases. Use that for work that produces a result rather than a branch:
+A run that names no `repo` skips the git phases and gets no git token, unless
+its role installs plugins from a marketplace: then the token is minted for the
+first marketplace, and the pod offers it to that host only. Use a run without a
+repository for work that produces a result rather than a branch:
 
 ```sh
 curl -sX POST https://haliphron.example.com/api/v1/runs \
@@ -303,18 +317,26 @@ curl -sX POST https://haliphron.example.com/api/v1/runs \
 
 ## Check that a run got them
 
-A missing model key fails the run in the `validate` phase, before anything
-costs money, with exit code 30 and failure class `config`.
+A missing model key — no default key for the run's agent, and none named by its
+role — is not refused at admission. The pod stops before its first phase,
+before anything costs money, with exit code 30 and failure class `config`:
 
 ```sh
 curl -s https://haliphron.example.com/api/v1/runs/$RUN_ID \
   -H "Authorization: Bearer $TOKEN"
 ```
 
-`status_message` names what was missing.
+Because the pod stops before it can report, `status` reads
+`CompletedWithoutResult` and the message (`MissingSecret`, naming
+`llm-api-key`) is only in the pod's log. A key of the wrong kind for the agent,
+a subscription token on codex or opencode, fails in the `auth` phase with
+`CredentialMismatch`, and `status_message` says so.
 
-A missing **git** credential is not refused at admission. A run against a
-public repository with `create_pr` false needs none, so the absence of the
-secret is allowed and the run fails later — at `clone` or `push`, with exit
-code 20 — if it turns out one was needed. See [how to diagnose a failed
-run](diagnose-a-failed-run.md).
+A missing **git** credential is not refused at admission either. The backend
+hands over no token, and the pod of any run that names a `repo` — public
+repository or not — stops the same way, before its first phase, with exit code
+30, `CompletedWithoutResult` and `MissingSecret` naming `git-token` in the pod's
+log. A token that is stored but not good enough fails later, at `clone` or
+`push`, also with exit code 30, since git's "could not read Username" or
+"Authentication failed" is a refusal a retry would only repeat. See [how to
+diagnose a failed run](diagnose-a-failed-run.md).

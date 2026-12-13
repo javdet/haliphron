@@ -16,7 +16,8 @@ it, and then keeping it running.
 - [Install the control plane](install-the-control-plane.md) — the part
   installed once, with or without putting credentials in the Helm release.
 - [Register a target cluster](register-a-target-cluster.md) — bootstrap
-  tokens, capacity, the agents' namespace, and removing a cluster later.
+  tokens, capacity, the agents' namespace, environments, and removing a
+  cluster later.
 - [Manage installation credentials](manage-installation-credentials.md) — the
   key encryption key and the first admin token: reading them out, replacing
   them, and what GitOps changes.
@@ -46,7 +47,8 @@ What callers do, whether that caller is a person, a script or another agent.
   become runs routed by the classificator, with the whole thread as context,
   answered in the thread.
 - [Connect a Telegram bot](connect-a-telegram-bot.md) — mentions in a Telegram
-  group with topics become runs, answered in the same topic
+  group with topics become runs, answered in the same topic, only in the chats
+  you allow.
 - [Route Alertmanager alerts to agents](route-alertmanager-alerts.md) — each
   Prometheus Alertmanager notification starts a run under one role, and the
   same alert is throttled for a window.
@@ -60,7 +62,9 @@ What callers do, whether that caller is a person, a script or another agent.
 
 Two areas are deliberately absent, and are documented in
 [`deploy/README.md`](../../deploy/README.md) instead: exposing the API through
-Gateway API rather than Ingress, and building the images. Object storage is
+Gateway API rather than Ingress, and building the images. Running agents on a
+single Docker host instead of a cluster is installed by
+[`deploy/dockerhost/README.md`](../../deploy/dockerhost/README.md). Object storage is
 configured through the values in [Helm
 values](../reference/helm-values.md#object-storage) and explained in [artifact
 modes](../explanation/artifact-modes.md).

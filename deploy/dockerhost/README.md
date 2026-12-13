@@ -3,8 +3,9 @@
 `haliphron-dockerhost` runs Haliphron's agents as containers on a single Linux
 machine with Docker, instead of as Jobs in a Kubernetes cluster. To the control
 plane the machine is one more cluster: it registers, leases work and reports
-back over the same Cluster API, and runs land on it the usual ways — an
-explicit `cluster`, a role's `clusterSelector`, or the default cluster.
+back over the same Cluster API, and the control plane places runs on it as on
+any cluster: among the active ones that accept the run's agent, the one with
+the most free slots.
 
 The normative description is [docs/contracts/docker-host.md](../../docs/contracts/docker-host.md).
 This file is how to install and run it.
@@ -47,6 +48,16 @@ sudo ./install.sh \
 
 The Cluster API is a long poll of up to 30 seconds: any proxy between the host
 and the control plane needs a read timeout above that.
+
+Optional: `--labels region=eu,tier=build`, reported at registration (placement
+does not use them yet); `--runtimes claude-code,codex` to accept only those agent types (empty,
+the default, accepts every one, opencode included); `--subnet` for another
+`/24`. Without `--controller-image` the controller is
+`javdet/haliphron-dockerhost:latest`; pin the release instead.
+
+A Docker host does not do everything a Kubernetes cluster does. It mounts no
+agent `environments`, so runs of a role that names one are never placed on it,
+and it ignores a role's `resources.requests`: a container gets its limits.
 
 Agents can reach the internet on TCP 80 and 443, and nothing private. If they
 need an internal service — a GitLab, a package mirror, the control plane's MCP

@@ -9,8 +9,9 @@ repository it changes gets its own pull request.
 
 - The cluster that will run it must be running the runtime chart from the
   release that added `repos`. A run with several repositories is leased only to
-  a controller that declares the `extraRepos` feature. On an older cluster the
-  run waits in `Queued`. It does not fail.
+  a controller that declares the `extraRepos` feature; the Docker host
+  controller declares it too. On an older cluster the run waits in `Queued`. It
+  does not fail.
 - Each repository's host needs a git token: `git-token`, or `git-token-github`
   / `git-token-gitlab` per forge, under **Secrets** in the UI (see [Give runs a
   git token and a model key](provide-run-credentials.md)). A token is minted
@@ -58,12 +59,12 @@ whether it was pushed and its pull request. The run page shows the same list as
 a table. `pr_url` is still the working repository's.
 
 - A repository the agent did not change is not pushed and gets no pull request.
-- The working repository's pull request lists the others, and each of theirs
-  points back to it.
+- The others' pull requests are opened first, so the working repository's can
+  list them; each of theirs names the working repository and the branch.
 - If one repository refuses the push (a protected branch, a missing
-  permission), the others are still pushed and proposed. The run then fails.
-  It is retried only if at least one of the refusals could go differently next
-  time.
+  permission), the others are still pushed and proposed. The run then fails:
+  exit 30 if every refusal was permanent, otherwise exit 20, which the cluster
+  retries.
 
 `Succeeded` means the agent's container exited 0, nothing more. Read the pull
 requests.

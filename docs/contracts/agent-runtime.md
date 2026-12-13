@@ -2,7 +2,7 @@
 
 Status: ready for implementation
 Date: 2026-09-17
-Shape: [api/runtime/v1](../../api/runtime/v1) — the three callback endpoints and
+Shape: [api/runtime/v1](../../api/runtime/v1) — the four callback endpoints and
 the `output.json` schema; [api/run/v1/runtime.go](../../api/run/v1/runtime.go) —
 variables, paths, phases; [api/run/v1/progress.go](../../api/run/v1/progress.go) —
 the phase report and the artifact acknowledgement;
@@ -21,9 +21,9 @@ of variables, a directory of secrets and an address to knock on. That is why the
 "image" track proceeds fully autonomously once this document is fixed, rather
 than against a fake.
 
-Section [17](#17-deltas) lists the deltas this work introduced into the previous
+Section [18](#18-deltas) lists the deltas this work introduced into the previous
 two contracts and into the architecture document; the edits are **applied**, and
-the table is kept as a log. Section [19](#19-deferred) is what we decided not to
+the table is kept as a log. Section [20](#20-deferred) is what we decided not to
 do in v1.
 
 ---
@@ -46,7 +46,9 @@ variables, the same files under the same paths, the same four writable
 directories over a read-only root, the same uid, and talks to the same four
 callback paths. The only difference the image can observe is that
 `HALIPHRON_PROMPT` is a literal value in the container's configuration rather
-than a `secretKeyRef` — the image reads a variable either way.
+than a `secretKeyRef` — the image reads a variable either way. The one thing a
+Docker host does not offer is environments: it mounts none and refuses a lease
+that names one, so its container never has `HALIPHRON_ENVIRONMENTS`.
 [docker-host.md](docker-host.md) §5 states what that controller sets on the
 container, item by item, as section 11 of the CRD contract does for the Job.
 
@@ -63,7 +65,9 @@ Hence three cross-cutting rules, to which half the decisions below reduce:
    more.** No storage credentials in either artifact mode: in the default relay
    mode it addresses no store at all, and in object-store mode it gets presigned
    links to its own prefix. No ServiceAccount token. No backend token. The git
-   token lives for an hour and opens one repository.
+   token is meant to live for an hour and open one repository; phase 1 hands
+   out the operator's stored token unchanged (`StoredGitToken` in
+   `backend/app/materials.go`), so its reach is whatever that token's is.
 2. **Everything the pod produces is durable before it is announced** (P5). The
    webhook is an optimization, not a correctness condition. "Durable" is
    whatever outlives the pod — the controller's acknowledgement, or the object
@@ -106,8 +110,8 @@ are inherited by every child process, including the agent itself.
 | `HALIPHRON_SUBMODULES` | no | `spec.repo.submodules` | |
 | `HALIPHRON_LFS` | no | `spec.repo.lfs` | |
 | `HALIPHRON_CREATE_PR` | no | `spec.repo.createPR` | |
-| `HALIPHRON_EXTRA_REPOS` | no | `spec.extraRepos` | A JSON array of `{url, provider, baseBranch, path, cloneDepth}`, absent for a run with one repository or none. Each is cloned to `/repos/<path>` by the `clone-extra` phase and goes through commit, push and pr like the working repository (section 12). Set only with `HALIPHRON_REPO_URL`. An entry with no url, a path outside `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`, a repeated path or an unknown provider is exit 30, `MalformedConfiguration` |
-| `HALIPHRON_ENVIRONMENTS` | no | `spec.runtime.environments` | Comma-separated environment names, in the role's order, absent for a run with none. Each is a read-only directory at `/opt/env/<name>` (section 2.3); its `bin` is appended to the agent's PATH. A name outside `[a-z0-9][a-z0-9._-]{0,62}` or a repeated name is exit 30, `MalformedConfiguration`; a directory that is missing or empty is exit 30, `EnvironmentMissing` |
+| `HALIPHRON_EXTRA_REPOS` | no | `spec.extraRepos` | A JSON array of `{url, provider, baseBranch, path, cloneDepth}`, absent for a run with one repository or none. Each is cloned to `/repos/<path>` by the `clone-extra` phase and goes through commit, push and pr like the working repository (section 12). Set only with `HALIPHRON_REPO_URL`. More than 31 entries, an entry with no url, a path outside `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`, a repeated path, an unknown provider or a negative clone depth is exit 30, `MalformedConfiguration` |
+| `HALIPHRON_ENVIRONMENTS` | no | `spec.runtime.environments` | Comma-separated environment names, in the role's order, absent for a run with none. Each is a read-only directory at `/opt/env/<name>` (section 2.3); its `bin` is appended to the agent's PATH. More than 8 names, a name outside `[a-z0-9][a-z0-9._-]{0,62}` or a repeated name is exit 30, `MalformedConfiguration`; a directory that is missing or empty is exit 30, `EnvironmentMissing` |
 | `HALIPHRON_PROMPT` | yes | the per-run Secret, key `prompt` | **The task.** Set through `valueFrom.secretKeyRef`, never as a literal: prompts carry customer context, and a secretKeyRef keeps the text out of the Job's spec and out of `kubectl describe pod`. Bounded at 512 KiB by the backend at admission |
 | `HALIPHRON_PROMPT_SHA256` | yes | `spec.promptSHA256` | The digest of the value above. A mismatch means exit 30 |
 | `HALIPHRON_COMPLETED_PHASES` | no | `.status.completedPhases` | Comma-separated phases an earlier attempt of this run got through. Absent on a first attempt, which is a normal answer and not a failure |
@@ -164,14 +168,18 @@ not land in the log at the model's first `env` in its output.
 
 This is protection against accident, not against malice. There is no isolation
 inside a single pod and there cannot be: the agent has a shell. The boundary
-runs not here but along the scope of the secrets themselves — an hour-long
-repo-scoped token, presigned links to its own prefix, no ServiceAccount token.
+runs not here but along the scope of the secrets themselves — a git token meant
+to be hour-long and repo-scoped (in phase 1, the operator's stored token; see
+section 1), presigned links to its own prefix, no ServiceAccount token.
 
 **What the entrypoint exports to the agent's child process:** the model key
 under the name the CLI expects, the MCP header values (section 8), the
 variables in `agent-env.json`, and, for claude-code, the container's Claude Code
-settings (below). Nothing else. The rest stays in the entrypoint's
-environment and in files.
+settings (below). Nothing else secret: beside them it gets only `HOME`, its
+`PATH`, the CLI's own configuration and cache variables (sections 2.3 and 8),
+git's `safe.directory` for its work trees, and the run's own coordinates — `HALIPHRON_RUN_ID`,
+`HALIPHRON_ATTEMPT` and the paths of the output file and the artifacts
+directory. The rest stays in the entrypoint's environment and in files.
 
 **`agent-env.json` is the one deliberate exception to ADR 33** (ADR 39 in the
 architecture). It is a JSON object of variable name to value: the role's literal
@@ -305,8 +313,8 @@ set, so every other pod keeps the spec it always had.
 **Environments are read-only toolchains beside everything else.** Each name in
 `HALIPHRON_ENVIRONMENTS` is a volume the cluster prepared — a PVC or an image
 volume; which one is the controller's configuration, and the pod is not told —
-mounted read-only at `/opt/env/<name>`. Before anything else runs, the
-entrypoint checks that each is a non-empty directory, and refuses with exit 30,
+mounted read-only at `/opt/env/<name>`. In the `validate` phase, before
+anything costs money, the entrypoint checks that each is a non-empty directory, and refuses with exit 30,
 `EnvironmentMissing`, when one is not: a volume the cluster silently dropped (an
 image volume on a cluster with the feature gate off) would otherwise give an
 agent without its toolchain, and an agent without its tools does not fail, it
@@ -421,7 +429,7 @@ not logging.
 | 7 | `clone-extra` | Clone each extra repository into `/repos/<path>` — at its depth, from its base branch or the remote's default — with the working repository's submodules and LFS, and check out the target branch in it; a run without extra repositories skips it | 20 / 30 |
 | 8 | `inputs` | Fetch the files sent with the request from the controller into `.haliphron/inputs/`; absent manifest, or a resumed attempt that will not run the model, is a skip | 21 / 30 |
 | 9 | `role` | The resolution chain, intersected with the policy ceiling | 30 |
-| 10 | `plugins` | Register the role's marketplaces and install its plugins; best effort | — |
+| 10 | `plugins` | Register the role's marketplaces and install its plugins; best effort, except that a role `plugins.json` that cannot be read or does not validate, or a repository settings file that cannot be read, fails | 30 |
 | 11 | `mcp-prepare` | Render the MCP configuration for the runtime, secrets by reference | 30 |
 | 12 | `mcp-verify` | Check that the servers came up | 30 |
 | 13 | `run` | The agent CLI under a timeout, tee'd to the log and chunked upstream | 10 / 11 |
@@ -492,7 +500,8 @@ everything up to and including `run`. A run with no declared node schema passes
 marked `skipped` are two different messages, and the second is more useful.
 
 **What a failure stops.** A failure before `run` abandons every later phase
-except the epilogue (`finalize`, `notify`): nothing has been produced, and git
+except the epilogue (`parse`, `output`, `persist`, `finalize`, `notify`, which
+still leave a `result.md` stub and the report): nothing has been produced, and git
 against a repository that was never cloned would only add a second, misleading
 failure. A failure from `run` onwards abandons nothing — every later phase still
 runs, and the first failure is the one reported. With one repository the later
@@ -732,6 +741,15 @@ marketplace half must be one the **same document** declares, since the chain
 picks a single source and nothing else will register it.
 `trustRepositorySources` defaults to **true** when absent.
 
+`ref` is a branch, a tag, or a full commit SHA (40 or 64 hex digits,
+`IsCommitSHA` in [api/run/v1/plugins.go](../../api/run/v1/plugins.go)); absent,
+the catalogue's default branch. A commit is a **pin**: `git clone --branch`
+takes no commit, so the entrypoint fetches exactly that commit into an empty
+repository at depth 1, checks it out detached and reads `HEAD` back — a
+checkout that is not at the pin is refused rather than used, and a catalogue
+left from an earlier attempt is reused only if it is at the pin. A short SHA is
+not a pin: it is read as a branch or tag name.
+
 **A role's own `settings.json` is an accepted way to declare its plugins.** A
 role whose `plugins` is unset may carry `settings.<role>.json` or
 `settings.json` among its `configFiles`, in claude-code's own format. The backend
@@ -797,15 +815,16 @@ the feature exists for. And the checkout is under `DirRunPrivate`, never in the
 workspace: a marketplace in the work tree is a marketplace in the diff, the
 commit and the pull request.
 
-**The credential helper is bound to one host** — the run repository's — and this
+**The credential helper is bound to the run's own hosts** — the run repository's,
+and those of its extra repositories (section 2.2) — and this
 is what makes the above safe rather than dangerous. Every clone the pod makes
 goes through that one helper, and with `trustRepositorySources` on, a
 marketplace URL may have come out of the cloned repository. A helper that
 answered whichever host git happened to be talking to would hand the run's git
 token to any server a repository cared to name: point the clone at it, answer
 `401` with a Basic challenge, read the token out of the header. git states the
-host on the helper's stdin; the helper answers that one and stays silent for
-every other. A marketplace on a different forge is therefore cloned
+host on the helper's stdin; the helper answers the run's hosts and stays silent
+for every other. A marketplace on a different forge is therefore cloned
 unauthenticated — public catalogues work, private ones elsewhere do not, and
 that is the correct trade.
 
@@ -833,9 +852,11 @@ Anthropic's own marketplaces and refuses to let a local directory claim one, so
 a role naming `anthropics/claude-code` fails for a reason that has nothing to do
 with credentials. On that refusal — and only that one — the registration is
 retried with the original source. Those catalogues are public and need no token.
-Any other refusal fails the run, because retrying by source would ask the CLI to
-fetch a private catalogue with a credential it does not have and report that
-instead of the real problem.
+A reserved-name catalogue pinned to a commit is not retried: by source the CLI
+clones the default branch itself, and the pin would be silently dropped. Any
+other refusal is not retried either, because retrying by source would ask the
+CLI to fetch a private catalogue with a credential it does not have and report
+that instead of the real problem; it costs the run that marketplace, as below.
 
 Every runtime runs with its updater off (`DISABLE_AUTOUPDATER=1`, and
 `OPENCODE_DISABLE_AUTOUPDATE=1` with `update: "disable"` for opencode), so a run
@@ -968,7 +989,7 @@ configuration, the launch command and the output parser.
 | haliphron concept | claude-code | codex | opencode (2.x) |
 |---|---|---|---|
 | model key | `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN`; a Claude subscription token (`sk-ant-oat…`) as `CLAUDE_CODE_OAUTH_TOKEN` alone | `OPENAI_API_KEY`; a subscription token is refused with `CredentialMismatch` | `HALIPHRON_LLM_API_KEY`, named in the provider's `env`; a subscription token is refused with `CredentialMismatch` |
-| model | `ANTHROPIC_MODEL` | `OPENAI_MODEL` | `--model <provider>/<model>` |
+| model | `ANTHROPIC_MODEL` and `--model` | `OPENAI_MODEL` and `-m` | `--model <provider>/<model>` |
 | model gateway (`llm-base-url`) | `ANTHROPIC_BASE_URL` = the root, the key as `ANTHROPIC_AUTH_TOKEN` only, `ANTHROPIC_API_KEY` set empty, every `ANTHROPIC_DEFAULT_*_MODEL` and `ANTHROPIC_SMALL_FAST_MODEL` pinned to the run's model; a subscription token is refused with `CredentialMismatch` | `-c model_provider=…` declaring a provider at the root + `/v1`, `wire_api = "responses"`, `env_key = "OPENAI_API_KEY"` | a provider `haliphron-gateway`, package `@opencode/ai/providers/openai-compatible`, `baseURL` = the root + `/v1`, the run's model declared on it |
 | model name | `provider/` stripped; passed as written when there is a gateway, which routes by it | the same | passed as written — the qualifier is how opencode picks the provider; a bare `claude-*`, `gpt-*`/`o*`, `gemini-*` is qualified for it; behind a gateway, `haliphron-gateway/<as written>` |
 | `toolPolicy.allow` | `--allowedTools` | `enabled_tools` on the MCP server + the sandbox mode | `allow` rules — see below |
@@ -1049,7 +1070,8 @@ narrow what the agent sees, and under `-p` a call that needs approval is
 refused: without the rule a role whose allow list forgot the server — or that
 has none, in the default permission mode — gets an agent that sees `run_agent`
 and is refused every call. Nothing is widened: the token is the run's own and
-depth, children and budget are enforced behind the server.
+depth and children are enforced behind the server. The budget is meant to be
+too, and is not yet: `maxCostUSD` is carried and enforced nowhere.
 `HALIPHRON_DENIED_TOOLS` still wins.
 
 **Secrets in the MCP configuration.** Header values do not land in the file in
@@ -1206,7 +1228,8 @@ uploads the increments in chunks.
   without it the tenth chunk would sort between the first and the second.
 - The interval is `HALIPHRON_LOG_CHUNK_SECONDS` or an accumulated size,
   whichever comes first.
-- `seq` runs continuously across attempts (section 6).
+- `seq` is not restarted between attempts: each attempt numbers from
+  `(attempt - 1) * 1000` (section 6).
 - `logs/agent.log` is the concatenation of the same bytes, uploaded during
   `finalize`. A UI that has read the chunks to the end and switched to the final
   log must see neither a gap nor a repetition.
@@ -1256,6 +1279,13 @@ secret — it protects against all the other ways, and those are the majority.
 - **create-or-update for the PR.** On a retry the PR already exists: find and
   update it rather than failing. The agent may propose the PR title in
   `output.json` — the title does not affect idempotency.
+- **A clone of a base other than the default branch also gets the default
+  branch.** `git clone --branch <base>`, shallow, leaves no local default
+  branch, no `origin/<default>` and no `origin/HEAD`, so anything the agent runs
+  against `main` would fail on a ref that does not exist. The `clone` and
+  `clone-extra` phases ask the remote for its default branch and create it
+  locally with its remote-tracking ref, before the run's branch. Best effort: a
+  failure is logged and the run goes on.
 - **Direct writes to a protected branch never happen.** The only channel for
   changes is a PR. This is also the main control against prompt injection from
   the repository: whatever the agent does, a reviewer will see it.
@@ -1631,6 +1661,9 @@ needs a kubelet.
 - [ ] a secret file is not in place → 30, with the file name in the message rather than "permission denied"
 - [ ] `docker run --read-only` with tmpfs on the four directories → the run completes end to end
 - [ ] the container starts as non-root and requires no write outside an emptyDir
+- [ ] an environment that is not mounted, or is empty → 30, `EnvironmentMissing`, before the model is started
+- [ ] an environment's `bin` is on the agent's PATH after the image's own, and not on the PATH of the entrypoint's git
+- [ ] an environment name that is not a plain name → 30, `MalformedConfiguration`
 
 **Prompt:**
 
@@ -1688,7 +1721,15 @@ needs a kubelet.
 - [ ] a repeat run against an existing PR updates it, `prAction: updated`
 - [ ] a 403 on a push to a protected branch → 30, not 20
 - [ ] a 500 from the forge on push → 20
-- [ ] a run without `HALIPHRON_REPO_URL` → the four git phases are `skipped`, the run succeeds
+- [ ] a run without `HALIPHRON_REPO_URL` → `clone`, `clone-extra`, `commit`, `push` and `pr` are `skipped`, the run succeeds
+- [ ] a clone of a base other than the default branch also has the default branch locally
+
+**Plugins:**
+
+- [ ] a marketplace pinned to a full commit SHA is fetched at that commit, not cloned; a checkout that is not at the pin is refused and not left behind
+- [ ] a resumed attempt reuses a pinned marketplace only if it is at its commit
+- [ ] a marketplace at a branch is still cloned at that branch
+- [ ] a pinned marketplace with a reserved name is not registered by source
 
 **Agent and output:**
 

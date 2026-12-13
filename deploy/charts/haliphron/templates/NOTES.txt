@@ -63,9 +63,11 @@ Listeners in this mode:
 
 4. No key encryption key is configured (encryption.autoGenerate is false and
    neither encryption.key nor encryption.existingSecret is set), so managed
-   secrets are unavailable and the backend says so at startup. Secrets
-   referenced from an external manager keep working. To enable them, upgrade
-   with encryption.autoGenerate=true and the chart generates one.
+   secrets are unavailable and the backend says so at startup: no model key,
+   git token or role secret can reach a run. A secret referenced from an
+   external manager is never resolved into a lease, so it does not stand in
+   for them. To enable managed secrets, upgrade with
+   encryption.autoGenerate=true and the chart generates one.
 {{- else if (include "haliphron.kekOwned" .) }}
 
 4. Back up the key encryption key. It wraps every managed secret, it is
@@ -97,6 +99,35 @@ Listeners in this mode:
 
    networkPolicy is enabled with no egressTo, so the backend can resolve the
    Mattermost server and not reach it. Add the server to networkPolicy.egressTo.
+{{- end }}
+{{- end }}
+
+{{- if (include "haliphron.slackEnabled" .) }}
+
+   The Slack bot opens a Socket Mode connection to Slack and starts runs under
+   role "{{ .Values.slack.role }}" for anyone who can reach the app. Check that it
+   connected:
+
+   kubectl -n {{ .Release.Namespace }} logs deploy/{{ include "haliphron.fullname" . }} | grep -i slack
+{{- if and .Values.networkPolicy.enabled (not .Values.networkPolicy.egressTo) }}
+
+   networkPolicy is enabled with no egressTo, so the backend cannot reach
+   {{ .Values.slack.apiURL | default "https://slack.com/api" }} or Slack's Socket Mode hosts. Add them to
+   networkPolicy.egressTo.
+{{- end }}
+{{- end }}
+
+{{- if (include "haliphron.telegramEnabled" .) }}
+
+   The Telegram bot long-polls the Bot API and starts runs under role
+   "{{ .Values.telegram.role }}", answering only in the chats in telegram.allowedChats.
+   One API replica polls at a time. Check that it started:
+
+   kubectl -n {{ .Release.Namespace }} logs deploy/{{ include "haliphron.fullname" . }} | grep -i telegram
+{{- if and .Values.networkPolicy.enabled (not .Values.networkPolicy.egressTo) }}
+
+   networkPolicy is enabled with no egressTo, so the backend cannot reach
+   {{ .Values.telegram.apiURL | default "https://api.telegram.org" }}. Add it to networkPolicy.egressTo.
 {{- end }}
 {{- end }}
 

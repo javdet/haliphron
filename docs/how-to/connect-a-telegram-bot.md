@@ -112,8 +112,11 @@ In an allowed chat, a message is a request when it:
 An edit is not a new request. Messages from other bots, and messages sent on
 behalf of the group by an anonymous administrator, are not requests either.
 
-Files attached to a request reach the agent up to Telegram's limit for bots,
-**20 MB** a file; a larger one is named in the prompt as not available.
+Files attached to a request reach the agent within the installation's limits,
+by default 10 files, 10 MiB each and 25 MiB per request
+(`HALIPHRON_INPUT_MAX_*`), and never past Telegram's limit for bots, **20 MB**
+a file. Images, PDFs and text are delivered; a file that is not — a video, a
+voice message, one too large — is named in the prompt as not available.
 
 ## Answers
 

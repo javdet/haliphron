@@ -48,7 +48,7 @@ the cluster.** No domain state, no result contents, no logs.
 
 ```
 api/run/v1              shared types: RenderedRunSpec, Phase, FailureClass, Usage
-api/agentrun/v1alpha1   CRD: AgentRun = RenderedRunSpec + 4 controller fields
+api/agentrun/v1alpha1   CRD: AgentRun = RenderedRunSpec + 6 controller fields
    ↓ controller-gen
 config/crd/bases/haliphron.io_agentruns.yaml
 ```
@@ -110,8 +110,8 @@ Lease = spec + materials
         └── RenderedRunSpec: what survives materialization
 ```
 
-The controller adds exactly five fields to `RenderedRunSpec`, and all five are
-things the backend cannot know:
+The controller adds exactly six fields to `RenderedRunSpec`, and none of them is
+in the spec the backend renders:
 
 | Field | Why not from the backend |
 |---|---|
@@ -120,6 +120,7 @@ things the backend cannot know:
 | `materials` | the names of the Secret and ConfigMap the controller has just created |
 | `callbackURL` | a cluster-local value: a Service in the controller's namespace. A **base**, not one endpoint: the pod appends the contract's own paths for the completion, the phase reports and the artifacts |
 | `artifactMode` | which half of the artifact port this run uses. The backend states it in the lease's bundle; the controller lifts it into the spec because the pod is told it outright and it is not secret |
+| `maxArtifactBytes` | the per-run artifact budget, lifted from the lease's bundle (`maxBytesPerRun`) like `artifactMode`. The controller enforces it one hop from the pod; zero means the contract's default |
 
 **The boundary rule is mechanical: whatever the controller materializes does not
 go into `spec`.** Secrets, the prompt, presigned links and role files become
@@ -164,10 +165,11 @@ a claim with `readOnly: true` on the source as well as on the mount, which also
 keeps the kubelet from walking the volume for `fsGroup`, or an `image` volume
 whose `pullSecrets` join the pod's `imagePullSecrets`. A name the catalogue does
 not hold is refused before anything exists — `ack {accepted: false,
-InvalidSpec}` naming `runtime.environments[i]` — and so is a claim that is
-missing, not `Bound` or being deleted, and an image volume the API server
-dropped from the dry-run Job (`MaterializationFailed`). Additive: every CR
-created before it stays valid.
+InvalidSpec}` naming `runtime.environments[i]`. A claim that is missing, not
+`Bound` or being deleted is refused at the same point with
+`MaterializationFailed`, naming the same path, and so is an image volume the API
+server dropped from the dry-run Job (the CR is deleted again, before any Job
+exists). Additive: every CR created before it stays valid.
 
 ---
 
@@ -237,6 +239,10 @@ value is an entry in an etcd index):
 | `haliphron.io/spec-hash` | the digest of the spec as it arrived in the lease — see section 6 |
 | `haliphron.io/leased-at` | for investigating delays |
 | `haliphron.io/run-url` | a link into the backend's UI |
+| `haliphron.io/acknowledged-at` | when the backend accepted the ack for this epoch; the Job is not created before it is set |
+| `haliphron.io/cancel-requested-at`, `/cancel-grace-seconds`, `/cancel-reason` | a received `cancel` command, recorded so a restarted controller still acts on it |
+| `haliphron.io/abandoned-at` | a received `abandon`: the work is no longer this cluster's, and nothing more is reported about it |
+| `haliphron.io/session-close-requested-at` | a received `closeSession`: the pod's next messages poll answers `close: true`. A `messages` command needs no annotation: what it asks for is recorded as `status.session.fetchedSeq` once fetched |
 
 The names are lowercase ULIDs, so an alphabetical `kubectl get ar` is
 chronological into the bargain.
@@ -274,9 +280,10 @@ report `Failed`. There are several causes, and all of them are detectable before
 the Job: an unparsable resource quantity, an exhausted ResourceQuota, an image
 outside the allowlist, tolerations the cluster does not accept.
 
-`ClusterFacts.crdVersions` from the heartbeat helps with version-aware planning:
-the backend knows which cluster should not be handed a new spec, before it issues
-the lease at all.
+`ClusterFacts.crdVersions` from the heartbeat is stored for the operator, and the
+backend does not gate on it. What keeps a field an older cluster would drop away
+from that cluster before the lease is issued at all is the `features` list a
+controller declares on every lease poll ([Cluster API](cluster-api.md), section 11).
 
 ---
 
@@ -296,7 +303,7 @@ and pointers:
 | conditions, `observedGeneration` | logs and fragments of them |
 | Job, pod and node names; timestamps; the exit code | workflow context, branch joins |
 | the failure class, the attempt counter and the retry budget | cost as truth — only as a self-declaration |
-| an `ObjectRef` to result/output/log/state/completion | |
+| an `ObjectRef` to result/output/log/completion, and whether they were relayed | |
 
 A 64 KiB result summary in etcd would be read on every reconciliation of every
 run. Its place is `runs.result_summary` in Postgres.
@@ -356,6 +363,7 @@ FailureClassForExitCode(code)   // api/run/v1 — one source for both sides
 | 0 | `none` | — |
 | 10, 11, 12 | `agent` | no |
 | 20 | `git` | yes |
+| 21 | `infra` | yes |
 | 30 | `config` | no |
 | > 128 (137 OOMKilled, 143 SIGTERM) | `infra` | yes |
 | any other ≤ 128 | `agent` | no |
@@ -402,6 +410,7 @@ has managed to do about it".
 | `JobCreated` | the Job for the current attempt exists |
 | `Completed` | the phase is terminal; `reason` carries which one — a client tells `Succeeded` from `Cancelled` without parsing `phase` |
 | `ResultReported` | the completion webhook from the pod has been received |
+| `ArtifactsRelayed` | relay mode: every artifact spooled for the current attempt has been accepted by the backend. While it is False the spool is kept and the TTL reaper leaves the CR alone |
 
 The absence of `ResultReported` on a finished run is exactly what the backend
 sees as `CompletedWithoutResult`, and its signal to read storage itself.
@@ -467,8 +476,8 @@ interpreted depends on these values.
 | requests | `runtime.resources.requests`; a resource it does not state is requested **at its limit** | With no requests stated, QoS class Guaranteed: an agent evicted halfway costs an hour of work and a second bill for the model. A lower request is the role's explicit choice of Burstable. A request above its limit is refused (`InvalidSpec`, field `runtime.resources.requests.<name>`), never raised into a limit |
 | `automountServiceAccountToken` | `false` | the pod does not need the cluster API |
 | `securityContext` | non-root, `readOnlyRootFilesystem: true`, `allowPrivilegeEscalation: false`, seccomp `RuntimeDefault` | section 14 of the architecture. Writes are needed in four directories, all emptyDir — five with `/repos`, mounted only for a run with `spec.extraRepos`; the root stays read-only because the image moves the CLI caches into `$HOME` (contract 3, delta R6) |
-| `terminationGracePeriodSeconds` | from the cancel command's `gracePeriodSeconds` | give the pod time to upload the partial result before SIGKILL |
-| `volumeMounts` | the per-run Secret at `/haliphron/secrets/` (0400), the ConfigMap at `/haliphron/role/` | secrets end up neither in `spec`, nor in `kubectl describe`, nor in the environment the agent inherits |
+| `terminationGracePeriodSeconds` | the controller's grace, 60 s by default; a `cancel` deletes the Job with the command's `gracePeriodSeconds`, recorded in the `cancel-grace-seconds` annotation | give the pod time to upload the partial result before SIGKILL |
+| `volumeMounts` | the per-run Secret at `/haliphron/secrets/` (0400), the ConfigMap at `/haliphron/role/`, and each of `spec.runtime.environments` read-only at `/opt/env/<name>` (section 3) | secrets end up neither in `spec`, nor in `kubectl describe`, nor in the environment the agent inherits |
 | `env` | the non-secret runtime contract variables as literals, plus `HALIPHRON_PROMPT` from a `secretKeyRef` | the list is `ContractEnv` in `api/run/v1/runtime.go`; the one exception is below |
 
 The `callback-token` in the Secret is generated by the **controller**, not the
@@ -479,8 +488,9 @@ the namespace could send a forged completion for somebody else's run.
 keys are fixed by contract 1 — `prompt`, `git-token`, `llm-api-key`,
 `llm-base-url` when the key belongs to a gateway, `mcp.json`,
 `callback-token`, `presigned.json` in object-store mode, `agent-env.json`
-when the role adds variables to the agent's environment, and `git-tokens.json`
-for a run with extra repositories — and all but the first are invalid
+when the role adds variables to the agent's environment, `git-tokens.json`
+for a run with extra repositories, and `inputs.json`, written by the controller
+from `Lease.inputs`, for a run with input files — and all but the first are invalid
 environment variable names. `envFrom` silently skips such
 keys, leaving an Event in the namespace: the pod starts with no token, no MCP
 configuration and no credentials at all, and the first intelligible message
@@ -505,16 +515,24 @@ stuck in `CreateContainerConfigError` with a message about a Secret key.
 ## 12. Controller RBAC
 
 ```
-agentruns, agentruns/status, agentruns/finalizers   full
+agentruns                                           full
+agentruns/status                                    get, update, patch
+agentruns/finalizers                                update
 jobs                                                full
 pods                                                get, list, watch
 secrets, configmaps                                 full, in its own namespace only
+persistentvolumeclaims                              get
 events                                              create, patch
 ```
 
 `pods/log` is **not needed**: the pod uploads the logs to storage in chunks. The
 absence of that permission is not thrift but a property of the design: the
 controller is not a log delivery channel and will not accidentally become one.
+
+`get` on `persistentvolumeclaims` serves environments alone: a claim the
+catalogue names is checked to exist, be `Bound` and not be being deleted, both
+for the heartbeat's `ClusterFacts.environments` and again before a lease that
+names it is acknowledged (section 3).
 
 ---
 

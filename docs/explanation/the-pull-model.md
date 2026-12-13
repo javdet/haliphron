@@ -88,7 +88,10 @@ Four reasons, and they hold up:
 
 1. **The CR is the controller's durable state.** The controller must survive
    its own restart without losing work it accepted. Without a CR it would need
-   local storage of its own; with one, etcd is that storage, for free.
+   local storage of its own; with one, etcd is that storage, for free. (The
+   [Docker host runtime](../contracts/docker-host.md) has no etcd, and that is
+   exactly what it pays: a row per run in a SQLite file of its own, §4 of its
+   contract.)
 2. **Pod failure is a native reconciliation problem.** Eviction,
    `ImagePullBackOff`, OOMKill, node drain — this is exactly what a reconcile
    loop is good at, and exactly what a bespoke watcher gets subtly wrong.

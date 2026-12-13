@@ -34,7 +34,10 @@ whose object a test removed with `DropInput`; `CorruptInput` makes the bytes
 disagree with the manifest. `controller` fetches every input before it
 acknowledges, refuses the lease with `MaterializationFailed` on a fatal answer
 or a digest mismatch, sends no ack at all on anything else, and writes the
-manifest into the Secret as `inputs.json`.
+manifest into the Secret as `inputs.json`. On the pod's side, `controlplane`
+serves the callback's `GET /inputs` only for a key in the calling run's own
+manifest, and `FailInputs` and `CorruptInputs` make it answer an error or
+flipped bytes under the manifest's digest.
 
 A fake that is merely permissive is worse than no fake: it teaches the other
 side habits the real implementation will reject. These implement the rules from

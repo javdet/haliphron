@@ -1,8 +1,9 @@
 # Haliphron documentation
 
 Haliphron runs headless coding agents — claude-code, codex, opencode — as one-shot
-Kubernetes Jobs, on request from REST, MCP, Slack, Mattermost, Telegram or a UI. It is delivered
-on-prem and single-tenant, as two Helm charts.
+Kubernetes Jobs, or as containers on a single Docker host, on request from REST, MCP,
+Slack, Mattermost, Telegram, an Alertmanager alert, a schedule or a UI. It is delivered
+on-prem and single-tenant, as two Helm charts and a Docker host bundle.
 
 The documentation is in four parts, and which one you want depends on what you
 are doing right now.
@@ -18,8 +19,8 @@ Start here if Haliphron is new to you.
 ## [How-to guides](how-to/)
 
 Recipes for people at work: installing the control plane, registering a
-cluster, submitting runs, defining roles, managing credentials, and working
-out why a run failed.
+cluster, submitting runs, defining roles, managing credentials, connecting
+chat bots and Alertmanager, and working out why a run failed.
 
 Start here if you know what you want and need the steps.
 
@@ -39,7 +40,9 @@ Start here if you need to look something up.
 Why the system is shaped this way — [the pull
 model](explanation/the-pull-model.md), [the untrusted agent
 pod](explanation/the-untrusted-agent-pod.md), [leases, epochs and
-attempts](explanation/leases-epochs-and-attempts.md), and [what "Succeeded"
+attempts](explanation/leases-epochs-and-attempts.md), [cooperative
+locks](explanation/cooperative-locks.md), [run notes](explanation/run-notes.md),
+[alert throttling](explanation/alert-throttling.md), and [what "Succeeded"
 means](explanation/what-succeeded-means.md).
 
 Start here if you want to understand the design rather than operate it.
@@ -50,9 +53,9 @@ Two kinds of document sit alongside the four quadrants and follow different
 rules.
 
 **[The contracts](contracts/)** — `cluster-api.md`, `agentrun-crd.md`,
-`agent-runtime.md` and `run-store.md` — are normative specifications of the
-four seams between the components. Tests parse them: editing a documented
-table without editing the Go fails a test. See [why the contracts are
+`agent-runtime.md`, `run-store.md` and `docker-host.md` — are normative
+specifications of the five seams between the components. Tests parse the
+tables in `agent-runtime.md`: editing one without editing the Go fails a test. See [why the contracts are
 normative](explanation/why-the-contracts-are-normative.md).
 
 **[architecture.md](architecture.md)** is the original design record: a dated
@@ -63,6 +66,6 @@ reasoning; read the pages above for what was built.
 ## Status
 
 This is phase 1 of five: the vertical `run_agent` slice, complete through
-every layer, plus the scheduler, built ahead of its phase. There is no workflow
-engine — it is designed and not implemented. The documentation describes what
-is built.
+every layer, plus the scheduler, built ahead of its phase, and a second runtime
+for a single Docker host. There is no workflow engine — it is designed and not
+implemented. The documentation describes what is built.

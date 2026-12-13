@@ -179,11 +179,14 @@ helm upgrade haliphron ... \
   --set encryption.autoGenerate=false
 ```
 
-With no key and no `existingSecret`, the backend starts and says so. Managed
-secrets are unavailable; [referenced
-secrets](provide-run-credentials.md#reference-a-secret-you-already-manage)
-still work. This is the right shape for an installation whose secrets all live
-in Vault.
+With no key and no `existingSecret`, the backend starts and logs `no key
+encryption key is configured; managed secrets are unavailable`. Every value
+you try to store — a model key, a git token, a chat bot's token from the UI —
+is refused with `409 no_kek`. A secret can still be stored as a
+[reference](provide-run-credentials.md#reference-a-secret-you-already-manage),
+but the backend never resolves one, so a reference never reaches a pod either.
+Runs then get no model key and no git token. This shape suits trying out the
+API, not running agents.
 
 ## What survives an uninstall
 

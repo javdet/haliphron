@@ -21,12 +21,14 @@ reports that queue during an outage) is what it costs.
 | `lease/` | the long poll, and making a lease durable — its input files fetched first — before acknowledging it |
 | `inputs/` | fetching a lease's input files into the spool and verifying them, shared with `dockerhost/` |
 | `materialize/` | lease → Secret, ConfigMap, AgentRun, and the pruning read-back |
+| `environments/` | this cluster's catalogue of agent environments (a PVC or an image volume per name), and which of them can be mounted now |
 | `agentrun/` | the reconciler: the phase table, retries, cancellation, the finalizer, the TTL |
 | `launcher/` | section 11 of the CRD contract, executable: the Job |
 | `report/` | the outbound queue, the ingest path and the heartbeat |
 | `callback/` | the endpoint the agent pod posts its report to, and reads its input files from (`GET /inputs`) |
 | `spool/` | what a pod handed this controller until the backend has it, and, apart, the inputs fetched for a run until its pod has read them |
 | `config/` | what the chart sets, and what the control plane overrides at runtime |
+| `kmeta/` | the labels and owner reference every object the controller creates carries |
 
 The contract tests live in [test/controller](../test/controller); this module
 does not depend on `fake`, so what ships to a customer cannot carry a test
@@ -65,8 +67,9 @@ names and bytes are customer data: never logged, never in a rejection message,
 never a metric label — an input is named by its position.
 
 **The lease body is never logged.** It is the one message in the system carrying
-secret material in the clear: an hour-long git token, a model key and bearer
-capabilities on a bucket prefix. There is no debug mode that would print it, and
+secret material in the clear: a git token (in phase 1 the operator's stored one,
+not narrowed to the run), a model key and bearer capabilities on a bucket
+prefix. There is no debug mode that would print it, and
 [a test](clusterapi/client_test.go) says so.
 
 ## Configuration
@@ -79,10 +82,16 @@ Set by the chart, all prefixed `HALIPHRON_`:
 | `BOOTSTRAP_TOKEN` / `BOOTSTRAP_TOKEN_FILE` | the one-time registration token; the file form keeps it out of `kubectl describe` |
 | `CLUSTER_NAME`, `CLUSTER_LABELS` | the identity and the placement facts |
 | `AGENT_NAMESPACE`, `NAMESPACE` | where runs go, and where the controller's own Secret lives |
+| `IDENTITY_SECRET` | the name of that Secret, which holds the Ed25519 pair |
+| `AGENT_SERVICE_ACCOUNT` | the agent pods' ServiceAccount |
 | `CALLBACK_URL`, `CALLBACK_ADDR` | where pods report, and where that is served |
+| `SPOOL_PATH` | where what pods hand over waits for the control plane; a PVC by default |
+| `RUN_URL_TEMPLATE` | the link back into the UI annotated on each `AgentRun`, `%s` for the run ID; empty is no annotation |
 | `CAPACITY_SLOTS`, `RUNTIMES` | what this cluster will accept |
 | `GRACE_SECONDS`, `DEADLINE_SLACK_SECONDS`, `STARTUP_DEADLINE_SECONDS` | the pod's shutdown budget, the Job's backstop, and how long a pod may fail to start |
 | `PREFLIGHT_JOB` | dry-run the Job before acknowledging, to refuse quota and policy failures before anything is spent |
+| `METRICS_ADDR`, `HEALTH_ADDR`, `LOG_LEVEL` | the listeners and the log level |
+| `AGENT_ENVIRONMENTS`, `IMAGE_VOLUMES` | the catalogue of agent environments, and the operator's statement that this cluster mounts image volumes — without it an image environment is refused at startup |
 
 The intervals — heartbeat, lease TTL, ack timeout, long poll ceiling — are
 **not** here. They come from `/register` and may be replaced by any heartbeat,

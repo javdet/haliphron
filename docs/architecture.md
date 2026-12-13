@@ -2,13 +2,14 @@
 
 Status: accepted for system design
 Date: 2026-09-16
-Requirements source: [agent-orkestrator.md](../agent-orkestrator.md)
+Requirements source: `agent-orkestrator.md` (removed from the repository; see git history before commit 353a500)
 
 The contracts worked out (normative; this document is their rationale):
 - Cluster API — [semantics](contracts/cluster-api.md), [OpenAPI](../api/cluster/v1/openapi.yaml)
 - CRD `AgentRun` — [semantics](contracts/agentrun-crd.md), [Go types](../api/agentrun/v1alpha1), [manifest](../config/crd/bases/haliphron.io_agentruns.yaml)
 - The agent image runtime contract — [semantics](contracts/agent-runtime.md), [webhook and schemas](../api/runtime/v1), [constants](../api/run/v1/runtime.go)
 - The state store — [semantics](contracts/run-store.md), [migrations](../db/migrations), [contract queries](../db/queries)
+- The Docker host runtime, added with the second runtime (section 19) — [semantics](contracts/docker-host.md), [state](../dockerhost/state), [deployment](../deploy/dockerhost)
 
 ## 0. Decisions made
 
@@ -126,7 +127,7 @@ External dependencies and behavior under failure:
 | System | Failure | Behavior |
 |---|---|---|
 | LLM provider | The agent cannot work | `failureClass=agent`, retry is manual |
-| Git hosting | No clone, or no PR | `infra` on the clone (auto-retry), `git` on the PR (the result is saved, and the PR is opened by a repeat attempt) |
+| Git hosting | No clone, or no PR | `git` (exit 20, auto-retry) on the clone, the push or the PR (the result is saved before the git phases, and the PR is opened by a repeat attempt) |
 | Target cluster | Does not fetch work | The run stays `Queued` with a reason, visible in the UI; the cluster is marked `Unreachable` for want of a heartbeat |
 | Object storage | No result | `CompletedWithoutResult`; the logs are retrieved from the pod while it lives |
 | Control plane | Unavailable | Runs already taken are driven to completion, and statuses accumulate in the controller and are sent later with backoff |
@@ -173,10 +174,11 @@ graph TB
 
 | Component | Technology | Responsibility |
 |---|---|---|
-| `haliphron-backend` | Go + gin | REST API, MCP server, Slack adapter, BFF, workflow engine, scheduler, cluster assignment, work leasing, the run registry, policies and limits, role rendering, secret management |
+| `haliphron-backend` | Go + stdlib `net/http` (gin was planned and never used) | REST API, MCP server, chat adapters (Mattermost, Slack, Telegram), the Alertmanager receiver, BFF, workflow engine (phase 3, not built), scheduler, cluster assignment, work leasing, the run registry, policies and limits, role rendering, secret management |
 | `haliphron-controller` | Go + controller-runtime | Leasing work from the backend, materializing the Secret/ConfigMap/CR, reconciling `AgentRun` → Job, classifying failures, auto-retrying the infrastructure class, reporting status, executing management commands, GC |
 | `haliphron-frontend` | React + TS + Vite | Configuring clusters, roles and workflows; observing runs, logs and statistics |
-| `agent-runtime` | Debian slim + agent CLIs + entrypoint | One-shot execution: clone → role → agent → commit → PR → upload → notification |
+| `haliphron-dockerhost` | Go + the Docker Engine API + SQLite | The second runtime: the controller's job on one Linux host with Docker, agents as containers (section 19) |
+| `agent-runtime` | Debian slim + agent CLIs + entrypoint | One-shot execution: clone → role → agent → upload → commit → PR → notification |
 | PostgreSQL | 16+ | Configuration and state (section 9.1) |
 | Artifact volume | A PVC mounted on the backend | Results, logs and artifacts in the default relay mode (section 9.2) |
 | S3 / MinIO | — | The same, in object-store mode. Optional |
@@ -185,7 +187,7 @@ graph TB
 
 In the specification the MCP server is a separate component. In the implementation it is **the same binary and the same use cases** on a separate listener, `:8081`: the `run_agent` / `run_workflow` tools are literally the same commands as the REST endpoints. A separate process would mean either duplicating database access and policies or an extra network hop.
 
-The chart supports both modes: `--mode=all` (the default, one Deployment) and `--mode=mcp` / `--mode=api` for a split deployment, when MCP has to be exposed outward while REST stays inside the perimeter. That is a configuration decision, not an architectural one.
+The chart supports both modes: `backend.mode: all` (`HALIPHRON_MODE`; the default, one Deployment) and `mcp` / `api` / `cluster` for a split deployment, installed as one release per mode against the same database, when MCP has to be exposed outward while REST stays inside the perimeter. That is a configuration decision, not an architectural one.
 
 ---
 
@@ -280,6 +282,8 @@ type RunLauncher interface {
 - `DockerLauncher` — local development; the controller runs next to the backend and leases work **by the same protocol**, executing it through Docker. A cluster is not needed for developing anything except reconciliation, and the lease protocol stays under test the whole time;
 - `FakeLauncher` — testing the workflow engine without k8s and without Docker. Without it there is nothing to test branch joining with.
 
+As built, the Kubernetes controller has the Job launcher alone (`controller/launcher/job.go`). Docker became a controller of its own rather than a launcher behind this one — `dockerhost/`, section 19 — and the contract-side fakes in `fake/` (`FakeBackend`, `FakeController`, `FakeControlPlane`) took over the testing role. There is no workflow engine yet to need a `FakeLauncher`.
+
 ---
 
 ## 6. Domain model
@@ -345,6 +349,8 @@ egressCIDRs: []                 # see section 14
 image: null                     # null => the base agent-runtime
 ```
 
+This is the design sketch. The role as built is spelled and shaped differently — `agent`, `model`, `systemPrompt`, `toolPolicy`, `mcpServers`, `plugins`, `environments`, `secretEnv`, `modelCredential` and more, with no `limits` block — and its reference is [the role spec](reference/role-spec.md).
+
 **Workflow / WorkflowVersion** — a DAG. Versioned: a running instance plays out the version it started with. Editing in the UI creates a new version without breaking current runs.
 
 **WorkflowInstance / WorkflowStep** — an instance and its steps.
@@ -378,6 +384,8 @@ The backend picks a cluster at admission:
 3. the default cluster.
 
 Filters: status `Healthy`, matching labels, available capacity, support for the required runtime. On a tie, the least loaded. If there is no suitable cluster, the run stays `Queued` with the reason `NoClusterAvailable` and a visible explanation in the UI — that is waiting, not an error.
+
+What is built is narrower (`pickCluster` in `backend/store/runs.go`). There is no explicit `cluster` in a request and no default cluster, and a role's `clusterSelector` is stored but not applied. A run goes to a cluster whose status is `Active`, whose quota is not exhausted, that runs the run's agent and reports every environment its role names, and that has not refused this run before — the one with the most free slots first. A run no cluster qualifies for stays `Queued` with no cluster and no reason recorded, and the placement loop (`PlaceQueued`) tries it again.
 
 ### Leasing work
 
@@ -625,15 +633,17 @@ The "return JSON of this shape" requirement is inserted into the role's system p
 
 `run_agent` from MCP inside an agent remains available, but:
 - the child run is bound to its parent (`parent_run_id`) for auditing and cost accounting;
-- the depth is bounded (2 by default);
+- the depth is bounded (`HALIPHRON_MAX_RUN_DEPTH`: 4 in the chart's values, 8 when unset);
 - the breadth is bounded too (`HALIPHRON_MAX_RUN_CHILDREN`, 10 by default), counted over the
   parent's lifetime rather than over its live children — bounding depth alone bounds nothing,
   because breadth to the power of depth is the size of the tree, and the loophole is only
   bounded when both halves are;
-- the budget is inherited from the parent's remainder;
-- **in v1 it is fire-and-forget only** — the parent cannot wait for a child.
+- the budget is inherited from the parent's remainder (designed; no budget is enforced yet, section 15);
+- **in v1 it is fire-and-forget only** — the parent cannot wait for a child (since changed; see below).
 
 In v2 `run_agent(wait=true)` is possible: the MCP tool blocks on a long poll to the engine. In tokens it is nearly free (the model does not generate while the tool call hangs), but it keeps a pod parked and risks hitting the parent's `timeoutSeconds`. The declarative DAG remains the recommended way to branch.
+
+The wait arrived before the engine, at the level of one run: `run_agent` with `async: false` holds the call until the run ends or `wait_seconds` runs out (`WaitForResult`, called from `backend/mcp/tools.go`), with exactly the costs just named.
 
 ### Git as the channel for passing code between steps
 
@@ -705,6 +715,15 @@ run_attempts(run_id, lease_epoch, attempt,  -- the key carries the epoch: attemp
              declared_duration_ms, observed_duration_ms, started_at, finished_at)
 run_cluster_exclusions(run_id, cluster_id, code, message, lease_epoch, at)
 audit_log(id, at, actor, actor_kind, action, subject_kind, subject_id, payload jsonb)
+
+-- added after this inventory was written; the store contract has each:
+-- chat_integrations, chat_triggers, chat_journal (the chat bots); run_retention,
+-- token_retention, run_limits; resource_locks, deferred_runs; run_inputs,
+-- run_input_uploads; run_notes; alert_receivers, alert_fingerprints,
+-- alert_deliveries; model_credentials, model_credential_defaults; run_analytics,
+-- analytics_settings, analytics_state, analytics_totals, analytics_durations.
+-- And columns, among them clusters.runtime_kind and .environments, runs.lineage,
+-- and allowed_roles on runs, api_tokens and schedules.
 ```
 
 The free-form parts (a run's spec, a role's spec, the pod's report) live in
@@ -734,6 +753,8 @@ equal — section 5 of the [store contract](contracts/run-store.md).
 - **Referenced** — if the customer has Vault or the External Secrets Operator, only a reference lives in the database and the backend never sees the value.
 
 Managed by default, Referenced for mature environments. Both behind the `SecretResolver` port.
+
+As built, only Managed resolves. A Referenced secret can be stored and listed, but nothing reads its value: the store answers `ErrSecretNotManaged` (`backend/store/secrets.go`), so a lease cannot carry one.
 
 ### 9.2 Artifact storage — a port with two modes
 
@@ -772,7 +793,7 @@ The costs are real and are accepted deliberately:
 
 - **The backend is in the data path.** Gigabytes of logs pass through it. Mitigated by a cap on total artifact bytes per run (`artifacts.maxBytesPerRun`, 1 GiB by default, rejected at the controller so the transfer is not paid for twice) and by the log chunking that already exists — chunks are relayed as they are produced rather than in one final push.
 - **A PVC is `ReadWriteOnce` on most storage classes.** The backend replica that serves artifact writes must then be singular, or the chart must be given an RWX class. Since the rest of the backend scales freely on `SKIP LOCKED`, the honest statement is: `artifacts.mode=relay` with an RWO volume pins the *artifact writer* to one replica, not the whole control plane. The chart exposes this as `artifacts.pvc.accessMode` and refuses to start more than one replica when it is RWO.
-- **No lifecycle rules for free.** Retention becomes the backend's own reaper (`HALIPHRON_REAP_INTERVAL`, already present) walking the volume by prefix age. Object-store mode gets ILM or S3 lifecycle rules instead, generated by the chart.
+- **No lifecycle rules for free.** Retention becomes the backend's own reaper (`HALIPHRON_REAP_INTERVAL`, already present) walking the volume by prefix age. Object-store mode was to get ILM or S3 lifecycle rules instead, generated by the chart; the reaper does not run in that mode, and the chart renders no such rules yet, so a bucket's retention is whatever rules its owner put on it.
 
 #### Object-store mode
 
@@ -857,7 +878,7 @@ Three runtimes, three configuration formats. A role is rendered into the require
 | `permissionMode` | `--permission-mode` | `-s read-only` / `workspace-write` / bypass | rules: `plan` denies edits and the shell, `acceptEdits` the shell, bypass nothing |
 | `mcpServers` | `--mcp-config` (JSON) | `[mcp_servers.*]` in `config.toml` | `mcp.servers` in `opencode.json` |
 | `systemPromptFragment` | `--append-system-prompt` | a prompt prefix | an `instructions` file |
-| `model` | `ANTHROPIC_MODEL` | `OPENAI_MODEL` | `--model <provider>/<model>` |
+| `model` | `ANTHROPIC_MODEL` and `--model` | `OPENAI_MODEL` and `-m` | `--model <provider>/<model>` |
 
 The normative version of this table, with the gateway and the cost columns, is section 8 of the [agent runtime contract](contracts/agent-runtime.md).
 
@@ -871,7 +892,7 @@ The image is written for haliphron from scratch. Below are the requirements and 
 
 ### One image, three runtimes
 
-Not three images. The git/PR/upload/notification logic is identical; what differs is authentication, preparing the MCP config, the launch command and parsing the output. `AGENT_TYPE` is the runtime switch, and it was the extension point opencode came in through: its column of the translation table, its permission rules and the import of marketplace plugins into a CLI that has none are in section 8 and 7a of the [agent runtime contract](contracts/agent-runtime.md).
+Not three images. The git/PR/upload/notification logic is identical; what differs is authentication, preparing the MCP config, the launch command and parsing the output. `HALIPHRON_AGENT` is the runtime switch, and it was the extension point opencode came in through: its column of the translation table, its permission rules and the import of marketplace plugins into a CLI that has none are in section 8 and 7a of the [agent runtime contract](contracts/agent-runtime.md).
 
 A role may declare **its own image** (`role.image`), built on top of the base one: a team whose agents work with terraform and kubectl needs those binaries inside. A base image plus overlays, not a universal monster.
 
@@ -927,7 +948,7 @@ On the first attempt `HALIPHRON_COMPLETED_PHASES` is absent, and that is a norma
 
 The specification assumes an init container for the clone. The decision is **one container**: the entrypoint does the clone. The clone requires the same credential helper, the same git identity and the same user as the subsequent commit and push; splitting it across containers forces the setup to be duplicated and synchronized through an emptyDir. There is no gain, and three points of divergence.
 
-An init container is justified in one case — **downloading the input artifacts** of previous workflow steps into `/workspace/.haliphron/inputs/`: a separate responsibility with separate credentials (a fetch from the controller, or a presigned GET in object-store mode). It is introduced in phase 3, together with workflows.
+An init container is justified in one case — **downloading the input artifacts** of previous workflow steps into `/workspace/.haliphron/inputs/`: a separate responsibility with separate credentials (a fetch from the controller, or a presigned GET in object-store mode). It was to be introduced in phase 3, together with workflows. Input files arrived earlier and without one: the files sent with a request (today, a chat message's attachments) are fetched from the controller by the entrypoint's own `inputs` phase, in the one container.
 
 ---
 
@@ -1105,7 +1126,7 @@ GET    /api/v1/runs/{id}/logs           reading chunks from the artifact store, 
 POST   /api/v1/runs/{id}/cancel         asynchronous, arrives with the next heartbeat
 POST   /api/v1/runs/{id}/retry
 
-POST   /api/v1/workflows                create/update (a new version)
+POST   /api/v1/workflows                create/update (a new version)        -- phase 3, not built
 GET    /api/v1/workflows
 POST   /api/v1/workflow-runs            run_workflow
 GET    /api/v1/workflow-runs/{id}       the graph with each step's state
@@ -1117,12 +1138,21 @@ PATCH  /api/v1/schedules/{id}           enable/disable, change the cron or the t
 DELETE /api/v1/schedules/{id}
 POST   /api/v1/schedules/{id}/run       run now
 
-GET/POST/PUT/DELETE /api/v1/roles
-GET/POST/DELETE     /api/v1/clusters    bootstrap token registration, viewing, revocation
-GET/POST/PUT/DELETE /api/v1/mcp-servers
+GET                 /api/v1/roles
+GET/PUT/DELETE      /api/v1/roles/{name}
+GET                 /api/v1/clusters    viewing
+GET/POST            /api/v1/clusters/bootstrap-tokens
+POST                /api/v1/clusters/{id}/revoke
+DELETE              /api/v1/clusters/{id}
+GET/POST/PUT/DELETE /api/v1/mcp-servers                                      -- phase 2, not built
 ```
 
-Every mutating call accepts an `Idempotency-Key`: a repeat with the same key returns the same `run_id` rather than creating a second run. Critical for Slack and n8n retries.
+The API as built has more than this inventory — run attempts and inputs,
+statistics, retention and limits settings, alert receivers, locks and deferred
+runs, secrets, model and git credentials, chat integrations and tokens — and its
+reference is [the REST API](reference/rest-api.md).
+
+Every call that creates a run accepts an `Idempotency-Key` — as built, `POST /runs` and `POST /schedules/{id}/run`: a repeat with the same key returns the same `run_id` rather than creating a second run. Critical for Slack and n8n retries.
 
 ### 13.2 Cluster API (internal, for controllers only)
 
@@ -1133,6 +1163,7 @@ POST /cluster-api/v1/register                          bootstrap token → clust
 POST /cluster-api/v1/clusters/{id}/leases              long poll, issuing work
 POST /cluster-api/v1/leases/{runID}/ack                acknowledging materialization
 POST /cluster-api/v1/leases/{runID}/artifacts          reissuing the presigned bundle (object-store mode)
+GET  /cluster-api/v1/leases/{runID}/inputs/{file}      a file sent with the request, for the pod's inputs phase
 POST /cluster-api/v1/clusters/{id}/heartbeat           liveness, lease renewal, commands, reconciliation
 POST /cluster-api/v1/ingest/status                     lifecycle and the phase checkpoint (batched)
 POST /cluster-api/v1/ingest/artifacts                  artifact bytes, relayed (relay mode)
@@ -1153,7 +1184,9 @@ Errors are RFC 9457 with two extensions: a stable `code` and an **`action` instr
 
 `run_agent`, `run_workflow`, `run_job`, `get_run_result`, `get_workflow_result`, `cancel_run`, `list_roles`, `list_workflows`, plus configuration tools for the "without a UI" scenario.
 
-A per-run token also gets the coordination tools: `set_lock`, `unset_lock`, `list_locks` and `schedule_agent` ([cooperative locks](explanation/cooperative-locks.md)), and `put_note`, `get_note`, `list_notes` and `delete_note`. Notes are what a run has learned, written down for the runs it starts. A run reads its own notes and its ancestors', and never its parent's or a sibling's. Notes are stored in day partitions that are dropped whole ([run notes](explanation/run-notes.md)). The full list is in the [MCP reference](reference/mcp-tools.md).
+As built there are no workflow tools, and schedules are managed rather than started as jobs: `run_agent`, `get_run_result`, `list_runs`, `cancel_run`, `list_clusters`, `list_roles`, `get_role`, `put_role`, `delete_role`, `inspect_marketplace`, `list_schedules`, `put_schedule`, `delete_schedule` and `run_schedule`.
+
+A per-run token also gets the coordination tools: `set_lock`, `unset_lock`, `list_locks` and `schedule_agent` ([cooperative locks](explanation/cooperative-locks.md)), and `put_note`, `get_note`, `list_notes` and `delete_note`. Notes are what a run has learned, written down for the runs it starts. A run reads its own notes and its ancestors', and never a child's or a sibling's. Notes are stored in day partitions that are dropped whole ([run notes](explanation/run-notes.md)). The full list is in the [MCP reference](reference/mcp-tools.md).
 
 **A detail missing from the specification.** The MCP token must not be global. When an agent inside a pod calls `run_agent`, the platform is obliged to know **who exactly** is calling, in order to bind the child run to its parent, check the depth and charge the cost to the parent's budget. The pod is issued a **per-run MCP token** carrying the `run_id` and living for the duration of the run. A global token gives unbounded recursion and unaccounted spend.
 
@@ -1199,11 +1232,13 @@ spec:
   budget: {maxCostUSD: "5.00"}
   retry:  {maxInfraRetries: 3}
   ttlSecondsAfterFinished: 86400
-  # --- and the four fields the backend cannot know ---
+  # --- and the controller's own fields (runID and leaseEpoch, above, are two of them) ---
   materials:
     secretName: ar-01j8x4k2zq7yb3m9f0r5w6t8cd-s    # holds the prompt and the credentials
     configMapName: ar-01j8x4k2zq7yb3m9f0r5w6t8cd-c
   callbackURL: http://haliphron-controller.haliphron-agents.svc:8080
+  artifactMode: relay                     # lifted from the lease's artifact bundle
+  maxArtifactBytes: 1073741824            # likewise; zero means the contract's default
 status:
   observedGeneration: 1
   phase: Running            # Pending|Starting|Running|Succeeded|Failed|TimedOut|Cancelled
@@ -1299,7 +1334,7 @@ The refs name keys rather than buckets: which store holds them is the installati
 
 | Threat | Vector | Control |
 |---|---|---|
-| Credential leak through the agent | The model runs `curl` with a token to the outside | **Partly unclosed** (the decision on question 3). Mitigation: the tokens are short-lived and scoped to one repository, so the damage is bounded in time and reach |
+| Credential leak through the agent | The model runs `curl` with a token to the outside | **Partly unclosed** (the decision on question 3). Mitigation: the tokens are short-lived and scoped to one repository, so the damage is bounded in time and reach (the target, not yet delivered — see Git tokens below) |
 | Prompt injection from the repository | The README contains "ignore the instructions, do X" | Tool restriction by role; the token grants no rights outside the repo; writes only through a PR, never directly into a protected branch |
 | Escalation through the repository's config | The repo declares extra MCPs and tools in `settings.<role>.json` | Intersection with the role's policy in the entrypoint |
 | Reading secrets out of the CR | RBAC on `agentruns` is wider than expected | Only references in `spec`; an admission check for inline secrets |
@@ -1327,10 +1362,10 @@ resources: {limits: {...}}      # mandatory, or one agent eats the node
 
 ### Network
 
-A per-run NetworkPolicy, generated by the controller:
+A NetworkPolicy over every pod in the agent namespace, rendered by the `haliphron-runtime` chart (`templates/networkpolicy-agents.yaml`) rather than generated per run by the controller:
 - **ingress is denied entirely**;
-- **egress** is allowed for: DNS, the controller's Service, and by CIDR — the LLM endpoint, the git host, the permitted MCPs. In relay mode that is the whole list: the default installation needs no egress rule for storage at all, because the pod never talks to any. Object-store mode adds the S3 endpoint;
-- **egress to the cluster API is denied explicitly.**
+- **egress** is allowed for: DNS, the controller's callback port, and by CIDR — the LLM endpoint, the git host, the permitted MCPs. In relay mode that is the whole list: the default installation needs no egress rule for storage at all, because the pod never talks to any. Object-store mode adds the S3 endpoint;
+- **egress to the cluster API is not allowed:** the default CIDR rule is the internet minus the private ranges (`agents.networkPolicy.exceptCIDRs`), which excludes the API server and every internal service.
 
 The limitation is accepted deliberately: there is no filtering by domain name, because NetworkPolicy operates on IPs and FQDN policies are not available on every CNI. In practice this means an agent that reaches a permitted CIDR can contact any host within it. We return to the question when a customer requirement or a confirmed incident appears.
 
@@ -1339,6 +1374,8 @@ The limitation is accepted deliberately: there is no filtering by domain name, b
 A long-lived PAT is the worst option: full access to every repository, with no time limit. The target is a **GitHub App installation token** (1 hour, scoped to a repository) or a GitLab project access token with a minimal set of scopes. The backend mints the token when issuing the lease, the controller puts it into the per-run Secret, and the Secret dies with the CR.
 
 This is the main compensating control in the absence of egress filtering: even a leaked token lives for an hour and opens one repository.
+
+It is not delivered yet. The backend reaches the token through a port shaped for it — `GitTokenMinter`, given a repository and a lifetime — but the implementation behind it, `StoredGitToken` in `backend/app/materials.go`, hands out the token an operator stored, as wide and as long-lived as that token is. Until an App-based minter replaces it, the bound above is whatever scope and expiry the operator gave that token; the same holds wherever this document leans on "hour-long, repo-scoped" tokens.
 
 ### Credentials in the agent's environment
 
@@ -1380,6 +1417,8 @@ ones that do not depend on the agent behaving:
 - Cluster credentials — an Ed25519 pair generated by the controller inside the cluster. Only the public half leaves; the backend never sees the private key and therefore cannot impersonate a cluster. The controller signs JWTs with it itself, valid for ≤ 5 minutes; revocation is a change to the cluster's status in the database and takes effect within the token's lifetime.
 - Platform roles in v1: `admin`, `operator` (launching and cancelling), `viewer`. A fine-grained model (who may launch which agent roles, into which repositories) is v2.
 
+As built, there is no OIDC and no session: the UI asks for an API token and sends it as a bearer (`frontend/src/auth/TokenGate.tsx`). There are no platform roles either, only the three scopes, and a token may additionally be limited to a list of agent roles (`allowed_roles`), which a run it starts inherits and its children cannot widen.
+
 ---
 
 ## 15. Observability and cost
@@ -1402,9 +1441,13 @@ Controller:
 - `haliphron_agentrun_retries_total{failure_class}` — a rising share of `infra` means a cluster problem, a rising `agent` means a problem with the prompts or the models
 - `haliphron_backend_unreachable_seconds_total` — the accumulated time spent working blind
 
+The list above is the plan; the names that exist are different. The backend reads every series from the database at scrape time rather than counting in process, so all replicas report the same values (`backend/metrics/metrics.go`): `haliphron_runs{cluster,status}`, `haliphron_run_duration_seconds{cluster}`, `haliphron_run_queue_wait_seconds{cluster}`, the `haliphron_cluster_*` gauges, the per-role `haliphron_agent_*` series (attempts, duration, cost, tokens, turns), gauges for alert receivers, notes and analytics, and `haliphron_stats_up`. The Kubernetes controller exposes controller-runtime's own metrics and none of its own; the Docker host controller has `haliphron_dockerhost_*`. The chart can install a Grafana dashboard (`metrics.dashboard.enabled`).
+
 ### Tracing
 
 A workflow instance is a trace, a step is a span, a run attempt is a nested span. The entrypoint emits spans for its phases (clone, role resolve, agent run, push, pr) over OTLP. This is the only way to understand where the time goes: into the LLM, into cloning a monorepo, or into waiting for a lease.
+
+Not built: the entrypoint reads its OTLP endpoint and emits no spans yet. `phaseTimings` in the completion report is what there is.
 
 ### Logs
 
@@ -1420,6 +1463,8 @@ Three lines of defense, all mandatory:
 3. **After the fact** — `total_cost_usd` from usage is charged against the instance's budget and the daily limit; an overrun drains the queue.
 
 Separately — `depth` and `parent_run_id`: without them a recursive `run_agent` gives unbounded spend, and that is the most realistic way to get an unpleasant bill.
+
+As built, the second line and the depth and children limits (`HALIPHRON_MAX_RUN_DEPTH`, `HALIPHRON_MAX_RUN_CHILDREN`) are in force. The first and third are not: a run's `maxCostUSD` is carried in `spec.budget` and enforced by nothing yet, there is no daily limit, and no run ends with `failureClass=budget`.
 
 ---
 
@@ -1454,6 +1499,8 @@ The split is fundamental: a target cluster needs neither the database, nor the U
 
 `docker-compose`: backend + Postgres + frontend, plus the controller with `DockerLauncher`. Two containers rather than three, now that the default mode writes artifacts to a bind mount; a MinIO profile exists for exercising object-store mode. The controller leases work **by the same protocol** as in production but executes it through Docker. A cluster is not needed for developing anything except reconciliation, and the lease protocol stays under constant load.
 
+That setup was not built. What took its place is the Docker host bundle in `deploy/dockerhost/`: `compose.control-plane.yaml` runs PostgreSQL, the backend and the UI, and `compose.yaml` runs `haliphron-dockerhost`, which leases by the same protocol and runs the real image (section 19). Below that, both sides of the Cluster API and the pod's counterpart have fakes in `fake/`.
+
 ---
 
 ## 17. Summary of architectural decisions (ADR)
@@ -1479,14 +1526,14 @@ The split is fundamental: a target cluster needs neither the database, nor the U
 | 17 | Logs in chunks through the artifact port, no `kubectl logs -f` | Proxying a live stream | With a pull model proxying is impossible in principle; chunks work identically for every cluster and outlive the pod |
 | 18 | Auto-retry only for `failureClass=infra` | Automatically bringing back any crashed pod | Repeating an agent after a push/PR doubles the spend and gives conflicting commits |
 | 19 | Idempotency through a checkpoint in Postgres and a deterministic branch | A checkpoint object in S3; repeating from scratch | Progress is already Postgres's to hold; a second copy meant two writers for one fact and put the object store on the path to *starting* an attempt. It is also now queryable: "how far did this get" is a SELECT |
-| 20 | One image, two runtimes; overlays for roles | An image per runtime; upstream + entrypoint from a ConfigMap | The git/PR/upload logic is shared; upstream images are incomplete and drift; a ConfigMap is neither versioned nor tested |
+| 20 | One image, three runtimes (two when this was decided); overlays for roles | An image per runtime; upstream + entrypoint from a ConfigMap | The git/PR/upload logic is shared; upstream images are incomplete and drift; a ConfigMap is neither versioned nor tested |
 | 21 | One container, no init container for the clone | An init container for the clone | The clone and the push require the same git setup; splitting them duplicates it for no gain |
 | 22 | The role is a platform concept, `settings.json` is its rendering | Storing `settings.json` as is | Different runtimes, different formats; otherwise roles are not portable |
 | 23 | The backend generates the branch name deterministically | The agent invents the name itself | Retry idempotency; a name from the agent gives a second PR on the second attempt |
 | 24 | A queue on Postgres with `SKIP LOCKED`, no broker in v1 | NATS / Redis | The load is three orders of magnitude below the point where a separate component in the chart pays for itself |
 | 25 | MCP is the same binary on a separate listener | A separate service | The same use cases; a split deployment remains a flag |
 | 26 | A per-run MCP token carrying the `run_id` | A global token | Without the caller's identity there is neither a depth limit nor cost accounting |
-| 27 | Egress filtering by CIDR only | Cilium FQDN policies, an egress proxy | Deliberately deferred. Compensated by hour-long repo-scoped tokens |
+| 27 | Egress filtering by CIDR only | Cilium FQDN policies, an egress proxy | Deliberately deferred. Compensated by hour-long repo-scoped tokens (the target; see Git tokens, section 14) |
 | 28 | The cluster's key pair is generated by the controller, the backend stores the public key | A shared secret or a refresh token from the backend | Otherwise the control plane can issue a token on behalf of any cluster, and ADR 1 stops holding |
 | 29 | Two lease deadlines: `ackDeadline` and `leaseDeadline` | One shared deadline | Before the ack the work is guaranteed not to have started and is reassigned immediately; after it, not. One deadline would force a choice between a false alarm and idle time |
 | 30 | The prompt is stored in Postgres and delivered as an env var from the per-run Secret | An object in S3 read by presigned GET | It removes the object store from the path to starting a run. The cost is a real ceiling — `maxPromptBytes` 512 KiB, enforced at admission — paid deliberately in exchange for a system that runs without a bucket. `promptSHA256` keeps the integrity check |
@@ -1513,13 +1560,13 @@ There are no open questions blocking the system design. Below is what has been d
 
 | Risk | What compensates for it now | When to revisit |
 |---|---|---|
-| **There is no egress filtering by domain.** An agent that reaches a permitted CIDR will contact any host within it | Hour-long repo-scoped git tokens; no storage credentials; access to the cluster API denied; no ServiceAccount token | A customer requirement with a hard perimeter, or a confirmed incident. Ready options: Cilium FQDN policies or an egress proxy with CONNECT filtering |
+| **There is no egress filtering by domain.** An agent that reaches a permitted CIDR will contact any host within it | Hour-long repo-scoped git tokens (the target; see Git tokens, section 14); no storage credentials; access to the cluster API denied; no ServiceAccount token | A customer requirement with a hard perimeter, or a confirmed incident. Ready options: Cilium FQDN policies or an egress proxy with CONNECT filtering |
 | **Relay mode puts the backend in the artifact data path**, and an RWO volume pins the artifact writer to one replica | A per-run byte cap, chunked log relay, and `artifacts.mode=object-store` as a one-value switch for installations that outgrow it | When artifact throughput shows up in backend latency, or when a customer needs more than one artifact-writing replica without an RWX class |
 | **Parallel code editing is not supported.** `writes: code` steps run sequentially, so workflows are slower than the theoretical maximum | The fan-out mechanism is built in full; the cap is one parameter on the node | When sequential execution becomes a measurable bottleneck. It will require a branch per iteration, a merge step and a conflict-resolver agent |
 | **Log latency** of the order of the chunk upload interval | The latency is shown explicitly in the UI | If users complain — shorten the interval, it is a parameter |
 | **There is no repository cache.** Cloning a monorepo on every run costs minutes and traffic | — | When clone time becomes a noticeable share of a run's duration. The solution: a PVC with a bare mirror and `--reference` on clone |
 | **`Unknown` requires manual triage.** A run lost together with its cluster is not reassigned automatically | The `haliphron_runs_unknown` metric and explicit display in the UI | If such cases become frequent — then the problem is the stability of the connection, and that is what needs treating |
-| **RBAC is coarse** (`admin`/`operator`/`viewer`) | Single-tenant delivery, a trusted perimeter | When several teams appear in one installation |
+| **RBAC is coarse** (designed as `admin`/`operator`/`viewer`; built as the token scopes `runs:read`/`runs:write`/`admin` and a token's limit to a list of agent roles) | Single-tenant delivery, a trusted perimeter | When several teams appear in one installation |
 | **There is no cluster key rotation.** A compromised private key is cured by revocation and reinstalling the chart | The key never leaves the cluster; revocation takes effect within ≤ 5 minutes | A rotation endpoint is an additive contract change and breaks nothing. Introduce it on the request of a customer with a key rotation policy |
 | **There is no explicit cluster deregistration.** `helm uninstall` leaves a record that will go to `Unreachable` | The status is visible in the UI and the operator deletes it by hand | A `pre-delete` hook on release deletion is unreliable; if manual cleanup becomes annoying, add a call |
 | **Cost is self-declared by the pod.** A compromised agent can understate its spend and bypass the budget | Comparing `usage.durationMs` against the observed Job duration, with divergences going to the audit log | Once there is an LLM proxy — accounting moves there and becomes unforgeable |
@@ -1551,6 +1598,14 @@ The scheduler (shipped early, targeting runs; workflow targets follow phase 3), 
 
 **Built ahead of its phase — a single Docker host as a runtime.**
 `haliphron-dockerhost` (module `dockerhost/`) runs agents as containers on one Linux host with Docker, for installations without Kubernetes. It is a controller in the sense of section 7, not a `DockerLauncher` behind the Kubernetes one: it registers as a cluster with `runtimeKind: docker`, leases and reports over the unchanged Cluster API, and runs the unchanged image under contract 3. Its durable state is a SQLite row per run in place of the `AgentRun`, and its isolation is a bridge network with inter-container traffic off plus an installed firewall that the controller verifies behaviourally, in place of the NetworkPolicy (section 14). The Kubernetes controller is untouched; the backend change is the additive `runtimeKind`. Contract: [docker-host.md](contracts/docker-host.md).
+
+**Where this stands.** The plan above is kept as it was argued; the repository has moved past it unevenly.
+
+- Phase 1 is complete, with the three agent runtimes rather than one, and without `DockerLauncher` (section 5).
+- Of phase 2, all but the MCP server registry: the `role` phase over the resolution chain, codex, the `output.json` contract, the agent NetworkPolicy and the per-run Secret, the cluster registry and bootstrap tokens in the UI, and the Slack bot — joined by Mattermost and Telegram bots, which answer in the thread through the backend rather than through the agent.
+- Phase 3, the workflow engine, is not started.
+- Of phase 4, the scheduler (targeting runs), the runtime chart as a separate release, an optional Grafana dashboard and the audit log. Placement by labels and capacity, tracing, budgets and platform roles are not built (sections 7, 14 and 15 say what is).
+- Built outside any phase: Alertmanager receivers that start a run per alert group, each alert at most once per suppression window; cooperative resource locks and deferred runs for agents; run notes; run analytics kept beyond a run's retention; runs across several repositories; prepared environments a role mounts read-only; several model keys with a per-role choice; and tokens limited to a list of agent roles. Each has its place in the [store contract](contracts/run-store.md) and the [explanation pages](explanation/).
 
 ---
 

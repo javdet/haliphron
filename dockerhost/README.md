@@ -13,6 +13,7 @@ NetworkPolicy.
 |---|---|
 | `cmd/haliphron-dockerhost` | wiring; `serve`, `runs list/get`, `netcheck`, `healthcheck`, `version` |
 | `config` | the `HALIPHRON_*` environment |
+| `identity` | the Ed25519 key as a file on the host (`controller/identity`'s protocol, a file in place of a Secret) |
 | `state` | the SQLite store: one row per run, compare-and-swap writes |
 | `rawspec` | captures each lease's raw spec for the pruning guard |
 | `materialize` | lease → preflight → row |

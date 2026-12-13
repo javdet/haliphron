@@ -1,7 +1,8 @@
 # REST API
 
 The public HTTP API, served on `:8080` by default. It is the surface used by
-scripts, CI, the Slack adapter and the web UI.
+scripts, CI, Alertmanager and the web UI. The chat bots run inside the backend
+and call the same use cases directly, not over this API.
 
 Defined in [`backend/restapi/`](../../backend/restapi/).
 
@@ -20,7 +21,7 @@ The version is in the path, not in a header.
 | Field naming | `snake_case` |
 | Request and response media type | `application/json` |
 | Maximum request body | 8 MiB (8388608 bytes) |
-| Authentication | `Authorization: Bearer <token>` on every endpoint but the [Mattermost webhook](#post-apiv1integrationsmattermostwebhook) |
+| Authentication | `Authorization: Bearer <token>` on every endpoint but the [Mattermost webhook](#post-apiv1integrationsmattermostwebhook) and [Alertmanager's delivery](#post-apiv1alert-receiversidalerts) |
 | Time format | RFC 3339 |
 | Money | decimal string, e.g. `"1.250000"` |
 | Identifiers | ULID strings |
@@ -44,9 +45,11 @@ alert receiver with that receiver's own credential (see
 | Create, cancel and retry runs | `runs:write` |
 | Everything, including deleting runs, roles, secrets, tokens and clusters | `admin` |
 
-Tokens have three kinds: `user`, `service` and `run-mcp`. A `run-mcp` token is
-issued to an agent pod for the life of one run; requests made with it record
-the run as the parent of anything it creates.
+Tokens have three kinds: `user`, `service` and `run-mcp`. The installation's
+bootstrap admin token is a `user` token, and every token
+[`POST /api/v1/tokens`](#post-apiv1tokens) issues is a `service` token. A
+`run-mcp` token is issued to an agent pod for the life of one run; requests made
+with it record the run as the parent of anything it creates.
 
 ### Role limits
 
@@ -60,7 +63,10 @@ those roles. It never reaches a run without a role.
 | `GET /runs/{id}` and its `result`, `logs`, `attempts` and `inputs`; `POST /runs/{id}/cancel` and `/retry` | `404 not_found` for a run of another role or without a role |
 | `GET /roles`, `GET /roles/{name}` | only its roles; another role is `404 not_found` |
 | `POST /runs` | `403 forbidden`, `field` `role`, for a role outside the limit or no role |
-| `/schedules`, `/alert-receivers` (reads) | only those whose template names one of its roles |
+| `/schedules`, `/alert-receivers` and their deliveries and suppressions (reads) | only those whose template names one of its roles; another is `404 not_found` |
+| `PATCH`, `DELETE` and `POST …/run` on a schedule | `404 not_found` for a schedule outside the limit |
+| `POST` and `PATCH /schedules` | `403 forbidden`, `field` `role`, for a template whose role is outside the limit or empty |
+| `GET /deferred-runs/{id}`, `POST /deferred-runs/{id}/cancel` | `404 not_found` for a row whose run would be of another role |
 
 A run records the limit it was admitted under. Its `run-mcp` token is held to
 that limit, not to anything on the token's own row: an agent started by a
@@ -68,8 +74,9 @@ limited token reaches the same roles as the token, and so do the children it
 starts. A schedule records the limit of whoever last saved it, and its fires
 are admitted under that limit. "Run now" is admitted under the caller's limit.
 
-Locks, clusters, model credentials and the installation's settings are not
-limited by role.
+Locks, clusters, model credentials (including
+[`GET /stats/model-credentials`](#get-apiv1statsmodel-credentials)) and the
+installation's settings are not limited by role.
 
 ## Errors
 
@@ -89,24 +96,32 @@ Every failure returns this envelope:
 
 | Status | `code` | Meaning |
 |---|---|---|
-| 400 | `invalid_request` | the body could not be read or is not valid JSON |
+| 400 | `invalid_request` | the body could not be read or is not valid JSON, or a `since` query parameter is not RFC 3339 |
 | 401 | `unauthenticated` | no bearer token, or the token is not usable |
-| 403 | `forbidden` | the token does not carry the required scope, or its [role limit](#role-limits) does not reach the role asked for |
+| 403 | `forbidden` | the token does not carry the required scope, its [role limit](#role-limits) does not reach the role asked for, or a `run-mcp` token tried an operator's write (a schedule, an alert receiver, another run's deferred work) |
 | 404 | `not_found` | no such object |
 | 409 | `run_terminal` | the run has already ended |
 | 409 | `run_live` | the run has not ended, so it cannot be deleted |
 | 409 | `token_live` | the token has not been revoked and has not expired, so it cannot be removed |
 | 409 | `bootstrap_token` | the bootstrap token's row is never removed |
+| 409 | `cluster_live` | the cluster has not been revoked, so it cannot be deleted |
+| 409 | `cluster_in_use` | runs still record the cluster, so it cannot be deleted |
+| 409 | `credential_in_use` | a model key is a default, used by a role or by an unfinished run; see [below](#delete-apiv1model-credentialsname) |
+| 409 | `deferred_settled` | the deferred run is no longer waiting |
 | 409 | `in_flight` | a request with this `Idempotency-Key` is still being processed; `Retry-After: 1` is set |
 | 409 | `no_kek` | a managed secret was sent to an installation with no key encryption key |
 | 409 | `managed_by_environment` | the integration is configured by the deployment's environment and cannot be saved here |
-| 409 | `name_taken` | another schedule has this name |
-| 413 | `too_large` | the request body exceeds 8 MiB, or the prompt exceeds 512 KiB |
+| 409 | `name_taken` | another schedule, or another alert receiver, has this name |
+| 413 | `too_large` | the request body exceeds 8 MiB, or the prompt exceeds its limit (512 KiB by default) |
 | 422 | `invalid_request` | the request is well formed and refused |
 | 422 | `idempotency_conflict` | this `Idempotency-Key` was used with a different body |
 | 500 | `internal` | the request could not be completed |
+| 503 | `unavailable` | Alertmanager's delivery only: the notification could not be handled; `Retry-After: 5` is set |
 
 401 does not distinguish unknown, revoked and expired tokens.
+
+A path or method this API does not serve is answered by the router itself, with
+a plain-text `404` or `405` and no envelope.
 
 ## Idempotency
 
@@ -114,7 +129,12 @@ Every failure returns this envelope:
 `Idempotency-Key` request header. A repeat with
 the same key and the same body returns the first request's response verbatim
 with status `200`. The same key with a different body is refused with `422`
-`idempotency_conflict`.
+`idempotency_conflict`. A repeat that arrives while the first request is still
+being admitted is refused with `409 in_flight` and `Retry-After: 1`.
+
+A key is remembered for `HALIPHRON_IDEMPOTENCY_TTL` (24 hours by default). A
+request that is refused releases its key, so a corrected retry under the same
+key is a new request. The two endpoints keep separate key spaces.
 
 ---
 
@@ -128,24 +148,25 @@ Request fields:
 
 | Field | Type | Required | Default | Notes |
 |---|---|---|---|---|
-| `prompt` | string | yes | — | maximum 512 KiB |
-| `agent` | string | no | installation default | `claude-code`, `codex` or `opencode` |
-| `model` | string | no | installation default | |
-| `role` | string | no | none | a configured role name |
-| `repo` | string | no | none | clone URL; omitted means a run with no repository |
-| `base_branch` | string | no | repository default | |
-| `target_branch` | string | no | generated | must match `^[A-Za-z0-9][A-Za-z0-9._/-]{0,254}$` |
-| `create_pr` | boolean | no | installation default | |
+| `prompt` | string | yes | — | not blank; maximum 512 KiB unless `HALIPHRON_MAX_PROMPT_BYTES` sets another, `413 too_large` over it |
+| `agent` | string | no | the role's, then installation default | `claude-code`, `codex` or `opencode` |
+| `model` | string | no | the role's, then installation default | |
+| `role` | string | no | none | a configured role name; an unknown one is `422`, `field: "role"` |
+| `repo` | string | no | none | clone URL, at most 2048 characters, without credentials; omitted means a run with no repository |
+| `base_branch` | string | no | `main` | must match the `target_branch` pattern |
+| `target_branch` | string | no | generated | must match `^[A-Za-z0-9][A-Za-z0-9._/-]{0,254}$`; refused without a repository |
+| `create_pr` | boolean | no | `true` | |
 | `repos` | array | no | none | several repositories instead of `repo` and `base_branch`; see below |
 | `timeout_seconds` | integer | no | installation default | 60 to 86400 |
 | `max_cost_usd` | string | no | none | decimal, `^[0-9]{1,12}(\.[0-9]{1,6})?$` |
 | `max_turns` | integer | no | role or none | |
-| `priority` | integer | no | 0 | |
+| `priority` | integer | no | 0 | -1000 to 1000 |
 | `session` | boolean or object | no | the role's | for a role that keeps a [session](#sessions): `false` for a one-shot run, or `{idle_timeout_seconds, max_lifetime_seconds, max_turns}`, each at most the role's. A session on a role without one is `422` |
 | `async` | boolean | no | `true` | `false` holds the connection until the run ends |
-| `wait_seconds` | integer | no | — | bounds a synchronous call |
+| `wait_seconds` | integer | no | 300 | bounds a synchronous call |
 
-Returns a [run object](#the-run-object).
+Returns a [run object](#the-run-object). A refused field is `422
+invalid_request` naming it.
 
 **Several repositories.** `repos` lists the repositories of a run that works in
 more than one. `repos[0]` is the working repository — the one `repo` names, cloned
@@ -176,7 +197,11 @@ A run with extra repositories is leased only to a controller that declares the
 
 When the caller presents a `run-mcp` token, `parent_run_id` is set to that
 token's run and `depth` to the parent's depth plus one. An omitted `role` or
-`repo` is inherited from the parent. The maximum depth is 8.
+`repo` is inherited from the parent. The maximum depth is
+`HALIPHRON_MAX_RUN_DEPTH` (8 by default, 4 as the control-plane chart sets it),
+and one run may start at most `HALIPHRON_MAX_RUN_CHILDREN` children over its
+whole life (10 by default); past either, the request is refused with `422
+invalid_request` (`field` `depth` or `parent_run_id`).
 
 ### `GET /api/v1/runs`
 
@@ -184,15 +209,15 @@ Scope: `runs:read`. Most recent first.
 
 | Query parameter | Type | Default | Notes |
 |---|---|---|---|
-| `status` | string, repeatable | all | |
+| `status` | string, repeatable | all | a stored status, such as `Queued`, `Running` or `Failed` |
 | `role` | string | all | |
 | `agent` | string | all | |
 | `cluster_id` | ULID | all | |
 | `parent_run_id` | ULID | all | |
 | `schedule_id` | ULID | all | the runs a schedule fired or was run now for |
 | `alert_receiver_id` | ULID | all | the runs an alert receiver's notifications started |
-| `q` | string | — | free text |
-| `limit` | integer | 50 | |
+| `q` | string | — | a case-insensitive substring of the repository URL or the model |
+| `limit` | integer | 50 | at most 200; a larger value is read as 50 |
 | `before` | ULID | — | cursor |
 
 ```json
@@ -215,7 +240,11 @@ Scope: `runs:read`. Serves a stored object.
 
 | Query parameter | Type | Default |
 |---|---|---|
-| `key` | string | the run's result |
+| `key` | string | `result.md` |
+
+`key` is one of `result.md` (`text/markdown`), `output.json` and
+`completion.json` (`application/json`) and `logs/agent.log` (`text/plain`).
+Any other key is refused with `422`, `field: "key"`.
 
 | Status | When |
 |---|---|
@@ -231,7 +260,7 @@ Scope: `runs:read`. Lists log chunks.
 | Query parameter | Type | Default |
 |---|---|---|
 | `after` | string | — |
-| `limit` | integer | 100 |
+| `limit` | integer | 100; at most 500, a larger value is read as 100 |
 
 ```json
 {
@@ -242,8 +271,10 @@ Scope: `runs:read`. Lists log chunks.
 }
 ```
 
-`url` is a presigned GET in object-store mode and this API's own chunk
-endpoint in relay mode.
+`url` is a presigned GET in object-store mode, valid for 15 minutes, and this
+API's own chunk endpoint in relay mode. `next_after` is the last chunk's key
+whenever the page is not empty; pass it as `after` until a page comes back
+empty. The answer carries `Cache-Control: no-store`.
 
 ### `GET /api/v1/runs/{id}/logs/{chunk}`
 
@@ -254,7 +285,9 @@ and nothing reaches this endpoint.
 
 ### `GET /api/v1/runs/{id}/attempts`
 
-Scope: `runs:read`. The attempt ledger.
+Scope: `runs:read`. The attempt ledger, by epoch and then attempt. For a token
+without a [role limit](#role-limits), a run that does not exist answers an
+empty list, not `404`.
 
 ```json
 {"attempts": [ /* attempt objects */ ]}
@@ -262,18 +295,56 @@ Scope: `runs:read`. The attempt ledger.
 
 See [the attempt object](#the-attempt-object).
 
+### `GET /api/v1/runs/{id}/inputs`
+
+Scope: `runs:read`. The files a person sent with the request — today, the
+attachments of a chat message — which the agent finds under
+`/workspace/.haliphron/inputs/`. A run without any has an empty list.
+
+```json
+{"inputs": [
+  {"file": "…", "name": "screenshot.png", "media_type": "image/png",
+   "size_bytes": 48213, "sha256": "…"}
+]}
+```
+
+| Field | Meaning |
+|---|---|
+| `file` | the name under `/workspace/.haliphron/inputs/`, and the last segment of the download path below |
+| `name` | the name the file was sent with |
+| `media_type` | the type sniffed from the bytes, never the one declared |
+| `size_bytes`, `sha256` | of the stored bytes |
+
+### `GET /api/v1/runs/{id}/inputs/{file}`
+
+Scope: `runs:read`. Streams one input, always as a download:
+`Content-Disposition: attachment`, `Content-Security-Policy: sandbox`,
+`Cache-Control: no-store` and `X-Content-Type-Options: nosniff`. The
+`Content-Type` is the sniffed type for PNG, JPEG, GIF, WebP and PDF,
+`text/plain; charset=utf-8` for any text, and `application/octet-stream`
+otherwise. A name the
+run does not have is `404`.
+
 ### `POST /api/v1/runs/{id}/cancel`
 
 Scope: `runs:write`. Body: `{"reason": "..."}` — `reason` is optional.
 
-Returns `202` and a [run object](#the-run-object).
+Returns `202` and a [run object](#the-run-object). A run that has already ended
+is refused with `409 run_terminal`. The run's per-run token is revoked at once.
 
-Delivery is asynchronous: the instruction is recorded and reaches the cluster
-on its next heartbeat. See [the pull model](../explanation/the-pull-model.md).
+A run still `Queued` is cancelled on the spot: no cluster holds it, and it
+reads `Cancelled` with `status_reason` `CancelledBeforeDispatch`. For any other
+run delivery is asynchronous: the instruction is recorded and reaches the
+cluster on its next heartbeat. See [the pull model](../explanation/the-pull-model.md).
 
 ### `POST /api/v1/runs/{id}/retry`
 
 Scope: `runs:write`. No body. Returns `202` and a [run object](#the-run-object).
+
+A retry is a new ownership of the same run, not a new run: the prompt, the
+spec and the storage prefix are kept, `epoch` rises, `attempt` goes back to 1,
+and the run is `Queued` again with `status_reason` `OperatorRetry`. It keeps the
+role limit it was admitted under, whoever retries it.
 
 ## Sessions
 
@@ -397,7 +468,7 @@ when it is set.
 | `depth` | integer | 0 for a run with no parent |
 | `schedule_id` | ULID | the schedule that fired the run or was run now; omitted otherwise, and cleared when the schedule is deleted |
 | `alert_receiver_id` | ULID | the alert receiver whose Alertmanager notification started the run; omitted otherwise, and cleared when the receiver is deleted |
-| `created_by` | string | the token subject, its name, `run:<id>`, `mattermost:<username>`, `schedule:<id>` for a scheduled fire, or `alert-receiver:<id>` for an Alertmanager notification |
+| `created_by` | string | the token's `subject`, or `token:<name>` for a token without one; `run:<id>` for a run an agent started or deferred; `<platform>:<username>` (`mattermost:`, `slack:`, `telegram:`) for a chat message; `schedule:<id>` for a scheduled fire; `alert-receiver:<id>` for an Alertmanager notification |
 | `created_via` | string | `api`, `mcp`, `agent`, `mattermost`, `slack`, `telegram`, `schedule` or `alertmanager` |
 | `created_at`, `started_at`, `finished_at` | timestamp | the last two omitted until they exist |
 
@@ -429,8 +500,9 @@ report has not been collected reads `CompletedWithoutResult`. See
 A schedule is a run template admitted on a cron expression, by the backend.
 Every replica fires due schedules every `HALIPHRON_SCHEDULE_INTERVAL` (10 s),
 and each slot admits at most one run however many replicas there are. The
-schedule endpoints refuse a `run-mcp` token with `403 forbidden`: a schedule
-outlives the run that would have created it.
+endpoints that create, change, delete or run a schedule refuse a `run-mcp`
+token with `403 forbidden`: a schedule outlives the run that would have created
+it. Reading schedules is open to it, within its run's [role limit](#role-limits).
 
 ### `POST /api/v1/schedules`
 
@@ -438,18 +510,21 @@ Scope: `runs:write`. Returns `201` and a [schedule object](#the-schedule-object)
 
 | Field | Type | Required | Default | Notes |
 |---|---|---|---|---|
-| `name` | string | yes | — | `^[a-z0-9]([-a-z0-9_.]*[a-z0-9])?$`, unique; `409 name_taken` otherwise |
+| `name` | string | yes | — | `^[a-z0-9]([-a-z0-9_.]*[a-z0-9])?$`, at most 253 characters, unique; `409 name_taken` otherwise |
 | `description` | string | no | empty | at most 1024 bytes |
-| `cron` | string | yes | — | five fields (`minute hour day-of-month month day-of-week`), or `@hourly`, `@daily`, `@weekly`, `@monthly`, `@yearly`. `@every` and a `CRON_TZ=` prefix are refused |
-| `timezone` | string | no | `UTC` | an IANA name such as `Europe/Berlin`; the cron is read in it, across daylight saving |
+| `cron` | string | yes | — | five fields (`minute hour day-of-month month day-of-week`), or `@hourly`, `@daily`, `@weekly`, `@monthly`, `@yearly`. `@every`, a `CRON_TZ=` or `TZ=` prefix, and an expression that never fires are refused |
+| `timezone` | string | no | `UTC` | an IANA name such as `Europe/Berlin` (not `Local`); the cron is read in it, across daylight saving |
 | `enabled` | boolean | no | `true` | |
 | `concurrency_policy` | string | no | `Forbid` | `Allow`, `Forbid` (skip a fire while an earlier run is live) or `Replace` (cancel the earlier live runs) |
-| `starting_deadline_seconds` | integer | no | none | a fire later than this after its slot — after an outage — is dropped as `missed` |
+| `starting_deadline_seconds` | integer | no | none | positive; a fire later than this after its slot — after an outage — is dropped as `missed` |
 | `run` | object | yes | — | the template: the fields of [`POST /api/v1/runs`](#post-apiv1runs) except `async` and `wait_seconds` |
 
 The template is checked by the same rules as `POST /api/v1/runs` when the
 schedule is saved. A refusal names the field with a `run.` prefix, for example
-`run.role` for a role that does not exist.
+`run.role` for a role that does not exist. A template whose role the caller's
+[role limit](#role-limits) does not reach is `403 forbidden`, `field: "role"`.
+The schedule records the limit of whoever saved it, and its fires are admitted
+under that limit.
 
 Missed slots are not replayed: after an outage a schedule fires once, and then
 on its next slot.
@@ -524,7 +599,8 @@ replicas and Alertmanager's HA peers. See
 
 Managing a receiver needs `admin`, because creating or rotating one mints a
 credential that starts runs. Reading needs `runs:read`, and a read never shows
-the credential. A `run-mcp` token is refused with `403 forbidden`.
+the credential. A `run-mcp` token is refused with `403 forbidden` on every
+endpoint that changes a receiver or its suppressions.
 
 ### `POST /api/v1/alert-receivers`
 
@@ -534,7 +610,7 @@ returned this once, with `Cache-Control: no-store`; only its digest is stored.
 
 | Field | Type | Required | Default | Notes |
 |---|---|---|---|---|
-| `name` | string | yes | — | `^[a-z0-9]([-a-z0-9_.]*[a-z0-9])?$`, unique; `409 name_taken` otherwise |
+| `name` | string | yes | — | `^[a-z0-9]([-a-z0-9_.]*[a-z0-9])?$`, at most 253 characters, unique; `409 name_taken` otherwise |
 | `description` | string | no | empty | at most 1024 bytes |
 | `enabled` | boolean | no | `true` | a disabled receiver answers deliveries `404` |
 | `throttle_seconds` | integer | no | `3600` | 0 to 604800 (a week). `0` suppresses nothing |
@@ -544,9 +620,11 @@ returned this once, with `Cache-Control: no-store`; only its digest is stored.
 The template is checked by the same rules as `POST /api/v1/runs` when the
 receiver is saved; a refusal names the field with a `run.` prefix.
 
-`chat_reply` is checked when it is set or changed: the platform's integration
-must be enabled and its bot running, and the channel must exist with the bot as
-a member. A refusal is `422` naming `chat_reply.platform` or
+`chat_reply` is checked when it is set or changed: the platform is
+`mattermost` or `slack` (Telegram is not offered), the channel ID is 1 to 64
+characters with no whitespace or slash, the platform's integration must be
+enabled and its bot running, and the channel must exist with the bot as a
+member. A refusal is `422` naming `chat_reply.platform` or
 `chat_reply.channel_id`. The channel's name is read from the platform and
 returned as `chat_reply.channel_name`.
 
@@ -579,8 +657,9 @@ Scope: `runs:read`. Returns an [alert receiver object](#the-alert-receiver-objec
 
 Scope: `admin`. The fields of the create body, all optional; `run`, when
 present, replaces the whole template. `chat_reply` absent leaves the channel
-as it is, `null` clears it, and an object sets it; an unchanged channel is not
-checked against the platform again. A new `throttle_seconds` applies to the
+as it is, `null` clears it, and an object sets it (anything else is `400`,
+`field: "chat_reply"`); an unchanged channel is not checked against the
+platform again. A new `throttle_seconds` applies to the
 alerts claimed after it; live suppressions keep the window they were claimed
 with. Returns `200` and the receiver.
 
@@ -598,7 +677,8 @@ receiver with the new `token`, once. The old credential stops working at once.
 ### `GET /api/v1/alert-receivers/{id}/deliveries`
 
 Scope: `runs:read`. The notifications received in the last 14 days, newest
-first. `limit` (default 50, at most 200) and `before` (a delivery id) page it.
+first. `limit` (default 50, at most 200; a larger value is read as 50) and
+`before` (a delivery id) page it.
 
 ```json
 {"deliveries": [{
@@ -652,7 +732,7 @@ annotation at most 64 KiB.
 | `400 invalid_request` | the body is not a version 4 payload, or is over a bound |
 | `401 unauthenticated` | no credential, a wrong one, or an unknown receiver: the two are one answer |
 | `404 not_found` | the credential is right and the receiver is disabled |
-| `503 unavailable` | the store failed; Alertmanager retries, and a retry of a notification whose first attempt committed is throttled |
+| `503 unavailable` | the store failed, with `Retry-After: 5`; Alertmanager retries, and a retry of a notification whose first attempt committed is throttled |
 
 A notification admission refuses is a `200`: retrying a configuration problem
 changes nothing. The run's prompt is the template's prompt, then a `## Alerts`
@@ -691,8 +771,8 @@ waiting run.
 
 ### `GET /api/v1/locks`
 
-Scope: `runs:read`. Every live lock, oldest first. `?run_id=` lists the locks
-of one run.
+Scope: `runs:read`. Every live lock, in `seq` order (oldest first). `?run_id=`
+lists the locks of one run.
 
 ```json
 {"locks": [ /* lock objects */ ]}
@@ -722,7 +802,8 @@ release is audited as `lock.force_unset`.
 
 ### `GET /api/v1/deferred-runs`
 
-Scope: `runs:read`. Newest first, up to `limit` (default 100, at most 200).
+Scope: `runs:read`. Newest first, up to `limit` (default 100, at most 200; a
+larger value is read as 100). Not paged.
 Filters: `state` (`waiting`, `submitted`, `expired`, `cancelled`),
 `parent_run_id` (the runs a run deferred), `run_id` (the row a run was started
 from).
@@ -767,12 +848,18 @@ only the rows its own run created; any other is `403 forbidden`.
 | `PUT /api/v1/roles/{name}` | `admin` | `200` and the role object |
 | `DELETE /api/v1/roles/{name}` | `admin` | `204` |
 
-A role object is `{"name", "spec", "created_by", "updated_at"}`. `spec` is an
-arbitrary JSON object; its fields are listed in the [role spec
+A role object is `{"name", "spec", "created_by", "updated_at"}`. `spec` is a
+JSON object, stored as sent; its fields are listed in the [role spec
 reference](role-spec.md).
 
-`PUT` replaces the whole spec. There are no merge semantics. A body that is
-not a JSON object is refused with `422`.
+`PUT` replaces the whole spec. There are no merge semantics. The body is the
+spec itself. The name is `^[a-z0-9]([-a-z0-9_.]*[a-z0-9])?$`, at most 253
+characters. A body that is not a JSON object is refused with `422`, and so is a
+spec that breaks a rule checked on save — its plugins and marketplaces,
+`description` and `systemPrompt` length, `environments` names, `configFiles`
+keys, `secretEnv` secrets that are not stored, a `modelCredential` without an
+`agent`, that does not exist or that is not for that agent. The refusal names the spec field, in
+the spec's own `camelCase`.
 
 `DELETE` is a soft delete. Runs already admitted under the role keep naming
 it.
@@ -815,13 +902,14 @@ to the forge for this; it honours `HTTPS_PROXY`, and with the chart's
 
 ### `GET /api/v1/clusters`
 
-Scope: `runs:read`.
+Scope: `runs:read`. Returns `{"clusters": [ ... ]}`.
 
 Each entry carries `cluster_id`, `name`, `labels`, `status`,
 `agent_namespace`, `controller_version`, `runtime_kind`, `k8s_version`,
 `docker_version`, `runtimes`, `capacity_slots`, `free_slots`, `active_runs`,
 `quota_exhausted`, `environments`, `registered_at`, `last_heartbeat_at` and
-`revoked_reason`.
+`revoked_reason`. `labels`, `runtimes`, `last_heartbeat_at` and
+`revoked_reason` are left out when empty.
 
 `environments` is what the cluster last reported it can mount — see
 [`environments`](role-spec.md#environments) in a role — and is always an array,
@@ -846,22 +934,25 @@ Scope: `admin`. Mints the credential a controller registers with.
 | Field | Type | Required | Default |
 |---|---|---|---|
 | `name` | string | yes | — |
-| `ttl_seconds` | integer | no | 86400 (24 hours) |
-| `max_uses` | integer | no | unlimited |
+| `ttl_seconds` | integer | no | 86400 (24 hours); `0` or less is the default |
+| `max_uses` | integer | no | `1`; `0` or less is the default |
 
-Returns `201` with `token_id`, `name`, `token`, `expires_at` and `max_uses`.
+Returns `201` with `token_id`, `name`, `token`, `expires_at` and `max_uses`,
+and `Cache-Control: no-store`.
 
 `token` is returned once. Only its digest is stored; this API cannot show it
 again.
 
 ### `GET /api/v1/clusters/bootstrap-tokens`
 
-Scope: `admin`. Returns `token_id`, `name`, `expires_at`, `max_uses`, `uses`,
-`created_by`, `created_at` and `revoked_at` per token. Never the token itself.
+Scope: `admin`. Returns `{"bootstrap_tokens": [ ... ]}`, with `token_id`,
+`name`, `expires_at`, `max_uses`, `uses`, `created_by`, `created_at` and
+`revoked_at` per token. Never the token itself.
 
 ### `POST /api/v1/clusters/{id}/revoke`
 
-Scope: `admin`. Body: `{"reason": "..."}` — optional. Returns `204`.
+Scope: `admin`. Body: `{"reason": "..."}` — optional. Returns `204`. The
+revocation is audited as `cluster.revoked`.
 
 The cluster's runs are left alone.
 
@@ -957,6 +1048,10 @@ required. `0` keeps per-run tokens forever; any other value must be between
 `422 invalid_request`. Returns the object `GET` returns. Every save appends a
 `token_retention.saved` audit record.
 
+---
+
+## Run limits
+
 ### `GET /api/v1/run-limits`
 
 Scope: `runs:read` — the forms that build a run need the limit.
@@ -987,6 +1082,10 @@ not affected. Returns the object `GET` returns. Every save appends a
 `run_limits.saved` audit record. This is the only place the limit is set — there
 is no environment variable or Helm value for it.
 
+---
+
+## Analytics settings
+
 ### `GET /api/v1/analytics-settings`
 
 Scope: `runs:read`. How long the [per-role numbers](#get-apiv1statsroles) are
@@ -997,18 +1096,22 @@ kept and how much disk they may take.
 ```
 
 - `retention_seconds` counts from the run's creation. `0` keeps the numbers
-  forever. Data is removed a whole week at a time, so it may stay up to seven
-  days longer.
+  forever. `15552000` (180 days) until first saved. Data is removed a whole
+  week at a time, so it may stay up to seven days longer.
 - `max_bytes` is the size limit. Past it, the oldest weeks are removed early;
-  the newest week always stays. `0` is no limit.
+  the newest week always stays. `0` is no limit. `21474836480` (20 GiB) until
+  first saved.
+- `source` is `default` (never saved) or `database`.
 - `updated_by` and `updated_at` are present once the settings were saved.
 
 ### `PUT /api/v1/analytics-settings`
 
-Scope: `admin`. Body: both `retention_seconds` and `max_bytes`. The retention
-is `0` or from `604800` (seven days) to `315360000` (ten years); the size is `0`
-or at least `1073741824` (1 GiB). Anything else is `422 invalid_request`. A save
-appends an `analytics_settings.saved` audit record.
+Scope: `admin`. Body: both `retention_seconds` and `max_bytes`; a missing one
+is `422` naming it. The retention is `0` or from `604800` (seven days) to
+`315360000` (ten years); the size is `0` or from `1073741824` (1 GiB) to
+`109951162777600` (100 TiB). Anything else is `422 invalid_request`. Returns
+the object `GET` returns. A save appends an `analytics_settings.saved` audit
+record.
 
 ---
 
@@ -1062,8 +1165,25 @@ Scope: `runs:read`. Counts runs per cluster and status.
 
 Scope: `runs:read`. Finished runs per role and agent: `runs`, `counts` by status,
 `attempts`, `cost_usd`, the four token counts, `turns`, and the `p50` and `p95` of
-`duration_seconds`. `since` works as above. `role` is `null` for runs started
-without one.
+`duration_seconds`. `since` works as above, against the run's creation. `role`
+is `null` for runs started without one. Entries come most expensive first.
+
+```json
+{
+  "since": null,
+  "roles": [
+    {
+      "role": "reviewer", "agent": "claude-code",
+      "runs": 42, "counts": {"Succeeded": 39, "Failed": 3}, "attempts": 44,
+      "cost_usd": "18.400000",
+      "input_tokens": 5100000, "output_tokens": 410000,
+      "cache_read_tokens": 9800000, "cache_write_tokens": 760000,
+      "turns": 1310,
+      "duration_seconds": {"p50": 380.0, "p95": 1420.5}
+    }
+  ]
+}
+```
 
 Runs already deleted by retention are still counted. A run deleted by hand is
 not. A finished run appears within about a minute.
@@ -1091,14 +1211,17 @@ Scope: `runs:read`. How many runs used each model key, and what they cost.
 ```
 
 Runs accepted with no key are grouped under `credential: null`. A key that was
-deleted still has its row while its runs exist.
+deleted still has its row while its runs exist. This count is not narrowed by a
+token's [role limit](#role-limits).
 
 ## Secrets
 
 ### `GET /api/v1/secrets`
 
-Scope: `admin`. Returns `name`, `kind`, `ref`, `updated_at` and `rotated_at`
-per secret.
+Scope: `admin`. Returns `{"secrets": [ ... ]}`, with `name`, `kind`, `ref`,
+`updated_at` and `rotated_at` per secret, and `endpoint` — the model gateway
+stored with a model key, see `base_url` [below](#put-apiv1model-credential) —
+when there is one.
 
 Values and ciphertexts are never returned.
 
@@ -1167,7 +1290,8 @@ A Claude subscription token becomes a key for `claude-code` only.
 ### `PUT /api/v1/model-credentials/{name}`
 
 Scope: `admin`. Creates a key or changes it. The name is 1 to 63 lowercase
-letters, digits and dashes.
+letters, digits and dashes, starting and ending with a letter or digit. The
+value is stored as the managed secret `model-credential-<name>`.
 
 | Field | Type | Meaning |
 |---|---|---|
@@ -1178,12 +1302,15 @@ letters, digits and dashes.
 | `ref` | string | a pointer into an external manager |
 | `base_url` | string | optional gateway root, with the same rules as below |
 
-- To create a key, send `value` or `ref`.
+- To create a key, send `value` or `ref`, not both.
 - To change only `agents` and `description` of an existing key, leave out
-  `value`, `ref` and `base_url`. The key and its gateway stay as they are.
-- An `oauth_token` may list `claude-code` only.
-- Taking an agent off a key is refused with `409` while the key is that
-  agent's default or a role of that agent uses it.
+  `value`, `ref` and `base_url`. The key and its gateway stay as they are; a
+  `base_url` without a key is refused with `422`.
+- A `value` whose shape contradicts `type` is refused with `422`, and
+  `base_url` follows the rules of [`PUT /api/v1/model-credential`](#put-apiv1model-credential).
+- An `oauth_token` may list `claude-code` only, and takes no `base_url`.
+- Taking an agent off a key is refused with `409 credential_in_use` while the
+  key is that agent's default or a role of that agent uses it.
 
 Returns `200` with the key, as in the list.
 
@@ -1198,17 +1325,19 @@ it. The body says what holds it:
 ```json
 {
   "error": {"code": "credential_in_use", "message": "model credential \"team-a\" is in use: roles use it: reviewer"},
-  "roles": ["reviewer"],
-  "default_for": [],
-  "runs": 0
+  "roles": ["reviewer"]
 }
 ```
+
+`roles`, `default_for` and `runs` (the count of unfinished runs) are each left
+out when empty or zero.
 
 ### `PUT /api/v1/model-credential-defaults/{agent}`
 
 Scope: `admin`. Body `{"credential": "<name>"}`. Makes the key the default for
-the agent. Returns `204`. A key that does not list the agent is refused with
-`422`.
+the agent. Returns `204`. An unknown agent (`field: "agent"`), an unknown key
+(`field: "credential"`) and a key that does not list the agent (`field:
+"agent"`) are refused with `422`.
 
 ### `DELETE /api/v1/model-credential-defaults/{agent}`
 
@@ -1327,14 +1456,16 @@ Scope: `admin`. The configuration in force, without its tokens.
 | `repo` | string | the repository runs are pointed at; empty runs without one |
 | `base_branch` | string | |
 | `max_post_runes` | integer | the server's post length limit |
-| `max_thread_bytes` | integer | how much of a thread is quoted into a prompt |
+| `max_thread_bytes` | integer | how much of a thread is quoted into a prompt; `0` is the default, 65536 |
 | `thread_window_minutes` | integer | how long a thread keeps listening without a mention while one person talks to the bot; `0` is never |
 | `allowed_chats` | string array | the chats the bot answers in; empty is any channel. Never null |
 | `bot_token_configured` | boolean | whether the bot's token is stored |
 | `webhook_token_configured` | boolean | whether at least one webhook token is stored |
+| `app_token_configured` | boolean | always `false` here; see Slack below |
 | `webhook_path` | string | `/api/v1/integrations/mattermost/webhook`, the callback path to give Mattermost |
 | `bot_token_secret` | string | the managed secret holding the bot's token: `mattermost-bot-token` |
 | `webhook_token_secret` | string | the managed secret holding the webhook tokens: `mattermost-webhook-token` |
+| `app_token_secret` | string | always empty here; see Slack below |
 | `updated_by` | string | absent when nothing was saved |
 | `updated_at` | timestamp | absent when nothing was saved |
 
@@ -1355,11 +1486,13 @@ two write-only ones:
 
 Defaults: `transport` `websocket`, `role` `classificator`, `max_post_runes`
 `16383`, `thread_window_minutes` `240` (absent is the default; `0` is a value).
+`allowed_chats` absent keeps the stored list; a list sent is trimmed and
+deduplicated, and holds at most 256 entries of 1 to 64 characters each.
 `url` must be an `http` or `https` address, `base_branch` needs `repo`,
-`max_post_runes` is between 1000 and 65535, and `thread_window_minutes` between
-0 and 10080. The `reply_policy` and `run_url`
-fields earlier versions took are gone; a body that still carries them is
-accepted and they are ignored. A switched-off configuration is
+`max_post_runes` is between 1000 and 65535, `max_thread_bytes` is not negative,
+and `thread_window_minutes` is between 0 and 10080. The `reply_policy` and
+`run_url` fields earlier versions took are gone; a body that still carries them
+is accepted and they are ignored. A switched-off configuration is
 held to those shape rules only, so it may be saved half finished. An enabled one
 also needs `url`, `role` and a bot token, stored or sent, and a `webhook` or
 `both` transport needs at least one webhook token. A refusal is `422` naming the
@@ -1382,7 +1515,7 @@ the Mattermost endpoints above, and these differences:
   `webhook_path`, `webhook_token_secret` and `webhook_token_configured` are
   empty, and a `PUT` with `webhook_tokens` is refused.
 - `url` is optional; empty is `https://slack.com/api`.
-- The `GET` adds `app_token_configured` and `app_token_secret`
+- The `GET` fills in `app_token_configured` and `app_token_secret`
   (`slack-app-token`); `bot_token_secret` is `slack-bot-token`. The `PUT` takes
   a write-only `app_token`, the app-level token (`xapp-`), which an enabled
   configuration needs beside the bot token (`xoxb-`).
@@ -1453,10 +1586,11 @@ Scope: `admin`.
 | `ttl_seconds` | integer | no | omitted or zero means no expiry |
 | `allowed_roles` | array of string, or null | no | the [role limit](#role-limits); omitted or `null` means every role |
 
-Returns `201` with `token_id`, `name`, `token`, `scopes`, `allowed_roles` and
-`expires_at`.
+Issues a `service` token. Returns `201` with `token_id`, `name`, `token`,
+`scopes`, `allowed_roles` and `expires_at`, and `Cache-Control: no-store`.
 
-`token` is returned once.
+`token` is returned once. A missing `name` or an empty `scopes` is `422`
+naming the field.
 
 `allowed_roles` is refused with `422 invalid_request` and `field`
 `allowed_roles` when it is empty, when it names a role that does not exist, or
@@ -1465,10 +1599,11 @@ in name order. A role deleted later stays in the limit.
 
 ### `GET /api/v1/tokens`
 
-Scope: `admin`. Returns `token_id`, `name`, `kind`, `scopes`, `subject`,
-`run_id`, `allowed_roles`, `expires_at`, `created_at` and `revoked_at` per
-token, newest first. `allowed_roles` is `null` for a token without a role
-limit, and for every `run-mcp` token, whose limit is its run's.
+Scope: `admin`. Returns `{"tokens": [ ... ]}`, with `token_id`, `name`,
+`kind`, `scopes`, `subject`, `run_id`, `allowed_roles`, `expires_at`,
+`created_at` and `revoked_at` per token, newest first. `allowed_roles` is
+`null` for a token without a role limit, and for every `run-mcp` token, whose
+limit is its run's.
 
 | Query | Notes |
 |---|---|
@@ -1523,14 +1658,14 @@ caller.
 
 ## Health endpoints
 
-Served on the health port, outside `/api/v1`, and requiring no token.
+Served on the health port (`HALIPHRON_METRICS_ADDR`, `:9090` by default),
+outside `/api/v1`, and requiring no token.
 
 | Endpoint | Meaning |
 |---|---|
-| `GET /healthz` | the process is alive; does not touch the database |
-| `GET /readyz` | the process is ready to serve |
-| `GET /version` | the build |
-
+| `GET /healthz` | the process is alive; does not touch the database. `200 ok` |
+| `GET /readyz` | `200 ready` when the database answers a ping within 2 seconds, `503` otherwise |
+| `GET /version` | the build's version, as plain text |
 | `GET /metrics` | Prometheus metrics, below |
 
 ### Prometheus metrics
@@ -1558,6 +1693,7 @@ with `max without(instance, pod)`, never `sum`. A scrape result is cached for
 | `haliphron_alert_receivers` | gauge | `enabled` | Alert receivers, by whether they are enabled |
 | `haliphron_alert_suppressions` | gauge | | Alerts suppressed now, across every receiver |
 | `haliphron_alert_deliveries_24h` | gauge | `receiver`, `outcome` | Alertmanager notifications received in the last 24 hours |
+| `haliphron_chat_alert_threads_24h` | gauge | `platform`, `outcome` | Alert runs of the last 24 hours that owe a reply in a team-chat channel: `found` (the alert's post was found), `not_found` (the answer went out as a new post) or `searching` |
 | `haliphron_agent_attempts_total` | counter | `role`, `agent`, `model`, `cluster`, `status` | Ended run attempts. `status` is how the attempt ended; `Lost` never reported an end |
 | `haliphron_agent_tokens_total` | counter | `role`, `agent`, `model`, `cluster`, `type` | Tokens: `input`, `output`, `cache_read`, `cache_write` |
 | `haliphron_agent_cost_usd_total` | counter | `role`, `agent`, `model`, `cluster` | Cost as the agent reported it. codex reports none |

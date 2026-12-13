@@ -105,9 +105,13 @@ between.
 Where they are enforced differs by mode, and this is a real operational
 difference rather than an implementation detail. In relay mode the backend
 runs a reaper that walks the volume by prefix age. In object-store mode the
-chart renders ILM or S3 lifecycle rules from the same values and the bucket
-enforces them — which means changing retention needs the lifecycle rules
-re-applied, not just a value changed.
+design is for the bucket to enforce them, through ILM or S3 lifecycle rules
+rendered from the same values — but the chart renders no such rules today, and
+the reaper does nothing outside relay mode (`ReapArtifacts` in
+`backend/app/retention.go`). Until it does, the three ages are not applied to
+a bucket at all: its objects go when their run is deleted — by an operator or
+by run retention — or by lifecycle rules the operator puts on the bucket
+themselves.
 
 ## Choosing
 

@@ -35,7 +35,7 @@ The only credential you have to produce is the one only you know:
 helm install haliphron deploy/charts/haliphron \
   --namespace haliphron --create-namespace \
   --set database.dsn='postgres://haliphron:...@postgres:5432/haliphron?sslmode=require' \
-  --set agent.image=ghcr.io/automagicops/haliphron-agent@sha256:... \
+  --set agent.image=javdet/haliphron-agent@sha256:... \
   --set ingress.api.enabled=true --set ingress.api.host=haliphron.example.com \
   --set ingress.cluster.enabled=true --set ingress.cluster.host=clusters.haliphron.example.com
 ```
@@ -67,18 +67,20 @@ helm install haliphron deploy/charts/haliphron \
   --namespace haliphron \
   --set database.existingSecret=haliphron-database \
   --set encryption.existingSecret=haliphron-kek \
-  --set agent.image=ghcr.io/automagicops/haliphron-agent@sha256:... \
+  --set agent.image=javdet/haliphron-agent@sha256:... \
   --set ingress.api.enabled=true --set ingress.api.host=haliphron.example.com \
   --set ingress.cluster.enabled=true --set ingress.cluster.host=clusters.haliphron.example.com
 ```
 
-An `existingSecret` wins over the corresponding value, except for two pairs the
-chart refuses outright rather than resolve:
+An `existingSecret` wins over the corresponding value, except for these pairs,
+which the chart refuses outright rather than resolve:
 
 - `encryption.key` with `encryption.existingSecret`
 - `bootstrapToken.value` with `bootstrapToken.existingSecret`
+- a chat bot's token with that bot's `existingSecret`: `mattermost.token`,
+  `slack.botToken` or `slack.appToken`, `telegram.botToken`
 
-Both would write a credential that nothing reads.
+Each would write a credential that nothing reads.
 
 ## Watch it come up
 
@@ -139,7 +141,13 @@ each other's pods.
 
 Exactly one release must serve `cluster` or `all`. The lease and ack expiry
 scanners run wherever the Cluster API does; with none, leases never expire and
-a lost cluster's runs are never reassigned.
+a lost cluster's runs are never reassigned. So do the schedule and deferred-run
+loop, the retention reapers, run-note maintenance and the analytics loop: with
+no `cluster` or `all` release, schedules never fire and nothing is ever
+deleted.
+
+The chat bots (Mattermost, Slack, Telegram) and the Alertmanager endpoint run
+beside the public API, so they belong to the `api` release.
 
 ## Next
 

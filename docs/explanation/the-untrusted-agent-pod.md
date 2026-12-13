@@ -30,6 +30,10 @@ denies all ingress and permits egress only to DNS, to the controller's
 callback, and to explicitly allowed CIDRs — which exclude the cluster's own
 private ranges, and therefore the API server and every internal service.
 
+On a [Docker host](../contracts/docker-host.md) the same promises are kept by
+other means: a network of the agents' own, closed by iptables rules whose
+effect the controller checks before it takes work, and per-run secret files on tmpfs.
+
 **A namespace of its own**, with Pod Security admission at `restricted`, a
 ResourceQuota that bounds a burst of runs, and a LimitRange. Keeping the
 controller out of that namespace is not tidiness: the quota could refuse to
@@ -46,8 +50,14 @@ The pod needs a model key and, when it has a repository, a git token. Both
 arrive in a per-run Kubernetes Secret with an owner reference, so they are
 deleted with the run's objects.
 
-The git token lives about an hour. It is never written into `.git/config` — it
-goes through a credential helper instead — and it is never logged. A run with
+The git token is meant to live about an hour and open one repository, and the
+backend reaches it through a port shaped for exactly that — a minter given a
+repository and a lifetime. What is built today does not narrow anything: it
+hands the pod the token an operator stored, as wide and as long-lived as that
+token is. Until a GitHub App minter replaces it, the token's scope is the
+control, and it is the operator's to set. It is never written into
+`.git/config` — it goes through a credential helper instead — and it is never
+logged. A run with
 several repositories gets one token per host, and the helper answers only the
 hosts of the run's own repositories: a fetch from any other host gets no
 credential. Neither is
@@ -58,8 +68,15 @@ contact with someone debugging at two in the morning.
 
 Everything the pod uploads goes through a redactor first. The agent's own
 child process gets an environment that was **built** rather than inherited:
-the model key and the MCP headers, and nothing else. A process that inherits
-its parent's environment inherits whatever happened to be in it.
+the model key, the MCP headers, and the variables its role names — never the
+git token, the callback token or a presigned link, and never a role variable
+that would choose a credential, a provider or an endpoint. A process that
+inherits its parent's environment inherits whatever happened to be in it.
+
+A role may also give the agent prepared toolchains — `environments` — and
+those are mounted **read-only**, with their `bin` at the end of the agent's
+PATH and never on the PATH of the git commands the entrypoint runs itself. A
+run cannot change a toolchain the next run will use.
 
 ## Why artifact keys are refused rather than sanitised
 

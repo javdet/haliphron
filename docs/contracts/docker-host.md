@@ -55,8 +55,13 @@ contract's unchanged, it says so and does not restate the reasoning.
 | `crdVersions` | `["v1alpha1"]`: the spec shape this controller materialises |
 | `labels` | the operator's, plus `haliphron.io/insecure-network=true` when the network check is disabled (§6.4) |
 
-`k8sVersion` is not sent. Placement is unchanged: an explicit `cluster`, a
-role's `clusterSelector`, or the default cluster.
+`k8sVersion` is not sent. Every lease poll declares the features of
+`clusterv1.DockerHostFeatures`, which is `extraRepos` and `sessions`: not
+`environments` (§5.2). Placement is unchanged, and the same as for a cluster
+(`pickCluster` in `backend/store/runs.go`): an `Active` host whose quota is not
+exhausted, that runs the run's agent and reports every environment its role
+names, most free slots first. A role's `clusterSelector` is not applied to
+either, and `labels`, the host's included, are reported and not matched.
 
 ## 4. The state store
 
@@ -108,9 +113,11 @@ materials or the callback token.
 **Materialisation preflight**, before anything durable, with the contract's
 codes: `InvalidSpec` (empty or malformed image, unknown pull policy, an agent
 this host did not declare, no prompt, a prompt digest mismatch, an unparsable
-quantity, a secret or role key that cannot be a file name);
+quantity, a resource request above its limit, any `spec.runtime.environments`
+(§5.2), a secret or role key that cannot be a file name);
 `SpecFieldsPruned` (§4.1); `QuotaExhausted` (§8); `MaterializationFailed` (the
-network check failing, no callback URL, a store that cannot be written).
+network check failing, no callback URL, a capacity that cannot be measured, a
+store that cannot be written).
 
 ### 4.1 The pruning guard without a CRD
 
@@ -170,7 +177,7 @@ Kubernetes; they live as long as the attempt.
 | Setting | Value | Why |
 |---|---|---|
 | `User` | `1000:1000` | the image's `USER`; the caches moved into `$HOME` belong to it |
-| `ReadonlyRootfs` | true | the four mounts are the only writable paths |
+| `ReadonlyRootfs` | true | the four volumes — five with `…-repos` — are the only writable paths |
 | `CapDrop` | `ALL` | |
 | `SecurityOpt` | `no-new-privileges:true`; seccomp and AppArmor at the daemon's defaults | RuntimeDefault |
 | `Privileged`, devices, `PortBindings` | none | no ingress at all |
@@ -379,8 +386,10 @@ cancellation that races a deliberate exit (code ≤ 128) loses to it.
   name; deadlines resume from persisted timestamps.
 - **Daemon restart or reboot:** containers are dead, classified
   `HostRestarted`, infra, retried within the epoch. The secret files are
-  rewritten before the next attempt. The git token lives an hour, so a retry
-  after a long outage may fail at clone with exit 20 — as on Kubernetes.
+  rewritten before the next attempt. A git token that expires — the stored
+  one, if it was created with an expiry, or the hour-long token the minter is
+  meant to issue — can make a retry after a long outage fail at clone with
+  exit 20, as on Kubernetes.
 
 ## 8. Capacity and disk
 

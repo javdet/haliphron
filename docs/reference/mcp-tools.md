@@ -75,7 +75,8 @@ Every tool returns the same envelope:
 ```
 
 `structuredContent` is the answer. The text block beside it is the same thing
-rendered for a model to read.
+rendered for a model to read. A refusal has only the text block, and
+`isError` set to `true`; `isError` is left out otherwise.
 
 ## Role limits
 
@@ -98,20 +99,33 @@ Scope: `runs:write`.
 | Argument | Type | Required | Default | Notes |
 |---|---|---|---|---|
 | `prompt` | string | yes | — | what the agent should do |
-| `agent` | string | no | installation default | `claude-code`, `codex` or `opencode` |
-| `model` | string | no | installation default | |
+| `agent` | string | no | the role's, then installation default | `claude-code`, `codex` or `opencode` |
+| `model` | string | no | the role's, then installation default | |
 | `role` | string | no | none | a configured role: its tools, model and files |
 | `repo` | string | no | none | clone URL; omit for a run without a repository |
-| `base_branch` | string | no | repository default | |
+| `base_branch` | string | no | `main` | |
 | `repos` | array | no | none | several repositories instead of `repo` and `base_branch`: objects `{url, base_branch?, name?, depth?}`, the first the working directory, the others cloned under `/repos/<name>`. Same rules and limit as [`repos` on `POST /runs`](rest-api.md#post-apiv1runs) |
 | `timeout_seconds` | integer | no | installation default | 60 to 86400 |
 | `max_cost_usd` | string | no | none | ceiling for this run, as a decimal |
 | `async` | boolean | no | `true` | `false` waits for the run to finish |
-| `wait_seconds` | integer | no | — | how long to wait when `async` is false |
+| `wait_seconds` | integer | no | 300 | how long to wait when `async` is false |
 | `session` | boolean or object | no | the role's | for a role that keeps a [session](#sessions): `false` for a one-shot run, or `{idle_timeout_seconds, max_lifetime_seconds, max_turns}`, each at most the role's |
 
+Three more arguments are accepted, though the input schema does not list them:
+
+| Argument | Type | Default | Notes |
+|---|---|---|---|
+| `target_branch` | string | derived from the run ID | the branch the run pushes to; refused on a run without a repository |
+| `priority` | integer | `0` | -1000 to 1000 |
+| `idempotency_key` | string | none | a retry with the same key and the same arguments answers with the first run instead of admitting a second; the same key with other arguments is refused |
+
+There is no `create_pr` or `max_turns` argument: a run started here gets their
+defaults, as [`POST /runs`](rest-api.md#post-apiv1runs) does when they are
+left out.
+
 Returns a run object, the same shape the [REST API](rest-api.md#the-run-object)
-returns.
+returns. A token without `runs:write` is refused with `this token cannot start
+runs`.
 
 ## `get_run_result`
 
@@ -123,6 +137,10 @@ Scope: `runs:read`.
 |---|---|---|---|
 | `run_id` | string | yes | |
 | `wait_seconds` | integer | no | wait this long for the run to finish before answering |
+
+A per-run token reaches only its own run and the runs it started; any other
+is refused with `this token does not reach that run`. Any other token needs
+`runs:read`.
 
 The text names the run's pull request, and for a run with several repositories
 the pull request of every repository that has one. A deferred run started with
@@ -140,7 +158,9 @@ Scope: `runs:write`.
 | `reason` | string | no |
 
 Delivery is asynchronous: the instruction reaches the cluster on its next
-heartbeat.
+heartbeat. A run still `Queued` is cancelled at once, as over
+[REST](rest-api.md#post-apiv1runsidcancel). A per-run token reaches the same
+runs as with `get_run_result`.
 
 ## `list_runs`
 
@@ -152,7 +172,9 @@ Scope: `runs:read`.
 |---|---|---|---|---|
 | `status` | array of string | no | all | |
 | `role` | string | no | all | |
-| `limit` | integer | no | — | 1 to 200 |
+| `limit` | integer | no | 50 | 1 to 200 |
+
+A per-run token lists only the runs its own run started.
 
 ## `list_roles`
 
@@ -188,6 +210,10 @@ Scope: `runs:read`.
 
 **Not offered to a per-run token.** `tools/list` omits this tool when the
 caller is an agent inside a pod. It exists for an operator without a UI.
+
+The structured content is `{"clusters": [ ... ]}`, each with `cluster_id`,
+`name`, `status`, `capacity_slots`, `free_slots`, `environments` (`[]` for
+none), `quota_exhausted` and `last_heartbeat_at`.
 
 ## Role configuration
 
@@ -319,7 +345,7 @@ Creates a schedule, or replaces the one with this name whole.
 
 | Argument | Type | Required | Default | Notes |
 |---|---|---|---|---|
-| `name` | string | yes | — | lower-case letters, digits, `-`, `_` and `.`, starting and ending with a letter or digit |
+| `name` | string | yes | — | lower-case letters, digits, `-`, `_` and `.`, starting and ending with a letter or digit; at most 253 characters |
 | `description` | string | no | empty | at most 1024 bytes |
 | `cron` | string | yes | — | five fields, or `@hourly`, `@daily`, `@weekly`, `@monthly`, `@yearly` |
 | `timezone` | string | no | `UTC` | an IANA name such as `Europe/Berlin` |
@@ -377,7 +403,8 @@ because of one. Each agent decides whether a lock concerns its own work. See
 
 `set_lock`, `unset_lock` and `schedule_agent` need a per-run token: the holder
 of a lock is the run whose token set it, never something named in the
-arguments. `list_locks` is also offered to an operator's token with
+arguments. `schedule_agent` also needs `runs:write`, which a per-run token
+carries. `list_locks` is also offered to an operator's token with
 `runs:read`.
 
 ### The protocol
@@ -468,16 +495,17 @@ locks is held, at a time, or both. The calling run should then finish.
 | `wait_for_locks` | array of string | no | — | `lock_id` values. Names are not accepted: they are not unique across runs |
 | `not_before` | string | no | — | RFC 3339 |
 | `give_up_after_seconds` | integer | no | 86400 | 60 to 604800 |
-| `model` | string | no | the parent's default | |
-| `timeout_seconds` | integer | no | the default | 60 to 86400 |
+| `model` | string | no | the role's, then installation default | |
+| `timeout_seconds` | integer | no | installation default | 60 to 86400 |
 
-At least one of `wait_for_locks` and `not_before` is required. The new run is
-a child of the calling run. It inherits the role, the repository and the cost
-ceiling, is one level deeper, and counts against the parent's limit of 10
-children. A run started from chat replies in the same thread when the
-continuation ends. The request is checked against admission when the tool is
-called, so a deleted role or a bad timeout is refused now, not when the run
-starts.
+At least one of `wait_for_locks` and `not_before` is required, and
+`not_before` must be earlier than the time the run gives up. The new run is a
+child of the calling run. It inherits the role, the repositories and the cost
+ceiling, is one level deeper, and counts against the parent's limit of children
+(`HALIPHRON_MAX_RUN_CHILDREN`, 10 by default). A run started from chat replies
+in the same thread when the continuation ends. The request is checked against
+admission when the tool is called, so a deleted role or a bad timeout is
+refused now, not when the run starts.
 
 If every lock it names has already been released and there is no
 `not_before`, nothing is saved, and the answer tells the agent to carry on
@@ -719,9 +747,10 @@ again once the task has ended.
 
 ### `tasks/cancel`
 
-`cancel_run` with no reason, answered with the task, now `cancelled`. Needs
-`runs:write`. A task that has already ended, or a run that has ended while its
-report is still being collected, is error `-32602`.
+`cancel_run` with the reason `cancelled through tasks/cancel`, answered with
+the task, now `cancelled`. Needs `runs:write`. A task that has already ended,
+or a run that has ended while its report is still being collected, is error
+`-32602`.
 
 ### Errors
 
@@ -730,6 +759,7 @@ report is still being collected, is error `-32602`.
 | unknown task, malformed ID, or a run the token does not reach | `-32602` `Failed to retrieve task: Task not found` |
 | a refused admission for `run_agent` as a task: bad argument, missing scope, a depth or child limit | `-32602` with the same message the plain call would return as a tool error |
 | cancelling a task that has ended | `-32602` |
+| an `idempotency_key` whose first request is still being admitted | `-32600` |
 | an internal failure | `-32603` |
 
 A refused admission is a protocol error, not a tool error. The call can only
@@ -746,14 +776,16 @@ that does not exist.
 
 An agent pod holds a `run-mcp` token, scoped to the life of one run. A run it
 starts with `run_agent` is bound to the calling run as its parent, is one level
-deeper, and inherits the parent's `role` and `repo` when it names neither.
+deeper, and inherits the parent's `role`, `repo` and `max_cost_usd` when it
+does not name them. Over REST, only `role` and `repo` are inherited.
 
 A run started by a token limited to roles records that limit, and its own
 token is held to it: the agent can start, list and read only runs of those
 roles, and its children record the same limit. A run started without a limit
 gives its token none.
 
-The maximum depth is 8.
+The maximum depth is `HALIPHRON_MAX_RUN_DEPTH`: 8 by default, and 4 as the
+control-plane chart sets it (`agent.maxRunDepth`).
 
 Such a caller does not see `list_clusters`, any of the
 [role configuration](#role-configuration) tools or any of the

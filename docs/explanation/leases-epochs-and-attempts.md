@@ -79,8 +79,8 @@ Because the backend reassigns an unacknowledged lease on the grounds that the
 work cannot have started, the controller has to make sure that is true.
 
 So the Job waits for the acknowledgement — recorded as an annotation on the
-custom resource — and a run that never receives one is discarded rather than
-launched.
+custom resource, or as `acked_at` in the run's row on a Docker host — and a run
+that never receives one is discarded rather than launched.
 
 Without that rule, the one case that matters plays out badly: the
 acknowledgement is lost in flight, the backend concludes the work never

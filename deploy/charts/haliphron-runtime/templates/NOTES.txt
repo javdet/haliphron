@@ -18,7 +18,7 @@
 
    curl -s <control plane>/api/v1/clusters -H "Authorization: Bearer $ADMIN_TOKEN"
 
-   It should be Ready within one heartbeat interval.
+   Its status should be Active within one heartbeat interval.
 
 3. Nothing connects into this cluster. If the controller cannot reach the
    control plane, the runs it already took still finish and their statuses are

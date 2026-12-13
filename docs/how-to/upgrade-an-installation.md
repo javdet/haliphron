@@ -61,16 +61,30 @@ helm upgrade haliphron-runtime deploy/charts/haliphron-runtime \
 Registration is not repeated. The controller finds the identity Secret it
 wrote the first time and reuses the key pair.
 
+A Docker host is not a Helm release: its controller image is changed as
+[`deploy/dockerhost/README.md`](../../deploy/dockerhost/README.md) describes,
+and running agents are not touched by the restart.
+
 Agent Jobs already running are not touched by a controller restart. The
 controller rebuilds its view from the CRs, which is where everything that has
 to survive a restart lives.
 
 Upgrade the runtime chart before callers use a feature that needs the new
-controller. A run with several repositories (`repos`) is leased only to a
-controller that declares the `extraRepos` feature; until its cluster is
-upgraded, such a run waits in `Queued` rather than failing. A values file that
-pins `cluster.runtimes` keeps its list across upgrades, so add `opencode` to it
-by hand if the cluster should run opencode.
+controller. A controller declares what it carries out on every lease poll, and
+a run that needs a feature is leased only to a controller that declares it:
+
+- a run with several repositories (`repos`) needs `extraRepos` (0.7.2);
+- a run whose role names `environments` needs `environments` (0.7.3), and a
+  cluster that reported every one of them.
+
+Until its cluster is upgraded, such a run waits in `Queued` rather than
+failing. A Docker host never declares `environments`.
+
+Some changes are not fenced that way. A role's `resources.requests` (0.7.6)
+reach the pod only through a controller that knows the field; an older one
+drops it, and its runs are requested at their limits as before. A values file
+that pins `cluster.runtimes` keeps its list across upgrades, so add `opencode`
+to it by hand if the cluster should run opencode.
 
 ### Drain it first if you would rather not
 
@@ -89,16 +103,18 @@ so a chart upgrade moves the agent with it. To pin it instead:
 
 ```sh
 helm upgrade haliphron deploy/charts/haliphron -n haliphron --reuse-values \
-  --set agent.image=ghcr.io/automagicops/haliphron-agent@sha256:...
+  --set agent.image=javdet/haliphron-agent@sha256:...
 ```
 
 Pin by digest. Runs already admitted keep the image their spec was rendered
 with; the new digest applies to the next admission.
 
 A role's own `image` is not moved by any of this. An agent image older than
-the release that added `repos` ignores a run's extra repositories and works in
-the working repository only, so rebuild role images on the new base before
-those roles get runs with several repositories.
+the release that added `repos` (0.7.2) ignores a run's extra repositories and
+works in the working repository only, and one older than 0.7.3 neither checks
+nor puts on the agent's PATH the environments a role names. Rebuild role
+images on the new base before those roles use either. A role pinned to an
+image older than 0.7.4 also keeps dropping its `CLAUDE_CODE_*` variables.
 
 ## When the CRD schema changes
 
@@ -108,6 +124,44 @@ Nothing to do. The CRD ships in the chart's `templates/`, not `crds/`, so
 Leave `crd.conversionWebhook.enabled` off. It must stay off until the
 controller serves `/convert`; turning it on points the API server at a webhook
 that is not there, and every read of an `AgentRun` then fails.
+
+## Upgrading within 0.7
+
+The 0.7 releases add migrations `0016` to `0029`. They are applied at startup
+like any other, so a rollback past one of them needs the database restored
+(see [roll back](#roll-back)). Beyond the chart upgrades above, a few changes
+ask for a step of their own:
+
+- **Runtime chart, 0.7.3.** The controller now needs `get` on
+  `persistentvolumeclaims` for environments, and the chart's RBAC grants it.
+  An installation that manages the controller's RBAC itself
+  (`rbac.create: false`) has to add the rule.
+- **Runtime chart, 0.7.6.** The CRD gains
+  `spec.runtime.resources.requests`. Upgrade the runtime chart before roles
+  set `resources.requests`; see above.
+- **Model keys, 0.7.3.** Nothing to do: the single model key of an earlier
+  installation becomes the key named `default`, the default of every agent it
+  works with (a Claude subscription token: claude-code only), so no run's key
+  changes. Further keys, and a role's `modelCredential`, are optional; see
+  [use several model keys](provide-run-credentials.md#use-several-model-keys).
+- **Slack, 0.7.0 and 0.7.1.** Following a thread without a mention needs the
+  `message.channels`, `message.groups` and `message.mpim` events, and files
+  attached in chat need the `files:read` scope. Without them the bot keeps
+  answering mentions and names the files as not available.
+- **Slack, 0.7.4.** The prompt's `sender_email` needs the `users:read.email`
+  scope. Add it to the app's manifest and reinstall the app to the workspace;
+  until then `sender_email` is empty and nothing else changes. See [connect a
+  Slack bot](connect-a-slack-bot.md#create-the-slack-app).
+- **Mattermost, 0.7.4.** `sender` and a run's `created_by` are now the
+  account's username rather than the name the post displayed. The server's
+  **Show Full Name** and **Show Email Address** settings decide whether the
+  bot sees `sender_name` and `sender_email`.
+- **Tokens, 0.7.4.** Existing tokens keep reaching every role. Limiting one is
+  a deliberate step; see [manage installation
+  credentials](manage-installation-credentials.md#give-a-team-a-token-limited-to-its-roles).
+- **Telegram, 0.7.5.** New and off by default. Enabling it in the chart needs
+  `telegram.allowedChats`; see [connect a Telegram
+  bot](connect-a-telegram-bot.md).
 
 ## Roll back
 

@@ -25,10 +25,26 @@ Everything except `prompt` is optional. Unstated fields come from the role, or
 from the installation defaults. See the [REST API
 reference](../reference/rest-api.md#post-apiv1runs) for the full list.
 
+## Choose the role and the agent
+
+```sh
+-d '{"prompt":"...","repo":"...","role":"coder","agent":"opencode","model":"openai/gpt-5.5"}'
+```
+
+`role` names a [role](define-a-role.md), which supplies the tools, MCP
+servers, plugins, resources and model key. `agent` is `claude-code`, `codex` or
+`opencode`, and with `model` and `max_turns` it overrides the role; nothing
+else in the role can be overridden from a run. A run cannot choose its model
+key: it gets the role's, or the default key of its agent.
+
+A token limited to some roles must name one of them: a run without a `role`,
+or under any other role, is refused with `403`.
+
 ## Submit without a repository
 
-Omit `repo`. The run skips the git phases, carries no git token, and
-produces a result rather than a branch.
+Omit `repo`. The run skips the git phases and produces a result rather than a
+branch. It carries no git token, unless its role installs plugins from a
+marketplace; then it gets a token for that marketplace's host only.
 
 ```sh
 curl -sX POST https://haliphron.example.com/api/v1/runs \
@@ -86,7 +102,7 @@ For a short run, when a connection held open is cheaper than polling:
 ```
 
 You get `200` if it finished within the wait, and `202` with the run still in
-flight if it did not. A synchronous call holds a connection open for minutes;
+flight if it did not. Without `wait_seconds` the wait is 5 minutes. A synchronous call holds a connection open for minutes;
 most callers should poll instead.
 
 ## Poll for the outcome
@@ -153,8 +169,9 @@ curl -sX POST https://haliphron.example.com/api/v1/runs/$RUN_ID/cancel \
   -d '{"reason":"superseded"}'
 ```
 
-You get `202`. Delivery is asynchronous: the instruction reaches the cluster on
-its next heartbeat, within 10 seconds by default. A run that finishes first
+You get `202`. A run no cluster has taken yet is cancelled at once. Otherwise
+delivery is asynchronous: the instruction reaches the cluster on its next
+heartbeat, within 10 seconds by default. A run that finishes first
 finishes — cancellation does not override a successful exit.
 
 ## Start it again
@@ -167,3 +184,8 @@ curl -sX POST https://haliphron.example.com/api/v1/runs/$RUN_ID/retry \
 Use this after an `agent` or `config` failure, which the cluster does not
 retry on its own. `infra` and `git` failures are already retried in the
 cluster without being asked.
+
+A retry replays the run as it was admitted — the same prompt, spec and model
+key. If the fix was to the role's model, resources, MCP servers, tool policy
+or environments, or to the request itself, submit a new run instead. See
+[how to diagnose a failed run](diagnose-a-failed-run.md#retry-it).

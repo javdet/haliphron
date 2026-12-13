@@ -21,8 +21,8 @@ the transport differs.
 
 ## Configuring an installation
 
-- [Configuration](configuration.md) — every environment variable the backend
-  and the controller read, with its default.
+- [Configuration](configuration.md) — every environment variable the backend,
+  the controller and the Docker host controller read, with its default.
 - [Helm values](helm-values.md) — both charts, value by value.
 - [Role spec](role-spec.md) — the fields of a role, and how they combine with
   a request and with the installation's policy ceiling.
@@ -35,7 +35,7 @@ the transport differs.
 
 ## The wire contracts
 
-Not restated here. The four seams between the components are specified in
+Not restated here. The five seams between the components are specified in
 [`docs/contracts/`](../contracts/), and those documents are normative — tests
 parse them. See [why the contracts are
 normative](../explanation/why-the-contracts-are-normative.md).
@@ -46,3 +46,4 @@ normative](../explanation/why-the-contracts-are-normative.md).
 | `AgentRun` CRD — controller to Kubernetes | [agentrun-crd.md](../contracts/agentrun-crd.md) |
 | Agent runtime — controller to pod | [agent-runtime.md](../contracts/agent-runtime.md) |
 | State store — backend to PostgreSQL | [run-store.md](../contracts/run-store.md) |
+| Docker host runtime — controller to Docker and the host's network | [docker-host.md](../contracts/docker-host.md) |

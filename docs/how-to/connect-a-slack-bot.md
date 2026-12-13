@@ -240,5 +240,7 @@ exited with code 0, is on the run's page.
   **Socket Mode** in the app's settings.
 - **No log line at all for a mention**: the app is not in the channel, or the
   `app_mention` event is not subscribed.
-- **A refusal saying the role does not exist**: create the role, or seed it by
-  restarting the backend with the integration enabled.
+- **A refusal saying the role does not exist**: create the role. The
+  `classificator` is seeded only when no role of that name has ever existed,
+  so one you deleted is not seeded again by a restart; recreate it from
+  `backend/app/defaults/classificator.json`.

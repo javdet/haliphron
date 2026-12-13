@@ -1,10 +1,16 @@
 # How to define a role
 
-A role is a reusable agent configuration: a model, a tool policy, MCP servers,
-plugins, resource limits and a set of files. Define one when you find yourself sending
-the same settings with every run.
+A role is a reusable agent configuration: an agent and a model, a model key, a
+tool policy, MCP servers, plugins, environments, resource limits and a set of
+files. Define one when you find yourself sending the same settings with every
+run.
 
-You need a token carrying `admin`. Reading roles needs only `runs:read`.
+You need a token carrying `admin`. Reading roles needs only `runs:read`; a
+token limited to some roles sees only those.
+
+In the UI, roles are under **Roles**. The form covers the common fields, and
+**Edit as JSON** edits the whole document, including the fields the form does
+not show (`nodeSelector`, `tolerations`).
 
 ## Create one
 
@@ -22,7 +28,15 @@ curl -sX PUT https://haliphron.example.com/api/v1/roles/coder \
   }'
 ```
 
-The spec is **camelCase**, unlike the rest of the public API.
+The spec is **camelCase**, unlike the rest of the public API. The name in the
+URL is lower-case letters, digits, `-`, `_` and `.`, starting and ending with a
+letter or a digit; `Infra Coder` is refused with a 422.
+
+`agent` is `claude-code`, `codex` or `opencode`. Saving checks the plugins,
+the file names, the secret variables, the environment names, the model key and
+the lengths of `description` (1 KiB) and `systemPrompt` (32 KiB), and refuses a
+mistake with a 422 naming the field. It does not check the `resources`
+quantities: a malformed one is found when the first run is dispatched.
 
 Then name it on a run:
 
@@ -32,8 +46,11 @@ curl -sX POST https://haliphron.example.com/api/v1/runs \
   -d '{"prompt":"...","repo":"...","role":"coder"}'
 ```
 
-Anything the request states wins over the role. Anything neither states comes
-from the installation defaults.
+A request can override only the role's `agent`, `model` and `maxTurns`; the
+rest is the role's. Anything neither states comes from the installation
+defaults. A request that changes the agent of a role naming a
+[model key](#give-the-role-its-own-model-key) the new agent cannot use is
+refused with a 422.
 
 The full field list is in the [role spec
 reference](../reference/role-spec.md).
@@ -119,20 +136,37 @@ agent process.
 Two consequences to plan for. That one credential must reach both the run's
 repository and the marketplace — a per-repository token that opens only the
 former cannot fetch the marketplace ("repository not found" in the run's log).
-And the credential is offered **only to the run repository's own host**, so a
-private marketplace on a different forge cannot be fetched; put it on the same
-forge, or make it public.
+And the credential is offered **only to the hosts of the run's own
+repositories** — or, for a run with no repository, to the host of the role's
+first marketplace — so a private marketplace on another forge cannot be
+fetched; put it on the same forge, or make it public.
 
 A marketplace that cannot be fetched, or a plugin that will not install, does
 not fail the run. The run's log and the pod's stderr say why, the agent starts
 without those plugins, and its instructions name what is missing so that it can
 say so in its answer.
 
-Pin a version with `ref`:
+Pin a version with `ref`, a branch, a tag or a full commit SHA:
 
 ```sh
 -d '{"plugins": {"marketplaces": [
-      {"name": "playneta", "url": "playneta/claude-plugin", "ref": "v1.4.0"}]}}'
+      {"name": "playneta", "url": "playneta/claude-plugin",
+       "ref": "7c3f1a9e2b4d6f8a0c1e3b5d7f9a2c4e6b8d0f1a"}]}}'
+```
+
+A tag or a branch can be moved after the role is saved; a full SHA cannot, so
+every run installs exactly what you reviewed. An abbreviated SHA is not a pin.
+See [pinning a marketplace](../reference/role-spec.md#pinning-a-marketplace).
+
+### opencode runs
+
+opencode has no marketplaces: the pod copies each `enabled` plugin's skills,
+agents, commands and MCP servers to where opencode looks, without its hooks.
+opencode's own packages go in `plugins.opencode` (**Plugins → OpenCode
+packages** in the form):
+
+```sh
+-d '{"agent": "opencode", "plugins": {"opencode": ["opencode-wakatime@1.2.0"]}}'
 ```
 
 ### Letting a repository choose instead
@@ -141,7 +175,10 @@ By default a repository's own `.claude/settings.<role>.json` — its
 `extraKnownMarketplaces` and `enabledPlugins` — overrides the role's list, so a
 team can decide its own tooling without an admin editing the role. Falling back,
 in order: that file, then the role's list, then the repository's plain
-`.claude/settings.json`, then nothing.
+`.claude/settings.json`, then nothing. Those files are claude-code's format, so
+only a claude-code run reads them; a codex or opencode run takes its plugin
+list from the role alone. opencode itself also loads a repository's
+`opencode.json` and `.opencode/` while the role trusts the repository.
 
 A plugin is arbitrary code running beside the agent with its privileges, and a
 repository is untrusted input. For a role that runs against code you do not
@@ -196,16 +233,61 @@ The key must be one made for that agent (see [Use several model
 keys](provide-run-credentials.md#use-several-model-keys)). In the role form,
 the **Model key** list shows only those keys.
 
-## Pin a role to particular clusters
+## Give the agent prepared toolchains
 
 ```sh
--d '{"clusterSelector": {"region": "eu-central-1"}}'
+-d '{"environments": ["go-1.24", "terraform-1.9"]}'
 ```
 
-Matched against a cluster's `cluster.labels`. Use it to keep work with data
-residency requirements in one place.
+Each name is a toolchain the cluster operator listed in the runtime chart
+(`agents.environments.items`), a volume or an OCI image. Every run under the
+role mounts them read-only at `/opt/env/<name>`, with each `bin` at the end of
+the agent's PATH; variables a toolchain needs, such as `GOROOT`, go in `env`.
+In the form: **Environments**, which warns about a name no active cluster
+reports.
 
-A run whose role matches no `Active` cluster stays `Queued`.
+A run waits in `Queued` until a cluster reports every one of them, and fails
+with exit 30 `EnvironmentMissing` if one arrives empty in the pod. A Docker host
+mounts none. See [`environments`](../reference/role-spec.md#environments).
+
+## Pass variables and settings to the agent
+
+```sh
+-d '{
+  "env": [{"name": "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS", "value": "900000"},
+          {"name": "GOFLAGS", "value": "-mod=mod"}],
+  "secretEnv": [{"name": "GRAFANA_TOKEN", "secret": "grafana-agent-token"}]
+}'
+```
+
+`env` sets the container's environment, and the agent's too unless the name
+is reserved (`ANTHROPIC_*`, `CLAUDE_*`, `OPENAI_*`, `GIT_*`, `PATH`, …). A
+claude-code agent also gets the Claude Code settings, `CLAUDE_CODE_*`, except
+those that choose a credential, a provider or an endpoint. The form warns about
+a variable the agent will not see.
+
+`secretEnv` gives the agent the value of a stored secret, for a plugin's MCP
+server that expands `${GRAFANA_TOKEN}`. The secret must exist when the role is
+saved. The agent can read it, so give it a narrow token. The rules and the full
+reserved list are in [`env`](../reference/role-spec.md#env) and
+[`secretEnv`](../reference/role-spec.md#secretenv).
+
+## Add to the agent's system prompt
+
+```sh
+-d '{"systemPrompt": "Answer in English. Never push to a branch other than the one you are on."}'
+```
+
+It is appended after the CLI's own prompt and Haliphron's instructions, never
+instead of them, and is at most 32 KiB. See
+[`systemPrompt`](../reference/role-spec.md#systemprompt).
+
+## Keep a role's runs on particular clusters
+
+`clusterSelector` is accepted and stored, but this release's placement does not
+read it: a run goes to any `Active` cluster that can run its agent. A role's
+[`environments`](#give-the-agent-prepared-toolchains) do restrict placement,
+to the clusters that report all of them.
 
 ## Size the pod
 
@@ -225,12 +307,14 @@ pack more runs on a node:
 
 The price is eviction: a node short of memory may evict a run using more than
 it requested, and the run's work and model spend are lost. A request above its
-limit is refused when the run is dispatched. A Docker host ignores requests.
+limit is refused by each controller it is dispatched to (`InvalidSpec`), and
+once no cluster is left the run fails with `NoEligibleCluster`. A Docker host
+ignores requests. In the form, both are under **Resources**.
 
 Set `ephemeralStorage` for roles that clone large repositories or install
-dependencies. Without it the pod is bounded only by the namespace's
-LimitRange, and a pod that fills a node's disk shows up as unrelated pods
-being evicted.
+dependencies. Without it the pod's disk is bounded only by the namespace's
+LimitRange, and the runtime chart's sets no ephemeral-storage default; a pod
+that fills a node's disk shows up as unrelated pods being evicted.
 
 Check the limits against `agents.limitRange.max` on the runtime chart — 8 CPU
 and 32Gi by default. A pod above the maximum is refused by admission, not
@@ -251,8 +335,13 @@ curl -sX PUT https://haliphron.example.com/api/v1/roles/coder \
   -d @coder.json
 ```
 
-**Editing a role does not change runs already admitted under it**, including
-their later attempts. Your edit applies to the next run.
+**Most of an edit applies to the next run only.** The agent, model, model key,
+image, permission mode, turns, env, resources, MCP servers, tool policy and
+environments are fixed when a run is admitted, for all its attempts. The
+role's `configFiles`, `plugins`, `systemPrompt` and `secretEnv` are read when a
+run is leased, so an edit to them also reaches runs still queued and runs that
+are retried. See [resolution
+order](../reference/role-spec.md#resolution-order).
 
 ## Retire one
 
@@ -262,7 +351,8 @@ curl -sX DELETE https://haliphron.example.com/api/v1/roles/coder \
 ```
 
 A soft delete. Runs already admitted under the role keep naming it, and their
-history stays readable.
+history stays readable. A run that is leased after the delete still runs, but
+without the role's files, plugins, system prompt and secret variables.
 
 ## List what exists
 

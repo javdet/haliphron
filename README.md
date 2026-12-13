@@ -1,13 +1,15 @@
 # Haliphron
 
 Run headless coding agents — claude-code, codex, opencode — as one-shot Kubernetes Jobs,
-on request from a REST API, MCP, Slack or a web UI.
+or as containers on a single Docker host, on request from a REST API, MCP, a chat bot
+(Mattermost, Slack, Telegram), an Alertmanager alert, a schedule or a web UI.
 
 An agent starts, does the work in a repository, opens a pull request, and
 dies. Haliphron admits the request, places it on a cluster, watches it, and
 reports what happened: the result, the logs, the cost, the pull request.
 
-On-prem, single-tenant, delivered as two Helm charts.
+On-prem, single-tenant, delivered as two Helm charts, plus an install bundle for the
+Docker host runtime.
 
 ## The one thing that shapes the design
 
@@ -30,8 +32,10 @@ default-deny NetworkPolicy.
 Phase 1 of five: the vertical `run_agent` slice, complete through every layer.
 
 The scheduler is built ahead of its phase: a schedule is a run template on a
-cron expression and timezone, managed from the UI or `/api/v1/schedules`, with
-a "run now". There is no workflow engine. It is designed — see section 19 of
+cron expression and timezone, managed from the UI, `/api/v1/schedules` or MCP,
+with a "run now". Runs can also start runs of their own, defer a run to a later
+time, take cooperative locks and leave notes for their descendants. There is no
+workflow engine. It is designed — see section 19 of
 [docs/architecture.md](docs/architecture.md) — and not built.
 
 ## Documentation
@@ -43,40 +47,43 @@ Full documentation is in [`docs/`](docs/).
   open pull request in about thirty minutes.
 - **[How-to guides](docs/how-to/)** — installing the control plane,
   registering clusters, submitting runs, defining roles, managing credentials,
-  diagnosing failures.
+  connecting chat bots and Alertmanager, diagnosing failures.
 - **[Reference](docs/reference/)** — the REST API, the MCP tools, every
   environment variable and Helm value, the role spec, and the statuses and
   exit codes a run is described in.
 - **[Explanation](docs/explanation/)** — why the system is shaped this way:
-  the pull model, the untrusted pod, leases and epochs, and what `Succeeded`
-  deliberately does not mean.
+  the pull model, the untrusted pod, leases and epochs, cooperative locks, run
+  notes, alert throttling, and what `Succeeded` deliberately does not mean.
 
 Two document sets alongside those follow different rules.
 [`docs/contracts/`](docs/contracts/) holds the normative specifications of the
-four seams between components — tests parse them, so editing a documented
+five seams between components — tests parse them, so editing a documented
 table without editing the Go fails a build.
 [`docs/architecture.md`](docs/architecture.md) is the dated design record; it
 describes more than exists.
 
 ## Repository layout
 
-Eleven Go modules in a `go.work`.
+Thirteen Go modules in a `go.work`: seven that ship or are shipped against, and
+six test suites under `test/`.
 
 | Path | What |
 |---|---|
-| [`api/`](api/) | the four wire contracts as Go types, plus OpenAPI and JSON Schema |
-| [`backend/`](backend/) | the control plane: REST, MCP and Cluster API listeners over use cases over pgx |
+| [`api/`](api/) | the wire contracts as Go types, plus OpenAPI and JSON Schema |
+| [`backend/`](backend/) | the control plane: REST, MCP and Cluster API listeners and the Mattermost, Slack and Telegram adapters, over use cases over pgx |
 | [`controller/`](controller/) | the in-cluster controller: lease, materialize, reconcile, launch |
+| [`dockerhost/`](dockerhost/) | the second runtime: the same lease protocol, driving containers on one Docker host |
 | [`image/`](image/) | the agent image entrypoint: twenty-one phases |
 | [`db/`](db/) | migrations and the contract queries |
 | [`fake/`](fake/) | one faithful implementation of each contract side — a deliverable, not test utilities |
 | [`frontend/`](frontend/) | the web UI: React behind an nginx that proxies `/api` |
-| [`deploy/`](deploy/) | the two Helm charts |
+| [`deploy/`](deploy/) | the two Helm charts and the Docker host bundle |
 | [`test/`](test/) | cross-module contract suites, kept out of the shipping modules |
 
-Each of [`controller/`](controller/README.md), [`image/`](image/README.md),
-[`fake/`](fake/README.md), [`frontend/`](frontend/README.md) and
-[`deploy/`](deploy/README.md) has a README with the rules specific to it.
+Each of [`controller/`](controller/README.md), [`dockerhost/`](dockerhost/README.md),
+[`image/`](image/README.md), [`fake/`](fake/README.md),
+[`frontend/`](frontend/README.md) and [`deploy/`](deploy/README.md) has a README
+with the rules specific to it.
 
 ## Building and testing
 
@@ -92,11 +99,14 @@ make verify           # fails if any committed generated artifact is stale
 make test             # contract tests
 make backend-test     # needs a real PostgreSQL
 make controller-test  # needs envtest
+make dockerhost-test  # no Docker daemon needed
 make image-test       # against fake/controlplane, in-process
+make fake-test
 make db-test          # needs a real PostgreSQL
+make frontend-check   # type-check the UI
 
-make images           # backend, controller, frontend
-make image-build      # the agent image
+make images           # backend, controller, dockerhost, frontend and the agent image
+make image-build      # the agent image alone
 make chart-lint chart-template chart-package
 ```
 
@@ -115,7 +125,7 @@ helm dependency build deploy/charts/haliphron
 helm install haliphron deploy/charts/haliphron \
   --namespace haliphron --create-namespace \
   --set database.dsn='postgres://...' \
-  --set agent.image=ghcr.io/automagicops/haliphron-agent@sha256:...
+  --set agent.image=javdet/haliphron-agent@sha256:...
 ```
 
 Then install `deploy/charts/haliphron-runtime` into every cluster that should
@@ -123,3 +133,8 @@ run agents. The full procedure, including what to do about credentials, is in
 [how to install the control
 plane](docs/how-to/install-the-control-plane.md) and [how to register a target
 cluster](docs/how-to/register-a-target-cluster.md).
+
+Without Kubernetes, one Linux machine with Docker takes the place of a
+cluster, and `install.sh --with-control-plane` can bring the control plane up
+beside it for a small installation: see
+[`deploy/dockerhost/README.md`](deploy/dockerhost/README.md).

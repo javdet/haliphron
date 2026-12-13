@@ -5,7 +5,7 @@ nothing in common.
 
 | Chart | Where | What it installs |
 |---|---|---|
-| `charts/haliphron` | The control plane, once | the backend (REST, MCP, Cluster API, expiry scanners), its Service and ingresses, optionally PostgreSQL and MinIO |
+| `charts/haliphron` | The control plane, once | the backend (REST, MCP, Cluster API, the chat bots, the scheduler and expiry scanners), its Service and its ingresses or HTTPRoutes, optionally the UI, PostgreSQL and MinIO |
 | `charts/haliphron-runtime` | Every target cluster | the controller, the `AgentRun` CRD, the agents' namespace with its quota, LimitRange and default-deny NetworkPolicy, and the RBAC for both |
 
 The split follows the direction of the arrow between them. Nothing connects
@@ -19,6 +19,7 @@ different namespaces.
 Without Kubernetes, agents can run on one Linux host with Docker:
 [`dockerhost/`](dockerhost/README.md) installs the Docker host controller in
 place of the runtime chart, and optionally the control plane beside it.
+
 ## Installing
 
 The procedures live in the documentation set rather than here:
@@ -47,13 +48,13 @@ same packages behind both:
 
 ```sh
 # OCI, from GHCR
-helm install haliphron oci://ghcr.io/javdet/charts/haliphron --version 0.5.2 ...
-helm install haliphron-runtime oci://ghcr.io/javdet/charts/haliphron-runtime --version 0.5.2 ...
+helm install haliphron oci://ghcr.io/javdet/charts/haliphron --version 0.7.6 ...
+helm install haliphron-runtime oci://ghcr.io/javdet/charts/haliphron-runtime --version 0.7.6 ...
 
 # or a classic Helm repository, on GitHub Pages
 helm repo add haliphron https://javdet.github.io/haliphron
-helm install haliphron haliphron/haliphron --version 0.5.2 ...
-helm install haliphron-runtime haliphron/haliphron-runtime --version 0.5.2 ...
+helm install haliphron haliphron/haliphron --version 0.7.6 ...
+helm install haliphron-runtime haliphron/haliphron-runtime --version 0.7.6 ...
 ```
 
 A published package carries the control plane chart's PostgreSQL and MinIO
@@ -76,24 +77,29 @@ The charts pull from Docker Hub, which is where CI publishes on every push to
 |---|---|---|
 | `javdet/haliphron-backend` | `backend/Dockerfile` | amd64, arm64 |
 | `javdet/haliphron-controller` | `controller/Dockerfile` | amd64, arm64 |
+| `javdet/haliphron-dockerhost` | `dockerhost/Dockerfile` | amd64, arm64 |
 | `javdet/haliphron-frontend` | `frontend/Dockerfile` | amd64 |
 | `javdet/haliphron-agent` | `image/Dockerfile` | amd64 |
 
 The tag is the content of `VERSION`, plus `latest` on `main` and the commit
 SHA on every build. Nothing has to be built by hand to install: the charts'
 defaults name these repositories, and only the agent image is passed at install
-time, by digest.
+time, by digest. The Docker host image is not used by either chart; it is what
+[`dockerhost/`](dockerhost/README.md) runs.
 
-The first three are static binaries on `distroless/static`: no shell, no
-package manager, non-root, and a read-only root filesystem at runtime. The
-agent image is Debian slim, because the agent CLIs need Node and a real
-userland.
+The backend and the controller are static binaries on
+`distroless/static:nonroot`: no shell, no package manager, non-root, and a
+read-only root filesystem at runtime. The Docker host controller is the same
+kind of binary on `distroless/static`, but runs as root inside its container,
+because it holds the Docker socket. The frontend is nginx
+(`nginx-unprivileged`, Alpine) serving a static bundle. The agent image is
+Debian slim, because the agent CLIs need Node and a real userland.
 
 To publish from a laptop instead — a local change that must reach a cluster
 before it reaches `main`:
 
 ```sh
-make images-push        # all four, to $(REGISTRY), for $(PLATFORM)
+make images-push        # all five, to $(REGISTRY), for $(PLATFORM)
 make backend-push       # or one at a time
 make digests            # what to pin: each image's published digest
 ```

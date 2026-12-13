@@ -76,11 +76,14 @@ the environment.
 An agent that finds what it needs busy has two honest options: stop and say
 so, or hand the rest of its task to a later run. `schedule_agent` is the
 second option. The agent writes down what is left, names the locks to wait for,
-and finishes. A new run starts when those locks are gone.
+a time not to start before, or both, and finishes. A new run starts when those
+locks are gone and that time has passed. A row that is still waiting when its
+give-up time comes (a day by default) expires instead, with the reason.
 
 That run is an ordinary child of the one that deferred. It has the same role,
-the same repository and the same cost ceiling, and it counts against the same
-limits on children and depth, so deferring cannot be used to escape a budget.
+the same repository and the same cost ceiling (carried, though not yet
+enforced), and it counts against the same limits on children and depth, so
+deferring cannot be used to escape them.
 If the original run was started from chat, the continuation replies in the same
 thread.
 

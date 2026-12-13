@@ -56,8 +56,12 @@ Now install it:
 helm install haliphron deploy/charts/haliphron \
   --namespace haliphron --create-namespace \
   --set postgresql.enabled=true \
-  --set agent.image=ghcr.io/automagicops/haliphron-agent:latest
+  --set postgresql.auth.password='tutorial-only-password'
 ```
+
+We did not name an agent image: the chart defaults to the one its release was
+cut with, `javdet/haliphron-agent:<appVersion>`. A real installation pins it by
+digest.
 
 Helm prints a summary, then release notes telling us which listeners are
 running. Notice the line naming the REST listener on port 8080 — that is the
@@ -95,7 +99,7 @@ echo $BOOTSTRAP
 ```
 
 ```
-hlt_9f2c4a1e8b7d3056
+hlt_Xq7RbK2mVn9TzP4wLc8HsJ3dFg6YaE1u
 ```
 
 We will not expose the API to the internet for a tutorial, so let us reach it
@@ -138,8 +142,9 @@ curl -s -X POST localhost:8080/api/v1/tokens \
 {
   "token_id": "01JQ8F3K2M9XA7VB0CDEFGHJKM",
   "name": "tutorial",
-  "token": "hlt_4d81b60ac9e2f735",
+  "token": "hlt_m4xq7zk2r5tb3wn6vp2hc7jd4ya5fe3g",
   "scopes": ["admin"],
+  "allowed_roles": null,
   "expires_at": null
 }
 ```
@@ -148,7 +153,7 @@ The `token` field is shown once and never again — only its digest is stored.
 Let us capture it now:
 
 ```sh
-export TOKEN='hlt_4d81b60ac9e2f735'
+export TOKEN='hlt_m4xq7zk2r5tb3wn6vp2hc7jd4ya5fe3g'
 ```
 
 Use our own value from the response, not the one printed above.
@@ -170,11 +175,12 @@ curl -s -X PUT localhost:8080/api/v1/model-credential \
 ```
 
 ```json
-{"configured":true,"kind":"managed","secret_name":"llm-api-key","type":"api_key","updated_at":"2026-09-24T09:13:58Z"}
+{"configured":true,"kind":"managed","name":"default","secret_name":"llm-api-key","type":"api_key","updated_at":"2026-09-24T09:13:58Z"}
 ```
 
-It is stored as an ordinary secret named `llm-api-key`, which is the name every
-lease reads.
+It becomes the model credential named `default`, which every agent type uses
+unless a role names another, and it is stored as an ordinary secret named
+`llm-api-key`.
 
 ```sh
 curl -s -X PUT localhost:8080/api/v1/secrets/git-token \
@@ -196,8 +202,8 @@ curl -s localhost:8080/api/v1/secrets -H "Authorization: Bearer $TOKEN"
 ```json
 {
   "secrets": [
-    {"name": "git-token", "kind": "managed", "updated_at": "2026-09-24T09:14:02Z"},
-    {"name": "llm-api-key", "kind": "managed", "updated_at": "2026-09-24T09:13:58Z"}
+    {"name": "git-token", "kind": "managed", "ref": "", "updated_at": "2026-09-24T09:14:02Z", "rotated_at": null},
+    {"name": "llm-api-key", "kind": "managed", "ref": "", "updated_at": "2026-09-24T09:13:58Z", "rotated_at": null}
   ]
 }
 ```
@@ -221,16 +227,16 @@ curl -s -X POST localhost:8080/api/v1/clusters/bootstrap-tokens \
 {
   "token_id": "01JQ8F4P7R2WYT5N8ZQXCVBNML",
   "name": "tutorial-cluster",
-  "token": "hbt_0a7e93c15f4d2b86",
+  "token": "hlb_q7d2kz5wm3xr6tn4vc2pa7hy5je3bf4s",
   "expires_at": "2026-09-25T09:15:41Z",
-  "max_uses": 0
+  "max_uses": 1
 }
 ```
 
 This token is also shown once. Let us capture it:
 
 ```sh
-export CLUSTER_TOKEN='hbt_0a7e93c15f4d2b86'
+export CLUSTER_TOKEN='hlb_q7d2kz5wm3xr6tn4vc2pa7hy5je3bf4s'
 ```
 
 Again, use the value from our own response.
@@ -275,13 +281,15 @@ Let us watch it register:
 kubectl -n haliphron-system logs -l app.kubernetes.io/instance=haliphron-runtime -f
 ```
 
+The controller logs JSON, one object per line. Among the first lines:
+
 ```
-level=INFO msg="generated cluster identity" secret=haliphron-cluster-identity
-level=INFO msg="registered" cluster=01JQ8F5T3V8KHN4M2PQRSWXYZA name=tutorial-cluster
-level=INFO msg="polling for work" capacity=8
+{"level":"INFO","msg":"haliphron controller starting","version":"0.7.6","cluster":"tutorial-cluster","agentNamespace":"haliphron-agents",...}
+{"level":"INFO","msg":"identity generated","kid":"..."}
+{"level":"INFO","msg":"registered with the control plane","clusterID":"01JQ8F5T3V8KHN4M2PQRSWXYZA","name":"tutorial-cluster",...}
 ```
 
-Notice the middle line. Registration happens once: the controller made an
+Notice the last two lines. Registration happens once: the controller made an
 Ed25519 key pair, kept the private half in its own cluster, and sent only the
 public half. From here on it signs its own tokens — see [the pull
 model](../explanation/the-pull-model.md).
@@ -302,10 +310,14 @@ curl -s localhost:8080/api/v1/clusters -H "Authorization: Bearer $TOKEN"
       "name": "tutorial-cluster",
       "status": "Active",
       "agent_namespace": "haliphron-agents",
-      "controller_version": "0.1.0",
+      "controller_version": "0.7.6",
+      "runtime_kind": "kubernetes",
+      "k8s_version": "v1.33.1",
       "runtimes": ["claude-code", "codex", "opencode"],
+      "environments": [],
       "capacity_slots": 8,
       "free_slots": 8,
+      "active_runs": 0,
       "quota_exhausted": false,
       "registered_at": "2026-09-24T09:16:10Z",
       "last_heartbeat_at": "2026-09-24T09:16:40Z"
@@ -339,8 +351,11 @@ curl -s -X POST localhost:8080/api/v1/runs \
   "status": "Queued",
   "agent": "claude-code",
   "model": "anthropic/claude-opus-5",
+  "model_credential": "default",
   "repo": "https://github.com/our-org/our-repo.git",
   "base_branch": "main",
+  "target_branch": "haliphron/run-01jq8f6w9y3zbc7d5efghjkmnp",
+  "cluster_id": "01JQ8F5T3V8KHN4M2PQRSWXYZA",
   "epoch": 1,
   "attempt": 1,
   "cost_usd": "0",
@@ -354,8 +369,10 @@ curl -s -X POST localhost:8080/api/v1/runs \
 }
 ```
 
-We got an answer immediately, and the run is `Queued` — nothing has picked it
-up yet. Let us keep the identifier:
+We got an answer immediately, and the run is `Queued`. It has already been
+placed on our cluster — that is the `cluster_id` — but the controller has not
+taken it yet. Notice `model_credential`: the run got the key we stored, and
+keeps it for every attempt. Let us keep the identifier:
 
 ```sh
 export RUN=01JQ8F6W9Y3ZBC7D5EFGHJKMNP
@@ -374,7 +391,7 @@ Run that command again every ten seconds or so. Over a few minutes we will see
 the status move:
 
 ```json
-{"status":"Queued","observed_phase":null,"cluster_id":null,"cost_usd":"0"}
+{"status":"Queued","observed_phase":null,"cluster_id":"01JQ8F5T3V8KHN4M2PQRSWXYZA","cost_usd":"0"}
 ```
 
 ```json
@@ -406,11 +423,12 @@ kubectl -n haliphron-agents get pods
 ```
 
 ```
-NAME                                   READY   STATUS    RESTARTS   AGE
-haliphron-01jq8f6w9y3zbc7d5efghjkmnp-0-x4k2p   1/1     Running   0          47s
+NAME                                     READY   STATUS    RESTARTS   AGE
+ar-01jq8f6w9y3zbc7d5efghjkmnp-j1-x4k2p   1/1     Running   0          47s
 ```
 
-Notice the pod name contains our run identifier, lowercased.
+Notice the pod name contains our run identifier, lowercased, and `j1`: the
+Job of attempt 1.
 
 ## Step 10: read what it did
 
@@ -465,7 +483,7 @@ curl -s localhost:8080/api/v1/runs/$RUN/attempts \
   "epoch": 1,
   "exit_code": 0,
   "cost_usd": "0.184200",
-  "pod_name": "haliphron-01jq8f6w9y3zbc7d5efghjkmnp-0-x4k2p"
+  "pod_name": "ar-01jq8f6w9y3zbc7d5efghjkmnp-j1-x4k2p"
 }
 ```
 
@@ -499,7 +517,8 @@ cluster. The controller reached out, took the work, and reported back.
 helm uninstall haliphron-runtime -n haliphron-system
 helm uninstall haliphron -n haliphron
 kubectl delete namespace haliphron-system haliphron haliphron-agents
+kubectl delete crd agentruns.haliphron.io
 ```
 
-Notice that the CRD and the agents' namespace survive `helm uninstall` on
-purpose, which is why we delete them by hand here.
+Notice that the CRD, the agents' namespace and the key encryption key's Secret
+survive `helm uninstall` on purpose, which is why we delete them by hand here.

@@ -1,12 +1,14 @@
 # Role spec
 
-A role is a reusable agent configuration: a model, a tool policy, MCP servers,
-resource limits and a set of files. A run names a role, and the role supplies
-what the request did not state.
+A role is a reusable agent configuration: an agent and a model, a model key, a
+tool policy, MCP servers, plugins, environments, resource limits and a set of
+files. A run names a role, and the role supplies what the request did not
+state.
 
 Roles are created and replaced with `PUT /api/v1/roles/{name}`; see the [REST
 API reference](rest-api.md#roles). The request body is the spec object
-documented here.
+documented here. The MCP tool [`put_role`](mcp-tools.md#put_role) takes the same
+object and applies the same rules.
 
 Defined in [`backend/app/role.go`](../../backend/app/role.go) and
 [`api/run/v1/runspec.go`](../../api/run/v1/runspec.go).
@@ -19,6 +21,11 @@ contract.
 
 Fields this build does not understand are ignored, not refused. A role written
 for a newer control plane still runs.
+
+The role's **name**, in the URL, is lower-case letters, digits, `-`, `_` and
+`.`, starting and ending with a letter or a digit, at most 253 characters
+(`RoleName` in `backend/app`). Any other name is refused with a 422 on the
+`name` field.
 
 ## Top-level fields
 
@@ -33,11 +40,11 @@ Every field is optional.
 | `permissionMode` | string | `default`, `acceptEdits`, `bypassPermissions` or `plan` |
 | `maxTurns` | integer | |
 | `systemPrompt` | string | **appended** to the agent's system prompt, never substituted; at most 32 KiB; see below |
-| `env` | array of [EnvVar](#envvar) | the container's environment, and the agent's too unless the name is reserved; see below |
+| `env` | array of [EnvVar](#env) | the container's environment, and the agent's too unless the name is reserved; see below |
 | `secretEnv` | array of [SecretEnvVar](#secretenv) | variables in the agent's environment whose values are managed secrets; see below |
 | `modelCredential` | string | the name of the model key the role's runs use instead of their agent's default; see [below](#modelcredential) |
 | `resources` | [Resources](#resources) | |
-| `mcpServers` | array of [MCPServer](#mcpserver) | |
+| `mcpServers` | array of [MCPServer](#mcpservers) | |
 | `nodeSelector` | object of string to string | replaces the installation default outright |
 | `tolerations` | array of [Toleration](#toleration) | replaces the installation default outright |
 | `environments` | array of string | prepared toolchains mounted read-only at `/opt/env/<name>`, each `bin` appended to the agent's PATH; at most 8; see below |
@@ -45,7 +52,7 @@ Every field is optional.
 | `toolPolicy` | [ToolPolicy](#toolpolicy) | omit it, or leave `allow` empty, for everything the installation permits |
 | `plugins` | [PluginSpec](#pluginspec) | marketplaces to fetch and plugins to install; when unset, a `settings.json` in `configFiles` may say the same |
 | `configFiles` | object of string to string | **flat** filename to contents — not a path; see below |
-| `clusterSelector` | object of string to string | restricts placement to clusters carrying these labels |
+| `clusterSelector` | object of string to string | stored, but **not applied** by this release's placement; see [below](#clusterselector) |
 
 ### Example
 
@@ -64,8 +71,7 @@ Every field is optional.
   },
   "configFiles": {
     "settings.coder.json": "{\"outputStyle\":\"concise\"}"
-  },
-  "clusterSelector": {"region": "eu-central-1"}
+  }
 }
 ```
 
@@ -102,7 +108,7 @@ fail in the pod, after the lease was cut.
 
 A branch or a tag can be moved after the role is saved; a commit cannot. Set
 `ref` to a full commit SHA — 40 hexadecimal digits, or 64 for a SHA-256
-repository; upper case is accepted and stored in lower case — and every run
+repository; upper case is accepted and read as lower case — and every run
 uses the catalogue exactly as it was at that commit. The pod fetches that one
 commit at depth 1 and checks that `HEAD` is the commit before it registers the
 catalogue. If the commit cannot be fetched (it was force-pushed away, or no
@@ -289,9 +295,11 @@ more memory than it requested when the node runs short.
 | `ephemeralStorage` | string | same as `memory` |
 | `requests` | object | `cpu`, `memory`, `ephemeralStorage`, with the patterns above |
 
-Each quantity is at most 32 characters. A malformed quantity is refused, not
-dropped, and so is a request above its limit; the run fails dispatch with
-`InvalidSpec` naming the field, for example `runtime.resources.requests.memory`.
+Each quantity is at most 32 characters. Nothing is checked when the role is
+saved. A malformed quantity is refused by the controller, not dropped, and so
+is a request above its limit: the lease is refused with `InvalidSpec` naming
+the field, for example `runtime.resources.requests.memory`, and once no cluster
+is left to try the run fails with `status_reason` `NoEligibleCluster`.
 A request with no limit beside it is sent as a request only, and the
 namespace's LimitRange supplies the limit. A Docker host ignores `requests`.
 
@@ -398,7 +406,8 @@ use this key instead of the default key of their agent.
 
 - A role that sets `modelCredential` must also set `agent`, because a key works
   with some agents only.
-- The key must list the role's agent. Otherwise the role is refused with `422`.
+- The key must exist and list the role's agent. Otherwise the role is refused
+  with `422`.
 - If a run asks for a different agent than the role's, and the key does not
   list that agent, the run is refused with `422`.
 - The key is chosen when the run is accepted and saved on the run. Editing the
@@ -421,7 +430,8 @@ most 8; anything else is refused when the role is saved.
   namespace, or an OCI image mounted as an image volume. The same role works on
   clusters with different storage, and a role cannot reach a volume the
   operator did not list.
-- **Placement waits for a cluster that has all of them.** A cluster reports the
+- **Placement waits for a cluster that has all of them.** Unlike
+  [`clusterSelector`](#clusterselector), this does restrict where a run goes. A cluster reports the
   environments it can mount now — for a claim, only once it is `Bound` — and a
   run is placed only where every one of the role's is. Until then it waits in
   `Queued`. The Clusters page shows each cluster's list, and the role editor
@@ -479,6 +489,15 @@ Mirrors the Kubernetes toleration.
 | `operator` | string | `Exists` or `Equal` |
 | `value` | string | at most 253 characters |
 | `effect` | string | `NoSchedule`, `PreferNoSchedule` or `NoExecute` |
+| `tolerationSeconds` | integer | |
+
+## `clusterSelector`
+
+Accepted and stored, but this release's placement does not read it. A run is
+placed on any `Active` cluster that is not at its quota, runs the run's agent,
+reports every one of the role's [`environments`](#environments), and has not
+refused the run before — whatever labels it carries. Do not rely on
+`clusterSelector` to keep work in one place.
 
 ---
 
@@ -490,18 +509,38 @@ For any one setting, the value that reaches the pod is the first of:
 2. the role
 3. the installation default
 
-except `toolPolicy` and `permissionMode`, which are intersected with the
-policy ceiling rather than overridden by it.
+A request can state only `agent`, `model` and `maxTurns` of the role's fields
+(plus the timeout, the budget and the repositories, which a role does not
+have), and can narrow or turn off its `session`, never widen it. Everything
+else — `permissionMode`, `env`, `resources`, `mcpServers`, `environments`,
+`image` and the rest — comes from the role or the installation
+alone, and the model key from the role or the agent's default, never from the
+request.
+
+`toolPolicy` is the exception to "first of": it is intersected with the policy
+ceiling rather than overridden by it. `permissionMode` is passed through as the
+role states it.
 
 `nodeSelector` and `tolerations` do not merge with the installation's
 `agent.nodeSelector` and `agent.tolerations`. A role that sets either replaces
 it, so reading a role states where its runs go.
 
 A run's spec is rendered once at admission and handed out byte-for-byte on
-every lease afterwards. Editing a role does not change what an already
-admitted run executes — including its later attempts.
+every lease afterwards: `agent`, `model`, `image`, `permissionMode`,
+`maxTurns`, `env`, `resources`, `mcpServers`, `nodeSelector`, `tolerations`,
+`environments` and the intersected `toolPolicy`. The model key is chosen at
+admission too. Editing those in a role does not change what an already admitted
+run executes — including its later attempts and an operator's retry.
 
-Deleting a role is a soft delete. Runs admitted under it keep naming it.
+The rest of the role is material, read again from the role each time a lease
+is cut: `configFiles`, `plugins`, `systemPrompt` and `secretEnv`. An edit to
+them reaches a run that is still queued, and one that is retried or reassigned
+to another cluster; a controller's own retries inside one lease keep what that
+lease carried.
+
+Deleting a role is a soft delete. Runs admitted under it keep naming it. A run
+leased after the deletion still runs its frozen spec, but without the role's
+files, plugins, system prompt and secret variables.
 
 ## Default roles
 

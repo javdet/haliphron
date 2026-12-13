@@ -1,6 +1,6 @@
 # About why the contracts are normative
 
-Most documentation describes code. The four documents in `docs/contracts/` do
+Most documentation describes code. The five documents in `docs/contracts/` do
 the opposite: they are the specification, and the code is judged against them.
 
 When code and a contract document disagree, that is a bug in one of them. It
@@ -10,12 +10,15 @@ This is an unusual claim to make about prose, and it only means anything
 because tests enforce it. This page is about why the arrangement exists, what
 it costs, and where its limits are.
 
-## The four seams
+## The five seams
 
 The Cluster API sits between the backend and the controller. The `AgentRun`
 CRD sits between the controller and Kubernetes. The agent runtime contract
 sits between the controller and the pod it launches. The state store contract
-sits between the backend and PostgreSQL.
+sits between the backend and PostgreSQL. The Docker host contract, added with
+the second runtime, sits between that runtime's controller and Docker and the
+host's network: it says how one Linux machine keeps the promises the CRD and
+the Kubernetes NetworkPolicy keep in a cluster.
 
 Each has a schema and a document, and they do different jobs. **The schema
 says what is transmitted. The document says what it means and how to behave** —
@@ -65,10 +68,12 @@ the Go types by `make generate` and `make chart-gen`, and `make verify` fails
 if any committed artifact is stale. A forgotten regeneration is caught by CI
 rather than by a cluster.
 
-The effect is that documentation cannot rot quietly. It can still be wrong —
-a table can be wrong in the code and the prose simultaneously — but it cannot
-be *out of date*, which is the failure mode that makes most documentation
-untrustworthy.
+The effect is that the parsed tables cannot rot quietly. They can still be
+wrong — a table can be wrong in the code and the prose simultaneously — but
+they cannot be *out of date*, which is the failure mode that makes most
+documentation untrustworthy. The prose around them has no such test, and is
+kept true by review: a sentence that disagrees with the code is still a bug in
+one of the two.
 
 ## What it costs
 
@@ -77,7 +82,7 @@ table, and often the OpenAPI, then regenerating and committing the artifacts.
 For a one-character change this is irritating, and the irritation is the point:
 the friction is proportional to the number of parties who have to agree.
 
-It also constrains this documentation set. The four contract documents are not
+It also constrains this documentation set. The contract documents are not
 reshaped into Diátaxis quadrants, even though they blur reference and
 explanation quite freely — several of their sections are pure *why*. Splitting
 them would break the tests that parse them. So they are left alone and linked
@@ -90,8 +95,10 @@ Tests that enforce a document are worth more than a tidy taxonomy.
 
 **`docs/architecture.md` is not enforced.** It is a design record, and it
 describes a system larger than the one that exists — an OIDC identity
-provider, a workflow engine, a scheduler, and gin as the HTTP stack, which was
-never used. Nothing fails when it drifts, and it has drifted.
+provider, a workflow engine, budgets — and it predates much of what was built
+since, from the chat bots to the Docker host runtime. Where it was found to be
+plainly wrong it carries an "as built" note beside the design, but nothing
+fails when it drifts, and it has drifted.
 
 That is not a criticism of it. A dated argument about why decisions were made
 is valuable precisely because it is not continuously rewritten. But it means

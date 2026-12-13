@@ -387,9 +387,10 @@ Requirements, mandatory to check in code review on both sides:
 2. The bodies of those responses are **not logged** at any logging level. Only
    `runID`, `epoch` and the number of leases are logged.
 3. Tracing does not write the body into span attributes.
-4. **No value from `secrets` or `artifacts` ends up in the CR's `spec`.** This is
-   checked by an admission policy: the `get agentruns` permission must not grant
-   the ability to read tokens.
+4. **No value from `secrets` or `artifacts` ends up in the CR's `spec`.** The
+   structural schema has no field to put one in, and the contract test checks
+   that none does ([CRD contract](agentrun-crd.md), section 3): the
+   `get agentruns` permission must not grant the ability to read tokens.
 5. The per-run Secret gets an `ownerReference` to the CR. No long-lived secrets
    remain in the agent namespace.
 6. Presigned links are secrets too: they are a bearer capability to write into
@@ -416,10 +417,14 @@ A run with `spec.extraRepos` also carries `git-tokens.json` in `secrets`: one
 token per host its repositories are on, keyed by host, beside `git-token` for
 the working repository. It is handled exactly like `git-token`.
 
-The git token is hour-long and scoped to one repository (section 14 of the
-architecture). It is the main compensating control in the absence of egress
-filtering, and it is also what makes points 1–3 acceptable: the cost of a logging
-mistake is bounded by an hour.
+The git token is meant to be hour-long and scoped to one repository (section
+14 of the architecture). That is the main compensating control in the absence of
+egress filtering, and it is also what makes points 1–3 acceptable: the cost of a
+logging mistake is bounded by an hour. Phase 1 does not deliver it yet: the
+backend hands out the operator's stored token unchanged (`StoredGitToken` behind
+the `GitTokenMinter` port in `backend/app/materials.go`), so until a minter
+replaces it the bound is whatever scope and expiry the operator gave that
+token.
 
 ### What in the report cannot be trusted
 
@@ -586,6 +591,13 @@ The report side needs no gate. `extraRepos` in a `CompletionReport` is an
 additive field: the backend merges it into the run by `path`, field by field, so
 a later attempt without a pull request keeps the one an earlier attempt opened.
 
+Nor does `spec.runtime.resources.requests`, deliberately: a Kubernetes controller
+that does not know it drops it, and the run is requested at its limits — the
+behaviour that controller always had, not wrong work. A Docker host ignores
+requests in any case ([docker-host.md](docker-host.md) §5.4); a Docker host
+build that predates the field refuses the lease with `SpecFieldsPruned`, as it
+does any spec field it does not know (§4.1 there), and the run is placed again.
+
 ### One protocol, two runtimes: `runtimeKind`
 
 A controller is either a Kubernetes cluster (agents run as Jobs in a namespace)
@@ -726,10 +738,11 @@ The two fakes — `FakeBackend` and `FakeController` — are part of the contrac
 deliverable, not a test utility belonging to one of the teams. They are the only
 thing that makes parallel development possible.
 
-`DockerLauncher` (section 5 of the architecture) keeps the protocol under
-constant load in local development: the controller leases work **by the same
-path** and executes it through Docker. A divergence is found on one's own machine
-rather than in a customer's cluster.
+The `DockerLauncher` of section 5 of the architecture was not built. What runs
+this protocol without a cluster is the Docker host controller
+([docker-host.md](docker-host.md)): it leases and reports **by the same path**,
+through the same Cluster API client, and executes the work through Docker — on a
+development machine too, with its network check disabled (§6.4 there).
 
 ---
 

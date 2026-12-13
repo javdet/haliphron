@@ -12,7 +12,9 @@ different parts of the system, and they are not interchangeable.
 
 Defined in [`api/run/v1/phase.go`](../../api/run/v1/phase.go),
 [`api/run/v1/runtime.go`](../../api/run/v1/runtime.go) and
-[`db/migrations/0001_domains.sql`](../../db/migrations/0001_domains.sql).
+[`db/migrations/0001_domains.sql`](../../db/migrations/0001_domains.sql); the
+`runtime_phase` domain gained `plugins` in `0006`, `inputs` in `0020` and
+`clone-extra` in `0023`.
 
 ---
 
@@ -45,7 +47,31 @@ The REST API's `status` field can also read `CompletedWithoutResult`. It is
 not a stored status: it is what the API reports when a run has reached a
 terminal phase but its completion report has never arrived.
 
-Such a run has a recorded cost of zero.
+The pod writes the report to storage as `completion.json` before it calls
+back, so the backend reads it from there: at once when the terminal phase
+arrives, and again on every sweep. Once it is read, `status` shows the stored
+status. Until then the run has a recorded cost of zero.
+
+A pod that fails before its first phase — its configuration or its secret mount
+cannot be read, or the model key is missing — exits 30 without a report, so its
+run reads `CompletedWithoutResult` too.
+
+### Reasons the backend sets
+
+`status_reason` usually carries the pod's failure reason (`CloneFailed`,
+`EnvironmentMissing`, …) or the controller's (`DeadlineExceeded`,
+`PodLost`, …). The backend sets these itself:
+
+| `status_reason` | Status | Meaning |
+|---|---|---|
+| `MaterializationRefused` | `Queued` | a controller refused the lease; the run went to another cluster, and `status_message` says why |
+| `NoEligibleCluster` | `Failed`, class `config`, no exit code | a controller refused the lease and no other cluster was left to try; `status_message` carries the refusal, such as `InvalidSpec: …` |
+| `AckDeadlineExceeded` | `Queued` | a lease was not acknowledged in time and is offered again |
+| `AckTimeoutExhausted` | `Failed`, class `infra`, no exit code | leases kept expiring unacknowledged until the ceiling |
+| `LeaseDeadlineExceeded` | `Unknown` | the holding cluster stopped reporting |
+| `NotReportedByCluster` | `Unknown` | the holding cluster sent a complete report that did not mention the run |
+| `CancelledBeforeDispatch` | `Cancelled` | cancelled before any cluster took it |
+| `OperatorRetry` | `Queued` | an operator retried the run |
 
 ### Cluster statuses
 
@@ -124,10 +150,16 @@ means](../explanation/what-succeeded-means.md#persist-before-git).
 
 `notify` is last and cannot change the exit code.
 
-A failure before `run` abandons every later phase except `finalize` and
-`notify`. A failure from `run` onwards abandons nothing: the later phases still
-run, and the first failure is the one reported. With several repositories, a
-push refused in one still leaves the others pushed and proposed.
+A failure before `run` abandons every later phase except the epilogue —
+`parse`, `output`, `persist`, `finalize` and `notify` — which still runs, so a
+failed run leaves a result object and a report. A failure from `run` onwards
+abandons nothing: the later phases still run, and the first failure is the one
+reported. With several repositories, a push refused in one still leaves the
+others pushed and proposed.
+
+A failure before the pipeline starts — the pod's configuration or its secret
+mount cannot be read, or the model key is missing — is exit 30 with no phase
+and no report; the cause is only on the container's stderr.
 
 ### Phase outcomes
 
@@ -139,8 +171,11 @@ push refused in one still leaves the others pushed and proposed.
 
 `skipped` is a first-class answer, not a synonym for failure. A run without a
 repository skips five phases (`clone`, `clone-extra`, `commit`, `push`, `pr`),
-a run with one repository skips `clone-extra`, and a resumed attempt skips
-everything up to and including `run`.
+a run with one repository skips `clone-extra`, and a run without input files
+skips `inputs`. A resumed attempt — a later attempt whose predecessor completed
+both `run` and `persist` — skips `inputs`, `run`, `parse`, `output` and
+`persist`, and redoes everything else, the clone included: only the model is
+never paid for twice.
 
 ---
 
@@ -155,8 +190,17 @@ Produced deliberately by the image entrypoint.
 | 11 | agent timeout | the entrypoint killed the agent at its timeout | `agent` |
 | 12 | output invalid | `output.json` is missing or fails the declared schema | `agent` |
 | 20 | git | clone, push or PR failed for a reason a retry could change | `git` |
-| 21 | storage | an artifact upload failed | `infra` |
-| 30 | config | incomplete configuration, an access failure a retry cannot change (a permanently refused push, say), or MCP servers did not come up | `config` |
+| 21 | storage | an artifact upload, or an input file's download from the controller, failed | `infra` |
+| 30 | config | incomplete configuration, an access failure a retry cannot change (a permanently refused push, say), MCP servers that did not come up, or an environment that is not mounted | `config` |
+
+The reason, in `status_reason`, names the specific cause. Common ones for exit
+30: `MissingSecret` (no model key, or a per-run Secret key absent),
+`MalformedSecret`, `CredentialMismatch` (a Claude subscription token on codex
+or opencode, or with a gateway), `ProviderMismatch` (an MCP server for the
+other forge), `EnvironmentMissing`, `MCPServersUnavailable`,
+`PromptDigestMismatch`, `ContractMismatch`, and a git reason (`CloneFailed`,
+`PushRejected`, `PRFailed`, …) whose refusal was permanent — a 401, 403 or 404,
+a protected branch.
 
 Codes above 128 are signals and are not produced by the entrypoint. 137 is
 SIGKILL (OOMKilled, eviction); 143 is SIGTERM (drain, preemption). All of them

@@ -1,8 +1,8 @@
 # Telegram-бот — план реализации
 
-Статус: этап 1 (вариант A — супергруппа с топиками) реализуется; вариант B
-(топики в личке с ботом), webhook-транспорт, топик на задачу и алерты — следующие
-этапы (§8).
+Статус: этап 1 (вариант A — супергруппа с топиками) реализован и выпущен в 0.7.5;
+как его настроить — `docs/how-to/connect-a-telegram-bot.md`. Вариант B (топики в
+личке с ботом), webhook-транспорт, топик на задачу и алерты — следующие этапы (§8).
 
 ## 1. Цель
 
@@ -105,7 +105,7 @@
 | Слой | Что |
 |---|---|
 | `backend/app` | `ChatPlatformTelegram`, секрет `telegram-bot-token`, валидация (transport `polling`, allow-list, ≤ 4096), `ChatConfig.AllowedChats` и `Chat.Allows`, use cases журнала и лидерства |
-| `backend/store` | `chat_journal.go` (запись, тред, корень, недавние посты, очистка), `HoldSessionLock` |
+| `backend/store` | `chat_journal.go` (запись, тред, корень, недавние посты, очистка), `TryHoldSessionLock` |
 | `backend/telegram` | `client.go` (Bot API на stdlib), `events.go` (Update → `ChatMessage`, ключ треда), `render.go` (Markdown → HTML, UTF-16), `poller.go` (лидер, long poll, журнал, диспетчер), `supervisor.go` |
 | `backend/config`, `cmd` | `HALIPHRON_TELEGRAM_*`, запуск рядом со Slack |
 | `backend/restapi` | `GET/PUT /integrations/telegram`, `allowed_chats` у всех |

@@ -31,7 +31,7 @@ Almost every awkward mechanism in the system is downstream of one of these.
   look alike must never be confused.
 - [About why the contracts are normative](why-the-contracts-are-normative.md)
   — the documents in `docs/contracts/` are the specification, and tests
-  enforce the prose.
+  hold their tables to the code.
 
 ## Two decisions you will meet in practice
 
@@ -39,6 +39,9 @@ Almost every awkward mechanism in the system is downstream of one of these.
   deliberately nothing more.
 - [About artifact modes](artifact-modes.md) — relay or object storage, why the
   awkward one is the default, and how to choose.
+- [About credentials and the key encryption key](credentials-and-the-key-encryption-key.md)
+  — the bootstrap token, where the key that protects stored secrets lives, and
+  why losing it is unrecoverable.
 
 ## Agents working side by side
 
@@ -60,6 +63,6 @@ Almost every awkward mechanism in the system is downstream of one of these.
 The [design document](../architecture.md) at the root of `docs/` is the
 original dated argument for these decisions, and is the source most of this
 section draws on. It is not maintained against the code: it describes an
-identity provider, a workflow engine and a scheduler that do not exist, and an
-HTTP framework that was never used. Read it for the reasoning, and read these
-pages for what was built.
+identity provider and a workflow engine that do not exist, and only where it
+was found plainly wrong does it carry a note on what was built instead. Read
+it for the reasoning, and read these pages for what was built.

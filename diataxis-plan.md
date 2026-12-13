@@ -10,6 +10,10 @@ contradicts.
   Markdown under `docs/`; no generator config exists (no `mkdocs.yml`,
   `conf.py` or `docusaurus.config.*`), and no autodoc pipeline exists, so
   reference is hand-written from code and schemas.
+- **2026-12-11 – 2026-12-12** — maintenance pass at v0.7.6, outside the skill.
+  Every page re-verified against the code; pages added by feature work since the first
+  run are listed below. The fifth contract, `docker-host.md`, joined the
+  locked set.
 
 ## Approved audience
 
@@ -46,19 +50,22 @@ Out of scope, each with a reason:
 
 These bind every future run. Phase 6 checks the output against them.
 
-1. **`docs/contracts/*.md` are locked.** Never moved, split or reflowed.
+1. **`docs/contracts/*.md` are locked** — all five, `docker-host.md`
+   included. Never moved, split or reflowed.
    `test/contract/runtime_test.go` parses the tables in `agent-runtime.md`
    and asserts them against the Go constants; `drift_test.go` compares the
    OpenAPI against the generated CRD. Link to them; never restate them.
 2. **`docs/architecture.md` is kept whole** and cited for rationale, not
-   inherited from. It describes an OIDC IdP, a workflow engine, a scheduler
-   and gin, none of which exist. Generated pages describe what is built and
+   inherited from. It describes an OIDC IdP, a workflow engine and gin, none
+   of which exist; the scheduler it describes has since been built. Generated pages describe what is built and
    say so.
-3. **The module READMEs stay in place** — `controller/`, `image/`, `fake/`,
-   `frontend/`. They are contributor orientation read next to the code, and
+3. **The module READMEs stay in place** — `controller/`, `dockerhost/`,
+   `image/`, `fake/`, `frontend/`. They are contributor orientation read next to the code, and
    `CLAUDE.md` cites them by path. `deploy/README.md` is the one exception:
    its operator procedures moved into `docs/`, and it keeps the images,
    pod-placement, Gateway API and chart-development material.
+   `deploy/dockerhost/README.md` is the install procedure for the Docker host
+   runtime and stays beside its bundle.
 4. **Reference is derived from code and schemas**, never from prose docs.
 5. **No placeholder pages and no empty landing sections.**
 6. **The root `README.md` stays an overview.** Future runs add links, never
@@ -91,6 +98,11 @@ it.
 | Call Haliphron from another agent over MCP | let an IDE or agent start runs |
 | Define a role | reuse a prompt, tool policy and model |
 | Give runs a git token and a model key | the credentials a real run needs |
+| Run an agent across several repositories | one run, a pull request in each repository |
+| Connect a Mattermost bot | mentions become runs, answered in the thread |
+| Connect a Slack bot | the same, routed by the classificator |
+| Connect a Telegram bot | the same, in a group's topics, only in allowed chats |
+| Route Alertmanager alerts to agents | an alert starts a run, throttled per window |
 
 ### Reference — `docs/reference/`
 
@@ -115,6 +127,9 @@ it.
 | About artifact modes | why are there two, and why is the awkward one the default? |
 | About credentials and the key encryption key | why is the key not in the database? |
 | About why the contracts are normative | why does editing a documented table break a test? |
+| About cooperative locks | why does the backend record locks and never judge them? |
+| About run notes | why do notes only go down a lineage, and why is the table partitioned? |
+| About alert throttling | why one run per alert per window, with no leader? |
 
 C4 levels: System Context and Container. Both have evidence — six deployable
 units across two charts, so the Container level is not redundant. Component
@@ -129,7 +144,7 @@ or use IDE tooling.
 | Contributor how-to guides (build the images; run one test suite in a container) | out by the approved audience decision | re-run with contributors added to the audience; source material is `CLAUDE.md` "Running a single test" and `deploy/README.md` "Images" |
 | `docs/reference/make-targets.md` | same audience decision; `make` is a contributor surface | as above |
 | Advanced-operations how-to guides (object storage instead of the relay volume; expose the API through Gateway API) | not selected for this run; both remain documented in `deploy/README.md` | re-run selecting advanced operations, or ask for the two pages by name |
-| A verifiable tutorial | no local evaluation path exists: no kind config, no docker-compose, and `DockerLauncher` is named in `docs/architecture.md` §19 but not implemented | implement a kind-based or `DockerLauncher` evaluation path, then re-run; the tutorial becomes executable and its unverified marker can be discharged |
+| A verifiable tutorial | the tutorial still needs a model provider key and a git forge the repository cannot supply. A one-machine evaluation path now exists — `deploy/dockerhost/install.sh --with-control-plane` brings up the control plane beside a Docker host — but the tutorial has not been rewritten on it or executed | rewrite the tutorial on that path and execute it end to end once; then its unverified marker can be discharged |
 | A second tutorial | one lesson is what phase 1 supports; a second would be a how-to guide wearing a tutorial's title | the phase 3 workflow engine gives a genuine second lesson (a multi-step chain), and is not implemented |
 | C4 Component and Code diagrams | below the maintainable line; they drift from code faster than reruns occur | maintain by hand outside the generated set, or use IDE tooling |
 
@@ -144,10 +159,9 @@ code/doc bugs, not documentation tasks, and are left for a maintainer.
    `Chart.yaml` both state the subcharts are off by default and that BYO is
    the production answer. The chart also carries a literal default password in
    `postgresql.auth.password`.
-2. **`docs/architecture.md` links to `../agent-orkestrator.md`**, which is
-   deleted in the working tree. Either the deletion or the link needs
-   reverting; `architecture.md` is locked by decision 2, so this was not
-   touched.
+2. ~~`docs/architecture.md` links to `../agent-orkestrator.md`~~ — resolved
+   2026-12-11: the file was removed in 353a500, and the header line now says
+   so instead of linking to it.
 
 Resolved during this run: `deploy/README.md` previously gave the
 bootstrap-token path as `/v1/clusters/bootstrap-tokens` (the base path is

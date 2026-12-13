@@ -41,8 +41,9 @@ An empty `image.registry` means Docker Hub, which is where CI publishes.
 | `backend.migrate` | `true` | apply the schema at startup |
 | `backend.logLevel` | `info` | `debug`, `info`, `warn`, `error` |
 | `backend.logFormat` | `json` | `json` or `text` |
-| `backend.sweepInterval` | `5s` | lease and ack expiry scan |
-| `backend.reapInterval` | `1h` | artifact retention scan, run retention scan and audit log partitions |
+| `backend.sweepInterval` | `5s` | the expiry scan: leases, acks, silent clusters, expired resource locks and deferred runs |
+| `backend.reapInterval` | `1h` | the housekeeping loops: artifact retention (relay mode), run retention, note and audit log partitions and run analytics |
+| `backend.scheduleInterval` | `10s` | how often due schedules and deferred runs are fired, and so how late a fire may be; empty is `10s` |
 | `backend.runRetention` | `""` | delete a run this long after it finished, e.g. `2160h` or `90d`; empty keeps runs forever, and the install notes warn about it. Failed runs have their own, shorter retention (3 days by default), set in the UI |
 | `backend.auditRetention` | `""` | drop the audit log's records once they are this old, a whole month at a time; `0` or at least `720h` (`30d`); empty keeps every record |
 | `backend.noteRetention` | `""` | how long a run's notes stay readable by the runs below it, from the run's admission; `48h` to `720h`, empty is `168h` |
@@ -65,7 +66,9 @@ must serve `cluster` or `all`.
 | `database.idleConns` | `4` |
 | `database.connLifetime` | `1h` |
 
-`existingSecret` wins over `dsn`. A value passed here is written to a Secret
+`existingSecret` wins over `dsn`. With neither, the DSN is derived from the
+bundled PostgreSQL; with neither and `postgresql.enabled` false, the chart
+refuses to render. A value passed here is written to a Secret
 by the chart **and** kept in the release's own storage, where `helm get
 values` reads it.
 
@@ -73,17 +76,22 @@ values` reads it.
 
 | Value | Default | Notes |
 |---|---|---|
-| `artifacts.mode` | `relay` | |
+| `artifacts.mode` | `relay` | `relay` or `object-store`; anything else is a render failure |
 | `artifacts.pvc.enabled` | `true` | |
 | `artifacts.pvc.accessMode` | `ReadWriteOnce` | |
 | `artifacts.pvc.size` | `50Gi` | |
 | `artifacts.pvc.storageClass` | `""` | |
 | `artifacts.pvc.existingClaim` | `""` | |
 | `artifacts.mountPath` | `/var/lib/haliphron/artifacts` | |
-| `artifacts.maxBytesPerRun` | `1Gi` | |
+| `artifacts.maxBytesPerRun` | `1Gi` | a plain number of bytes or a `Ki`, `Mi`, `Gi` or `Ti` quantity |
 | `artifacts.retention.logs` | `720h` | 30 days |
 | `artifacts.retention.results` | `4320h` | 180 days |
 | `artifacts.retention.artifacts` | `2160h` | 90 days |
+
+The chart refuses to render relay mode with `artifacts.pvc.enabled` off and no
+`existingClaim`, and relay mode with more than one `backend.replicaCount` on a
+`ReadWriteOnce` claim. Object-store mode needs `objectStorage.accessKey`,
+`objectStorage.existingSecret` or `minio.enabled`.
 
 ### Object storage
 
@@ -109,7 +117,7 @@ values` reads it.
 | `encryption.existingSecretKey` | `kek` | |
 
 `encryption.key` together with `encryption.existingSecret` is a render
-failure, not a resolution.
+failure, not a resolution, and so is an `encryption.key` under 16 characters.
 
 The generated key is read back on every later render, so `helm upgrade` does
 not rotate it. `helm template` cannot perform the read-back; under GitOps, set
@@ -128,7 +136,9 @@ not rotate it. `helm template` cannot perform the read-back; under GitOps, set
 | `bootstrapToken.ttl` | `""` | empty means no expiry |
 
 `bootstrapToken.value` together with `bootstrapToken.existingSecret` is a
-render failure.
+render failure, and so is a `bootstrapToken.value` under 16 characters. A
+generated token is `hlt_` and 32 random characters, read back on every later
+render like the key.
 
 The token is installed once, by digest. A revoked or expired bootstrap row is
 not reinstated on the next start.
@@ -137,7 +147,7 @@ not reinstated on the next start.
 
 | Value | Default |
 |---|---|
-| `agent.image` | `javdet/haliphron-agent:{{ .Chart.AppVersion }}`, rendered with `tpl` |
+| `agent.image` | `javdet/haliphron-agent:{{ .Chart.AppVersion }}`, rendered with `tpl`; empty is a render failure |
 | `agent.imagePullPolicy` | `IfNotPresent` |
 | `agent.nodeSelector` | `{}` |
 | `agent.tolerations` | `[]` |
@@ -146,12 +156,19 @@ not reinstated on the next start.
 | `agent.timeoutSeconds` | `3600` |
 | `agent.ttlSeconds` | `86400` |
 | `agent.maxInfraRetries` | `3` — 0 to 10; the pause before each retry doubles from 30 s |
-| `agent.maxRunDepth` | `4` |
+| `agent.maxRunDepth` | `4` — the backend's own default, without the chart, is 8 |
 | `agent.maxRunChildren` | `10` |
 | `agent.maxPromptBytes` | `0` — keeps the backend's own limit |
+| `agent.inputs.maxFiles` | `0` — keeps the backend's own limit, 10 files; at most 32 |
+| `agent.inputs.maxFileBytes` | `0` — keeps the backend's own limit, 10 MiB; at most 100 MiB |
+| `agent.inputs.maxBytesPerRun` | `0` — keeps the backend's own limit, 25 MiB; at most 100 MiB |
 | `agent.logChunkIntervalSeconds` | `5` |
 | `agent.otlpEndpoint` | `""` |
 | `agent.toolPolicy.allow`, `agent.toolPolicy.deny` | `[]` |
+
+`agent.inputs` bounds the files attached to a chat request that are delivered
+to the agent under `/workspace/.haliphron/inputs/`. A file over a cap is named
+in the prompt as not available instead.
 
 `agent.toolPolicy` is the installation's policy ceiling. A deny here cannot be
 lifted by a role.
@@ -307,7 +324,8 @@ every message. See [connect a Telegram bot](../how-to/connect-a-telegram-bot.md)
 | `frontend.tolerations` | `[]` |
 
 Enabling the frontend points the `api` entrypoint at the UI, which proxies
-`/api` through to the backend.
+`/api` through to the backend. It needs `backend.mode` `all` or `api`; in any
+other mode it is a render failure.
 
 ### Service and networking
 
@@ -390,7 +408,8 @@ The chart writes routes and never writes a Gateway.
 | `metrics.serviceMonitor.namespace` | `""` |
 | `metrics.serviceMonitor.interval` | `30s` |
 | `metrics.serviceMonitor.scrapeTimeout` | `10s` |
-| `metrics.serviceMonitor.labels`, `.relabelings` | `{}` / `[]` |
+| `metrics.serviceMonitor.labels` | `{}` |
+| `metrics.serviceMonitor.relabelings`, `.metricRelabelings` | `[]` |
 | `metrics.dashboard.enabled` | `false` |
 | `metrics.dashboard.namespace` | `""` |
 | `metrics.dashboard.labels` | `grafana_dashboard: "1"` |
@@ -398,9 +417,28 @@ The chart writes routes and never writes a Gateway.
 | `metrics.prometheusRule.namespace` | `""` |
 | `metrics.prometheusRule.labels` | `{}` |
 | `metrics.prometheusRule.costJumpRatio` | `2` |
+| `metrics.networkPolicy.from` | `[]` |
 
 The backend serves Prometheus metrics at `/metrics` on the health port. The
 series are listed in [the REST API reference](rest-api.md).
+
+`metrics.serviceMonitor` and `metrics.prometheusRule` need the
+prometheus-operator CRDs; the install fails on a cluster without them. An empty
+`namespace` installs the object beside the release.
+
+`metrics.dashboard` installs a ConfigMap holding a Grafana dashboard of cost,
+tokens and durations per role, for the Grafana sidecar of kube-prometheus-stack.
+The sidecar must watch the namespace it lands in and select on its `labels`.
+
+`metrics.prometheusRule` installs two alerts: `HaliphronAnalyticsBehind`
+(warning), when the run analytics are more than 30 minutes behind for 15
+minutes, and `HaliphronRoleCostJump` (info), when a role's cost per attempt
+over the last day is more than `costJumpRatio` times the week before, for a
+role that spent more than a dollar that day.
+
+`metrics.networkPolicy.from` lists who may scrape the health port when
+`networkPolicy.enabled` is set and `ingressFrom` is narrowed. It opens that
+port alone.
 
 ### Subcharts
 
@@ -448,9 +486,9 @@ is met.
 | Value | Default | Notes |
 |---|---|---|
 | `cluster.name` | `""` | required |
-| `cluster.labels` | `{}` | placement facts, matched by a role's `clusterSelector` |
+| `cluster.labels` | `{}` | reported at registration; this release's placement does not match them against a role's [`clusterSelector`](role-spec.md#clusterselector) |
 | `cluster.capacitySlots` | `8` | concurrent runs; maximum 256 |
-| `cluster.runtimes` | `[claude-code, codex, opencode]` | |
+| `cluster.runtimes` | `[claude-code, codex, opencode]` | the agent types this cluster accepts; empty is a render failure |
 | `identity.secretName` | `haliphron-cluster-identity` | holds the Ed25519 pair |
 
 ### Backend connection
@@ -461,6 +499,10 @@ is met.
 | `backend.bootstrapToken` | `""` | |
 | `backend.bootstrapTokenExistingSecret` | `""` | keeps the token out of `kubectl describe` |
 | `backend.bootstrapTokenExistingSecretKey` | `token` | |
+
+One of `backend.bootstrapToken` and `backend.bootstrapTokenExistingSecret` must
+be set, or the chart refuses to render. Either way the token reaches the
+controller as a file.
 
 ### The agents' namespace
 
@@ -535,6 +577,10 @@ only on clusters that reported it.
 | `agents.environments.imageVolumes` | `false` | set `true` only on a cluster whose API server and kubelets have the `ImageVolume` feature (beta, off by default before 1.35) and whose runtime supports it (containerd 2.1+, CRI-O). An API server without it drops an image volume silently, so the controller refuses to start with an `image` entry unless this is `true` |
 | `agents.environments.items` | `[]` | a list of `{name, pvc: {claimName}}` or `{name, image: {reference, pullPolicy, pullSecrets}}` |
 
+They reach the controller as `HALIPHRON_AGENT_ENVIRONMENTS` (the list as JSON)
+and `HALIPHRON_IMAGE_VOLUMES`. A list with any defect stops the controller from
+starting.
+
 `name` is `^[a-z0-9][a-z0-9._-]{0,62}$` and unique. A `pvc` claim lives in the
 agent namespace and is mounted read-only by every agent pod that names it, on
 whichever node, so on a cluster of more than one node it has to be
@@ -548,7 +594,7 @@ environment as immutable: a new version is a new name.
 | Value | Default | Notes |
 |---|---|---|
 | `controller.replicaCount` | `1` | |
-| `controller.callbackURL` | `""` | required |
+| `controller.callbackURL` | `""` | empty is the callback Service, `http://<service>.<release namespace>.svc.cluster.local:<callbackPort>` |
 | `controller.callbackPort` | `8083` | |
 | `controller.healthPort` | `8081` | |
 | `controller.metricsPort` | `9090` | |
@@ -571,7 +617,8 @@ environment as immutable: a new version is a new name.
 | `controller.podAnnotations`, `.podLabels`, `.nodeSelector`, `.affinity` | `{}` | |
 | `controller.tolerations` | `[]` | |
 | `controller.priorityClassName` | `""` | |
-| `controller.networkPolicy.enabled` | `false` | |
+| `controller.podSecurityContext`, `.securityContext` | as below | |
+| `controller.networkPolicy.enabled` | `false` | when on, an ingress policy: only the agents' namespace may reach the controller, and only its callback port, so a Prometheus scrape of the metrics port is refused too. Egress is not restricted |
 
 The spool is where reports queue while the control plane is unreachable.
 Disabling its persistence means a controller restart during an outage loses
@@ -587,9 +634,9 @@ root filesystem, all capabilities dropped, `RuntimeDefault` seccomp.
 | `serviceAccount.create` | `true` | |
 | `serviceAccount.name`, `.annotations` | `""` / `{}` | |
 | `rbac.create` | `true` | |
-| `rbac.scope` | `namespaced` | |
+| `rbac.scope` | `namespaced` | `namespaced` binds the controller's ClusterRole with a RoleBinding in each of its two namespaces; `cluster` binds it cluster-wide. Anything else is a render failure |
 | `crd.install` | `true` | |
-| `crd.conversionWebhook.enabled` | `false` | |
+| `crd.conversionWebhook.enabled` | `false` | needs `crd.install` |
 | `crd.conversionWebhook.issuerRef` | `{}` | |
 | `metrics.serviceMonitor.enabled` | `false` | |
 | `metrics.serviceMonitor.namespace` | `""` | |

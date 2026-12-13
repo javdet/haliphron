@@ -6,8 +6,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Haliphron runs headless coding agents (claude-code, codex, opencode) as one-shot Kubernetes Jobs — or as
 containers on one Docker host, through the second controller in `dockerhost/` — on
-request from REST, MCP, Slack or a UI, and orchestrates them into workflows. On-prem, single
-tenant, delivered as two Helm charts.
+request from REST, MCP, a chat bot (Mattermost, Slack, Telegram), an Alertmanager alert, a
+schedule or a UI, and orchestrates them into workflows. On-prem, single tenant, delivered as
+two Helm charts, plus an install bundle for the Docker host runtime (`deploy/dockerhost/`).
 
 The repository is currently phase 1 of five (see section 19 of `docs/architecture.md`): the
 vertical `run_agent` slice. `frontend/` is the React UI, served by nginx that proxies `/api`
@@ -41,10 +42,13 @@ make dockerhost-build dockerhost-image
 make dockerhost-e2e                   # opt-in, Linux, root: a real daemon and real iptables
 make image-build                      # the agent image
 make chart-lint chart-template chart-package
+make frontend-check frontend-build    # the UI, in a node container: typecheck, bundle
 ```
 
-`make generate` also runs `gofmt -l`, `go build` and `go vet` over `api/` and `controller/`;
-a non-empty `gofmt -l` is a failure. There is no golangci-lint.
+`make generate` also runs `gofmt -l`, `go build` and `go vet` over `api/` and `controller/`.
+There `gofmt -l` only lists unformatted files, it does not fail the target: treat a non-empty
+list as a failure all the same. `make dockerhost-test` does fail on one. There is no
+golangci-lint.
 
 ### Running a single test
 
@@ -56,7 +60,7 @@ what keep the module and build caches warm, and `GOMAXPROCS=2` is deliberate.
 docker run --rm -e GOMAXPROCS=2 \
   -v haliphron-gomod:/go/pkg/mod -v haliphron-gocache:/root/.cache/go-build \
   -v "$PWD":/w -w /w golang:1.26 \
-  sh -c 'cd /w/image && go test -count=1 -race -run TestAFailedPushLeavesTheResultAlreadyInStorage ./entrypoint'
+  sh -c 'cd /w/test/image && go test -count=1 -race -run TestAFailedPushLeavesTheResultAlreadyInStorage ./...'
 ```
 
 For a suite that needs envtest (`test/contract`, `controller/...`, `test/controller`), add
@@ -89,7 +93,7 @@ NetworkPolicy.
 | Module | What |
 |---|---|
 | `api/` | the four wire contracts as Go types + OpenAPI/JSON Schema. Depends on nothing internal |
-| `backend/` | control plane: `restapi` `mcp` `clusterapi` listeners and the `mattermost` bot adapter → `app` use cases → `store` (pgx) |
+| `backend/` | control plane: `restapi` `mcp` `clusterapi` listeners and the `mattermost` `slack` `telegram` bot adapters → `app` use cases → `store` (pgx) |
 | `controller/` | the in-cluster controller: `lease` → `materialize` → `agentrun` reconciler → `launcher` (Job) |
 | `dockerhost/` | the second runtime, one Docker host: `lease` → `materialize` (SQLite row) → `reconcile` → `launcher` (container); reuses `controller/`'s Kubernetes-free packages and its env builder. Contract: `docs/contracts/docker-host.md` |
 | `image/` | the agent image entrypoint: twenty-one phases, `entrypoint/runner.go` is the spine |
@@ -101,10 +105,12 @@ Backend layering is hexagonal and enforced by convention: listeners are transpor
 holds every rule, `store` is SQL. The reason is stated in the package comment of
 `backend/app/service.go` — the REST path and the MCP path must not admit runs by different
 rules, and the ingest path and the heartbeat path must not apply reports by different ones.
-Put a new rule in `app`, not in a handler. The Mattermost bot follows the same split:
+Put a new rule in `app`, not in a handler. The chat bots follow the same split:
 `backend/mattermost` decodes WebSocket events and outgoing-webhook deliveries and makes REST
-calls, and `app/chat.go` decides what is a request, builds the prompt and renders replies. Every
-API replica holds its own socket, and a webhook may deliver the same post again, so the
+calls (`backend/slack` and `backend/telegram` do the same for Socket Mode and the Bot API's long
+poll), and `app/chat.go` with `chatprompt.go` and `chatreply.go` decides what is a request,
+builds the prompt and renders replies. Every API replica holds its own socket (Telegram's one
+poller is the exception, below), and a webhook may deliver the same post again, so the
 `chat_triggers` claim (keyed by post id) is what makes one run per message.
 
 The HTTP stack is stdlib `net/http`, not gin, despite what `docs/architecture.md` says.
@@ -149,10 +155,11 @@ against it, including the rules that only fire on failure (epoch fencing, report
 the two deadlines). A permissive fake is worse than none. `controller/` deliberately does not
 depend on `fake/`, so nothing that ships to a customer can carry a test double.
 
-Known divergence worth checking before asserting against it: `fake/controller/materialize.go`
-sets `runAsUser: 65532` where the real `controller/launcher` uses 1000 (the agent image is
-`USER 1000:1000`), and its `containerEnv` omits `HALIPHRON_CREATE_PR`, `SUBMODULES`, `LFS`,
-`CLONE_DEPTH` and `LOG_CHUNK_SECONDS` — the image reads an absent `CREATE_PR` as false.
+Known divergence worth checking before asserting against it: `fake/controller/materialize.go`'s
+`containerEnv` omits `HALIPHRON_LOG_CHUNK_SECONDS`, which the real `controller/launcher` sets
+from the spec's `observability.logChunkIntervalSeconds`, so a run under the fake controller
+uploads log chunks at the image's default interval. It sets `HALIPHRON_CREATE_PR` explicitly, as the launcher does:
+the image reads an absent boolean as false.
 
 ## Invariants that are easy to break
 
@@ -179,8 +186,8 @@ on the grounds that the work cannot have started, so the Job waits for the ack (
 CR annotation) and a run that never gets one is discarded rather than launched.
 
 **The lease body is never logged.** It is the one message carrying secret material in the
-clear — an hour-long git token, a model key, bucket capabilities. There is no debug mode that
-prints it, and `controller/clusterapi/client_test.go` asserts so.
+clear — a git token (the operator's stored one, unnarrowed, in phase 1), a model key, bucket
+capabilities. There is no debug mode that prints it, and `controller/clusterapi/client_test.go` asserts so.
 
 **A failure is acted on by its `Problem.action`, never by its status code.** Two independently
 written sides always diverge on what a 409 means. `controller/clusterapi/client.go` is the only
@@ -301,5 +308,6 @@ UI or report must reflect that, or the system systematically claims success it d
 
 `docs/architecture.md` is the rationale for all of the above (section 7 for the pull model,
 9.1–9.3 for the stores and the duplicate guard, 11 for the image, 14 for security, 19 for
-phasing). `agent-orkestrator.md` is the original requirements source. Each of
-`controller/`, `image/`, `fake/` and `deploy/` has a README with the rules specific to it.
+phasing). The original requirements source, `agent-orkestrator.md`, was removed from the
+repository in 353a500 and survives only in git history. Each of `controller/`, `dockerhost/`,
+`image/`, `fake/`, `frontend/` and `deploy/` has a README with the rules specific to it.

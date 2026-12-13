@@ -111,10 +111,18 @@ key encryption key.
 reference — that the backend never resolves itself. Nothing sensitive is
 stored, and no key is needed.
 
-An installation whose secrets already live in Vault can run with no key at
-all. The backend starts, says so, and serves referenced secrets; managed ones
-are simply unavailable. Refusing to start would make the key mandatory for
-installations that had deliberately chosen not to need it.
+That is the design, and only half of it is built. A reference can be stored
+and listed, but nothing resolves one yet: asked for the value, the store
+answers that the secret is a reference (`ErrSecretNotManaged` in
+`backend/store/secrets.go`), before it even looks for a key. A model key or a
+git token stored as a reference is reported as a problem and cannot be carried
+by a lease; a role's `secretEnv` naming one leaves the variable out. Today,
+anything a run needs has to be a managed secret.
+
+The backend still starts with no key, says so once, and refuses every managed
+write. Refusing to start would make the key mandatory for installations that
+had deliberately chosen not to need it — but until references resolve, such an
+installation cannot hand a run a credential.
 
 A secret cannot be both. Sending `value` and `ref` together is refused rather
 than resolved, which is the same instinct that makes the chart refuse

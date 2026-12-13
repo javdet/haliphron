@@ -1,8 +1,9 @@
 # About the architecture
 
 Haliphron runs headless coding agents as one-shot Kubernetes Jobs, on request
-from REST, MCP, a Mattermost bot or a UI. It is delivered on-prem, single-tenant, as two
-Helm charts.
+from REST, MCP, a chat bot (Mattermost, Slack or Telegram), an Alertmanager
+alert, a schedule or a UI. It is delivered on-prem, single-tenant, as two Helm
+charts.
 
 That last sentence does more work than it looks. It is why there are two
 charts rather than one, why the control plane holds no cluster credentials,
@@ -22,6 +23,7 @@ C4Context
   Person(operator, "Platform operator", "Installs the control plane, registers clusters, manages credentials")
   Person(engineer, "Engineer", "Submits runs and reads their results")
   Person(caller, "External agent or automation", "An IDE, another agent or a CI job that starts runs")
+  Person(chatuser, "Chat user", "Mentions the bot in Mattermost, Slack or Telegram")
 
   System(haliphron, "Haliphron", "Runs coding agents as one-shot Kubernetes Jobs and reports what they did")
 
@@ -29,10 +31,15 @@ C4Context
   System_Ext(forge, "Git forge", "GitHub or GitLab: the repository and the pull request")
   System_Ext(llm, "Model provider", "OpenRouter, Anthropic or a compatible endpoint")
   System_Ext(mcpext, "External MCP servers", "Extra tools an agent may be given")
+  System_Ext(chat, "Chat platforms", "Mattermost, Slack, Telegram")
+  System_Ext(alertmanager, "Prometheus Alertmanager", "Sends alerts to a receiver")
 
   Rel(operator, haliphron, "Configures", "HTTPS")
   Rel(engineer, haliphron, "Submits runs to", "HTTPS")
   Rel(caller, haliphron, "Starts runs in", "MCP over HTTPS")
+  Rel(chatuser, chat, "Asks the bot in")
+  BiRel(haliphron, chat, "Reads requests from and answers in", "WebSocket, webhooks, Bot API")
+  Rel(alertmanager, haliphron, "Delivers alerts to", "Webhook over HTTPS")
   Rel_Back(haliphron, clusters, "Fetch work from and report back to", "HTTPS")
   Rel(clusters, forge, "Clone from and open pull requests on", "HTTPS")
   Rel(clusters, llm, "Send prompts to", "HTTPS")
@@ -40,7 +47,10 @@ C4Context
 ```
 
 Note the direction of the arrow between Haliphron and the clusters. There is
-one, and it points **out of** the cluster. Every other decision follows from
+one, and it points **out of** the cluster. A "cluster" here may also be a single
+Linux machine with Docker: the [Docker host
+runtime](../contracts/docker-host.md) leases work over the same protocol and
+runs each agent as a container instead of a Job. Every other decision follows from
 it; see [the pull model](the-pull-model.md).
 
 Note also what is not in the diagram. There is no identity provider. The
@@ -57,8 +67,8 @@ where the design's priorities show.
 | External system | When it fails | What Haliphron does |
 |---|---|---|
 | Model provider | the agent cannot work | `failureClass=agent`; no automatic retry |
-| Git forge | no clone, or no pull request | `infra` on the clone and retried; `git` on the push, and **the result is already saved** |
-| Target cluster | stops fetching work | runs stay `Queued` with a reason; the cluster goes `Unreachable` |
+| Git forge | no clone, or no pull request | `git` (exit 20), retried by the controller; on a failed push **the result is already saved** |
+| Target cluster | stops fetching work | the cluster goes `Unreachable` and placement stops choosing it; a lease it took and never acknowledged is reassigned |
 | Object storage | no result | `CompletedWithoutResult` |
 | The control plane | unavailable | work already taken is driven to completion; reports queue and are sent later |
 
@@ -78,7 +88,7 @@ C4Container
 
   Container_Boundary(cp, "Control plane — one installation") {
     Container(frontend, "Frontend", "React, nginx", "The web UI; proxies /api to the backend on one origin")
-    Container(backend, "Backend", "Go, net/http", "REST, MCP and Cluster API listeners; admission, leasing and reporting")
+    Container(backend, "Backend", "Go, net/http", "REST, MCP and Cluster API listeners, chat adapters, background loops; admission, leasing and reporting")
     ContainerDb(pg, "PostgreSQL", "PostgreSQL 16+", "Runs, attempts, clusters, roles, secrets, tokens")
     ContainerDb(objects, "Artifact storage", "Filesystem volume or S3-compatible", "Results, logs and output envelopes")
   }
@@ -162,14 +172,15 @@ The same shape appears in the controller, for the same reason: `lease` →
 `materialize` → the `agentrun` reconciler → `launcher`. The reconciler is
 where policy lives; the rest is mechanism.
 
-## Four contracts, and why they are written down
+## Five contracts, and why they are written down
 
-The system is built at four seams — between the backend and the controller,
+The system is built at five seams — between the backend and the controller,
 between the controller and Kubernetes, between the controller and the agent
-pod, and between the backend and its database. Each has a document in
-`docs/contracts/` that is normative rather than descriptive.
+pod, between the backend and its database, and, for the second runtime, between
+the Docker host controller and Docker and the host's network. Each has a
+document in `docs/contracts/` that is normative rather than descriptive.
 
-Three of the four separate components that were developed in parallel, against
+Three of the first four separate components that were developed in parallel, against
 fakes, before the other side existed. That is the immediate reason they were
 written first. The lasting reason is different, and is covered in [why the
 contracts are normative](why-the-contracts-are-normative.md): the documents
@@ -223,15 +234,18 @@ What does not exist, and is designed but unimplemented:
   schedule admits a run from a template on a cron expression, fenced so that
   several replicas fire each slot once — but its only target is a run until
   the engine exists.
-- **Multi-cluster placement by labels and capacity**, beyond the basic
-  selector.
-- **Tracing, dashboards, budgets, auditing as a product surface.**
+- **Multi-cluster placement by labels.** A role's `clusterSelector` is
+  stored and not applied; placement chooses among `Active` clusters by the
+  run's agent, its environments and free slots.
+- **Tracing, budgets, auditing as a product surface.** What exists is
+  per-role cost and token statistics, Prometheus counters and an optional
+  Grafana dashboard.
 
 Two things follow. First, the design document describes a larger system than
 the one you can install; where the two disagree, this documentation set
 describes what is built. Second, some mechanisms here look over-engineered for
-what they currently do — the `writes` attribute, the depth limit on
-agent-started runs, the structured output envelope — because they are load
+what they currently do — the depth limit on agent-started runs, the
+structured output envelope — because they are load
 paths for phases that have not arrived. That is a bet, and it may not pay off
 evenly.
 

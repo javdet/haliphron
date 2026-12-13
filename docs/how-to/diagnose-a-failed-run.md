@@ -50,7 +50,8 @@ Read it this way:
 - **`attempt` climbing, `epoch` flat** — the cluster retried locally. An
   `infra` or `git` failure it was allowed to handle.
 - **`epoch` climbing** — the control plane took ownership back and reassigned
-  the work. The cluster stopped reporting, or never acknowledged the lease.
+  the work. The cluster stopped reporting, never acknowledged the lease, or
+  refused it; or someone used `retry`.
 - **`cluster_id` changing** — it moved between clusters. Compare the failures;
   one cluster failing where another succeeds is an infrastructure fault, not
   an agent one.
@@ -67,8 +68,10 @@ curl -s "https://haliphron.example.com/api/v1/runs/$RUN_ID/logs" \
   -H "Authorization: Bearer $TOKEN"
 ```
 
-Fetch the chunks by their `url`. Chunk numbering continues across attempts, so
-one listing covers the whole run.
+Fetch the chunks by their `url`, with the same bearer token when it is a path
+on the API. Chunk numbering continues across attempts, so one listing covers
+the whole run. A page holds 100 chunks (`limit`, at most 500); page with
+`after=` set to the previous response's `next_after`.
 
 Everything uploaded has been through the redactor. A secret missing from the
 logs is not evidence that it was missing from the run.
@@ -78,15 +81,31 @@ logs is not evidence that it was missing from the run.
 ### Exit 30, class `config`
 
 The run was misconfigured. The cluster does not retry it, because a retry
-would get the same answer. `status_message` names what was wrong.
+would get the same answer. `status_reason` names the cause and
+`status_message` says what was wrong; the [exit code
+reference](../reference/statuses-and-exit-codes.md#exit-codes) lists the usual
+reasons.
 
-Usually a missing model key or git token — see [how to give runs a git token
-and a model key](provide-run-credentials.md) — or MCP servers that did not
-come up, caught by the `mcp-verify` phase. Both are refused before the model
-is called, so nothing was spent.
+Usually one of these, all refused before the model is called, so nothing was
+spent:
+
+- **No model key** for the run's agent, or **no git token** stored for a run
+  with a repository. The pod stops before its first phase and cannot report,
+  so `status` reads `CompletedWithoutResult` and the message (`MissingSecret`,
+  naming `llm-api-key` or `git-token`) is only on the pod's stderr (see [Go
+  into the cluster](#go-into-the-cluster-if-you-have-to)). See [how to give
+  runs a git token and a model key](provide-run-credentials.md).
+- **`CredentialMismatch`** — a Claude subscription token given to a codex or
+  opencode run. Point the role at a key for its agent.
+- **`MCPServersUnavailable`** — MCP servers that did not come up, caught by
+  the `mcp-verify` phase.
+- **`EnvironmentMissing`** — one of the role's
+  [environments](../reference/role-spec.md#environments) is not mounted or is
+  empty in the pod. Fix the cluster's `agents.environments` entry.
 
 A git refusal that a retry would repeat is exit 30 too, not 20: a 401, 403 or
-404 on clone or push, a protected branch, no permission to open a pull request.
+404 on clone or push — a token that cannot open the repository is one — a
+protected branch, no permission to open a pull request.
 When that happens in `push` or `pr`, the agent has already run and **its result
 is in storage** (see exit 20 below). Fix the token's access or the branch
 protection, then resubmit.
@@ -127,19 +146,36 @@ The platform stopped the process. 137 is SIGKILL — OOMKilled or eviction; 143
 is SIGTERM — a drain or preemption. Both classify `infra` and are retried.
 
 A repeated 137 means the pod needs more memory. Raise `resources.memory` on
-the role.
+the role. A role that requests less memory than its limit
+(`resources.requests.memory`) can also be evicted when the node runs short;
+raise the request or drop it. Either way, start a new run: a retry replays the
+resources the run was admitted with.
 
 ### `status` is `CompletedWithoutResult`
 
 The run reached a terminal phase and its completion report never arrived. Its
 recorded cost is zero, and that zero is not the truth.
 
-Check whether the cluster is still reporting:
+With exit code 30, the pod stopped before its first phase — most often because
+no model key or git token reached it — and never had a report to send. Read its stderr
+(below). Otherwise, check whether the cluster is still reporting:
 
 ```sh
 curl -s https://haliphron.example.com/api/v1/clusters \
   -H "Authorization: Bearer $TOKEN"
 ```
+
+### `status` is `Failed` with no exit code
+
+No pod ran. `status_reason` says why:
+
+- `NoEligibleCluster` — a controller refused the lease and no other cluster
+  was left. `status_message` carries the refusal, for example `InvalidSpec:`
+  naming a field: a malformed resource quantity, or a request above its limit.
+  Fix the role and start a new run.
+- `AckTimeoutExhausted` — leases kept expiring without the cluster
+  acknowledging them. Check the controller, and that the backend can build the
+  lease: a model key or git token stored as a reference cannot be.
 
 ### `status` is `Unknown`
 
@@ -149,15 +185,23 @@ controller clears it in one heartbeat.
 
 ### The run sits in `Queued`
 
-Nothing has leased it. Either no cluster is `Active`, every cluster is at
-capacity, or no cluster matches the role's `clusterSelector`.
+Nothing has leased it. A run is placed only on a cluster that is `Active`, not
+`quota_exhausted`, lists the run's agent among its `runtimes`, reports every one
+of the role's `environments`, and has not refused this run before. Once placed,
+it waits for a free slot on that cluster. It also waits when its cluster's
+controller is too old to declare a feature the run needs: `extraRepos` for a
+run with [several repositories](run-across-several-repositories.md),
+`environments` for a role with environments.
 
 ```sh
 curl -s https://haliphron.example.com/api/v1/clusters \
   -H "Authorization: Bearer $TOKEN"
 ```
 
-Compare `free_slots` and `quota_exhausted` against the run's role.
+Compare `runtimes`, `environments`, `free_slots` and `quota_exhausted` against
+the run's agent and role. A `status_reason` of `MaterializationRefused` or
+`AckDeadlineExceeded` means a cluster already had it and gave it back;
+`status_message` says why.
 
 ## Go into the cluster if you have to
 
@@ -165,13 +209,18 @@ Everything above works without cluster access, and should be exhausted first.
 When you do need to look:
 
 ```sh
-kubectl -n haliphron-agents get agentrun $RUN_ID_LOWERCASED -o yaml
+kubectl -n haliphron-agents get agentrun ar-$RUN_ID_LOWERCASED -o yaml
 kubectl -n haliphron-agents describe job $JOB_NAME
 kubectl -n haliphron-agents logs $POD_NAME
 ```
 
-The run identifier is lowercased to become a Kubernetes object name. `job_name`
-and `pod_name` come from the attempt ledger.
+The AgentRun is named `ar-` and the run identifier, lowercased; each attempt's
+Job adds `-j<attempt>`. `job_name` and `pod_name` come from the attempt ledger.
+
+The pod's own log is where a failure before the pipeline is explained — no
+model key, an unreadable secret mount — and every failed phase, panic and
+crashed agent CLI is repeated there too, redacted. On a Docker host, the same
+lines are in `docker logs haliphron-<run id, lowercased>-<epoch>-a<attempt>`.
 
 Everything that had to survive a restart is in the CR's `status`; anything that
 arrived from the control plane, including cancellation, is an annotation.
@@ -189,3 +238,9 @@ curl -sX POST https://haliphron.example.com/api/v1/runs/$RUN_ID/retry \
 This raises the epoch and issues a fresh lease. Do not use it for `infra` or
 `git` failures without first checking the ledger — those were already retried,
 and if they exhausted their attempts the cause is not transient.
+
+A retry replays what was admitted: the same prompt, the same spec, the same
+model key. It picks up a fix to a stored credential's value, to the cluster, or
+to the role's files, plugins, system prompt and secret variables, which are read
+again at the new lease. A fix to anything else in the role — model, resources,
+MCP servers, tool policy, environments — needs a new run.

@@ -1,13 +1,15 @@
 # Configuration
 
-Both processes are configured entirely from the environment. Every variable is
-prefixed `HALIPHRON_`.
+All three processes are configured entirely from the environment. Every
+variable is prefixed `HALIPHRON_`.
 
 The Helm charts set these from their values; see the [Helm values
-reference](helm-values.md) for the mapping.
+reference](helm-values.md) for the mapping. The Docker host controller has no
+chart: its install script writes them into a `.env` file.
 
 - Backend: [`backend/config/`](../../backend/config/)
 - Controller: [`controller/config/`](../../controller/config/)
+- Docker host controller: [`dockerhost/config/`](../../dockerhost/config/)
 
 ---
 
@@ -21,7 +23,7 @@ reference](helm-values.md) for the mapping.
 | `HALIPHRON_PUBLIC_ADDR` | `:8080` | the REST API |
 | `HALIPHRON_MCP_ADDR` | `:8081` | the MCP endpoint |
 | `HALIPHRON_CLUSTER_ADDR` | `:8082` | the Cluster API |
-| `HALIPHRON_METRICS_ADDR` | `:9090` | health and version |
+| `HALIPHRON_METRICS_ADDR` | `:9090` | health probes, version and Prometheus metrics; served in every mode |
 
 Exactly one release must serve `cluster` or `all`: the expiry scanners run
 wherever the Cluster API does.
@@ -42,7 +44,7 @@ Every replica calls the migration; an advisory lock serialises them.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `HALIPHRON_ARTIFACT_MODE` | `relay` | `relay` or the object-store mode |
+| `HALIPHRON_ARTIFACT_MODE` | `relay` | `relay` or `object-store`; any other value refuses to start |
 | `HALIPHRON_ARTIFACT_PATH` | `/var/lib/haliphron/artifacts` | the volume, in relay mode |
 | `HALIPHRON_ARTIFACT_MAX_BYTES_PER_RUN` | `1073741824` (1 GiB) | per-run byte budget, enforced in the cluster |
 | `HALIPHRON_ARTIFACT_RETAIN_LOGS` | `720h` (30 days) | |
@@ -56,7 +58,8 @@ rules by the chart instead.
 
 ### Object storage
 
-Object-store mode only.
+Object-store mode only. The process refuses to start in object-store mode
+without an access key and a secret key.
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -74,12 +77,14 @@ Object-store mode only.
 |---|---|---|
 | `HALIPHRON_KEK_ID` | `default` | names the wrapping key |
 | `HALIPHRON_KEK_FILE` | — | path to the key encryption key; checked first |
-| `HALIPHRON_KEK` | — | the key itself, base64 or hex |
+| `HALIPHRON_KEK` | — | the key itself: 32 bytes as base64 or hex, or a passphrase of at least 16 characters that a key is derived from (SHA-256) |
 
 `HALIPHRON_KEK_FILE` is checked before `HALIPHRON_KEK`.
 
-With no key at all, the backend starts and says so. Managed secrets are
-unavailable; referenced secrets still work.
+With no key at all, the backend starts and says so. Writing a managed secret
+is then refused with `409 no_kek`, and nothing that needs one — a model key, the
+git token, a role's secret variables — can be handed to a run. Referenced
+secrets do not stand in: the backend never resolves a reference into a lease.
 
 ### The first admin token
 
@@ -107,7 +112,7 @@ Set here and handed to every controller at registration.
 | `HALIPHRON_MAX_ACK_EXPIRIES` | `5` | ack expiries before a run is failed |
 
 `HALIPHRON_MAX_WAIT_SECONDS` is the number every proxy in front of the Cluster
-API must tolerate on a read.
+API must tolerate on a read. Above 30 the process refuses to start.
 
 ### Controller version range
 
@@ -140,7 +145,7 @@ Filled in at admission when the request does not state them.
 |---|---|---|
 | `HALIPHRON_MAX_PROMPT_BYTES` | `524288` (512 KiB) | over this, admission answers 413 |
 | `HALIPHRON_INPUT_MAX_FILES` | `10` | files attached to a chat request that are delivered to the agent, at most 32 |
-| `HALIPHRON_INPUT_MAX_FILE_BYTES` | `10485760` (10 MiB) | one attached file; a larger one is named in the prompt as not available |
+| `HALIPHRON_INPUT_MAX_FILE_BYTES` | `10485760` (10 MiB) | one attached file, at most 100 MiB; a larger one is named in the prompt as not available |
 | `HALIPHRON_INPUT_MAX_BYTES_PER_RUN` | `26214400` (25 MiB) | all attached files of one run together, at most 100 MiB |
 | `HALIPHRON_MAX_RUN_DEPTH` | `8` | how deep agent-started runs may nest |
 | `HALIPHRON_MAX_RUN_CHILDREN` | `10` | children one run may start |
@@ -169,9 +174,9 @@ in, which is capped at 1 MiB across all its keys together.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `HALIPHRON_SWEEP_INTERVAL` | `5s` | lease and ack expiry scan |
-| `HALIPHRON_REAP_INTERVAL` | `1h` | artifact retention scan (relay mode), run retention scan and audit log partitions |
-| `HALIPHRON_SCHEDULE_INTERVAL` | `10s` | how often due schedules are fired; the most a fire can be late |
+| `HALIPHRON_SWEEP_INTERVAL` | `5s` | the expiry scan: leases, acks, silent clusters, expired resource locks and deferred runs; it also places queued runs |
+| `HALIPHRON_REAP_INTERVAL` | `1h` | the housekeeping loops: artifact retention (relay mode), run retention, note and audit log partitions and run analytics |
+| `HALIPHRON_SCHEDULE_INTERVAL` | `10s` | how often due schedules and deferred runs are fired; the most a fire can be late |
 | `HALIPHRON_RUN_RETENTION` | `0` (keep forever) | delete a run this long after it finished: a Go duration (`2160h`) or a number of days (`90d`); anything else refuses to start |
 | `HALIPHRON_AUDIT_RETENTION` | `0` (keep forever) | drop the audit log's records once they are this old, a whole month at a time; same syntax, `0` or at least `720h` (`30d`), anything else refuses to start |
 | `HALIPHRON_SESSION_MAX_IDLE_SECONDS` | `3600` | the longest idle timeout a role's [session](role-spec.md#session) may have; 60 to 86400 |
@@ -179,8 +184,8 @@ in, which is capped at 1 MiB across all its keys together.
 | `HALIPHRON_SESSION_MAX_TURNS` | `100` | the most turns a session may have; 2 to 1000 |
 | `HALIPHRON_SESSION_MAX_OPEN` | `10` | how many sessions may be open at once; admission refuses one more with `429 session_limit`; 1 to 1000 |
 | `HALIPHRON_NOTE_RETENTION` | `168h` | how long a run's [notes](mcp-tools.md#run-notes) stay readable, counted from the run's admission; `48h` to `720h`, anything else refuses to start |
-| `HALIPHRON_LOG_LEVEL` | `info` | |
-| `HALIPHRON_LOG_FORMAT` | `json` | |
+| `HALIPHRON_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` |
+| `HALIPHRON_LOG_FORMAT` | `json` | `json` or `text` |
 
 `HALIPHRON_RUN_RETENTION` deletes the run and everything stored for it:
 attempts, logs, result and artifacts. It is separate from the retention of
@@ -295,8 +300,8 @@ so it answers only in the chats listed in `HALIPHRON_TELEGRAM_ALLOWED_CHATS`.
 | `HALIPHRON_TELEGRAM_ROLE` | — | required; the role every run from the bot is admitted under |
 | `HALIPHRON_TELEGRAM_REPO` | — | the repository runs are pointed at; empty runs without one |
 | `HALIPHRON_TELEGRAM_BASE_BRANCH` | — | needs `HALIPHRON_TELEGRAM_REPO` |
-| `HALIPHRON_TELEGRAM_ALLOWED_CHATS` | — | required; the chat ids the bot answers in, comma separated (`-1001234567890`; a private chat's id is the user's id). A message from another chat is ignored, and its chat id is logged at info level |
-| `HALIPHRON_TELEGRAM_MAX_POST_RUNES` | `4000` | the longest reply; at most 4096, Telegram's own limit |
+| `HALIPHRON_TELEGRAM_ALLOWED_CHATS` | — | required; the chat ids the bot answers in, comma separated, whole numbers (`-1001234567890`; a private chat's id is the user's id), at most 256. A message from another chat is ignored, and its chat id is logged at info level |
+| `HALIPHRON_TELEGRAM_MAX_POST_RUNES` | `4000` | the longest reply; between 1000 and 4096, Telegram's own limit |
 | `HALIPHRON_TELEGRAM_MAX_THREAD_BYTES` | `65536` | how much topic history is quoted into a prompt |
 | `HALIPHRON_TELEGRAM_THREAD_WINDOW_MINUTES` | `240` | how long a topic keeps listening without a mention while one person talks to the bot; between 0 (never) and 10080 |
 
@@ -326,11 +331,11 @@ it is effectively required only when the two differ — which they should.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `HALIPHRON_BOOTSTRAP_TOKEN_FILE` | — | the one-time registration token; keeps it out of `kubectl describe` |
+| `HALIPHRON_BOOTSTRAP_TOKEN_FILE` | — | the one-time registration token; keeps it out of `kubectl describe`. Wins over the variable |
 | `HALIPHRON_BOOTSTRAP_TOKEN` | — | the same, as a variable |
-| `HALIPHRON_IDENTITY_SECRET` | — | the Secret holding the Ed25519 pair |
+| `HALIPHRON_IDENTITY_SECRET` | `haliphron-controller-identity` | the Secret holding the Ed25519 pair |
 | `HALIPHRON_NAMESPACE` | the service account's namespace | where the controller's own Secret lives |
-| `HALIPHRON_CLUSTER_LABELS` | — | `key=value` pairs; placement facts |
+| `HALIPHRON_CLUSTER_LABELS` | — | `key=value` pairs, comma separated; reported at registration, not used for placement by this release |
 
 When `HALIPHRON_NAMESPACE` is unset the controller reads
 `/var/run/secrets/kubernetes.io/serviceaccount/namespace`.
@@ -340,7 +345,7 @@ When `HALIPHRON_NAMESPACE` is unset the controller reads
 | Variable | Default | Meaning |
 |---|---|---|
 | `HALIPHRON_CAPACITY_SLOTS` | `8` | concurrent runs this cluster accepts; maximum 256 |
-| `HALIPHRON_RUNTIMES` | — | comma-separated agent types this cluster will run |
+| `HALIPHRON_RUNTIMES` | — | comma-separated agent types this cluster will run; empty runs every type |
 
 A `HALIPHRON_CAPACITY_SLOTS` above 256 is a startup failure, not a clamp.
 
@@ -357,6 +362,17 @@ A `HALIPHRON_CAPACITY_SLOTS` above 256 is a startup failure, not a clamp.
 
 After `HALIPHRON_STARTUP_DEADLINE_SECONDS`, a pod that has not started fails
 the run. A permanent `ImagePullBackOff` ends there rather than waiting.
+
+### Agent environments
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `HALIPHRON_AGENT_ENVIRONMENTS` | — | the catalogue of agent environments: a JSON list of `{name, pvc: {claimName}}` or `{name, image: {reference, pullPolicy, pullSecrets}}` |
+| `HALIPHRON_IMAGE_VOLUMES` | `false` | states that this cluster mounts Kubernetes image volumes; without it an `image` entry refuses to start |
+
+A catalogue with any defect — an invalid or repeated name, an entry with no
+source or with both, an unknown field — refuses to start, rather than starting
+with part of it. Only names in the catalogue are ever mounted.
 
 ### Callback, spool and links
 
@@ -376,4 +392,113 @@ durable storage.
 | `HALIPHRON_METRICS_ADDR` | `:9090` | Prometheus metrics |
 | `HALIPHRON_HEALTH_ADDR` | `:8081` | health probes |
 | `HALIPHRON_LOG_LEVEL` | `info` | |
-| `HALIPHRON_K8S_VERSION` | — | reported at registration; read from the API server when unset |
+
+---
+
+## Docker host controller
+
+The second runtime, one Docker host. A name it shares with the Kubernetes
+controller keeps that controller's meaning; the defaults are not always the
+same.
+
+### Required
+
+| Variable | Meaning |
+|---|---|
+| `HALIPHRON_BACKEND_URL` | the control plane's Cluster API root; a trailing slash is trimmed |
+| `HALIPHRON_CLUSTER_NAME` | this host's name, as a cluster |
+| `HALIPHRON_AGENT_DNS` | the resolvers agent containers use, comma or space separated IP addresses. Not defaulted: the firewall allows exactly these |
+| `HALIPHRON_NETCHECK_IMAGE` | the image the network check probes from, normally the agent image; needs `curl`. Not required with `HALIPHRON_INSECURE_SKIP_NETCHECK` |
+
+### Identity and registration
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `HALIPHRON_BOOTSTRAP_TOKEN_FILE` | — | the one-time registration token; wins over the variable |
+| `HALIPHRON_BOOTSTRAP_TOKEN` | — | the same, as a variable |
+| `HALIPHRON_CLUSTER_LABELS` | — | `key=value` pairs, comma separated; reported at registration, not used for placement by this release |
+| `HALIPHRON_CAPACITY_SLOTS` | `4` | concurrent runs this host accepts; maximum 256 |
+| `HALIPHRON_RUNTIMES` | — | comma-separated agent types this host will run; empty runs every type |
+
+The key pair is kept in `identity.json` under the state directory.
+
+### Host layout
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `HALIPHRON_STATE_DIR` | `/var/lib/haliphron` | the SQLite state (`state.db`), the identity and the single-instance lock |
+| `HALIPHRON_RUN_DIR` | `/run/haliphron` | each attempt's secret and role files; must be a tmpfs, so the git token never touches a disk |
+| `HALIPHRON_SPOOL_PATH` | `<state dir>/spool` | where reports queue during a control-plane outage |
+| `HALIPHRON_DISK_PATH` | the state directory | the filesystem whose free space is measured |
+| `HALIPHRON_DOCKER_HOST` | `unix:///var/run/docker.sock` | the Docker daemon |
+| `HALIPHRON_DOCKER_CONFIG` | `/root/.docker/config.json` | registry credentials for pulling agent images |
+
+The state and run directories are bind-mounted into the controller's container
+at the same path as on the host, because the daemon resolves the paths it
+mounts into agent containers on the host.
+
+### Agents network
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `HALIPHRON_AGENT_NETWORK` | `haliphron-agents` | the Docker network agent containers join |
+| `HALIPHRON_AGENT_SUBNET` | `172.31.250.0/24` | its IPv4 subnet; the first host address is the gateway |
+| `HALIPHRON_AGENT_BRIDGE` | `br-haliphron` | the bridge interface's name |
+| `HALIPHRON_CALLBACK_ADDR` | `<gateway>:8083` | where the callback endpoint is served |
+| `HALIPHRON_CALLBACK_URL` | `http://<callback addr>` | what agent containers are told to post their report to |
+
+### Agent containers
+
+Limits the run's spec does not carry, and the size of a run whose spec states
+none.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `HALIPHRON_AGENT_PIDS_LIMIT` | `4096` | |
+| `HALIPHRON_AGENT_NOFILE` | `65536` | open-file limit |
+| `HALIPHRON_AGENT_LOG_DRIVER` | `local` | |
+| `HALIPHRON_AGENT_LOG_MAX_SIZE` | `10m` | |
+| `HALIPHRON_AGENT_LOG_MAX_FILE` | `2` | |
+| `HALIPHRON_AGENT_DEFAULT_CPU` | `2` | |
+| `HALIPHRON_AGENT_DEFAULT_MEMORY` | `4Gi` | |
+| `HALIPHRON_AGENT_DEFAULT_EPHEMERAL_STORAGE` | `10Gi` | |
+| `HALIPHRON_GRACE_SECONDS` | `60` | the container's shutdown budget |
+| `HALIPHRON_DEADLINE_SLACK_SECONDS` | `600` | added to the run timeout for the backstop |
+| `HALIPHRON_STARTUP_DEADLINE_SECONDS` | `600` | how long a container may fail to start before the run fails |
+| `HALIPHRON_ARTIFACT_MAX_BYTES_PER_RUN` | `1073741824` (1 GiB) | per-run byte budget, when the lease does not state one |
+
+### Capacity and disk
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `HALIPHRON_RESERVE_CPU` | `1` | kept back for the OS, the daemon and the controller |
+| `HALIPHRON_RESERVE_MEMORY` | `2Gi` | likewise |
+| `HALIPHRON_DISK_FLOOR` | `20Gi` | below this much free disk, no new leases |
+| `HALIPHRON_DISK_CRITICAL` | `5Gi` | below this, a warning on every heartbeat; running runs are not killed |
+| `HALIPHRON_IMAGE_KEEP` | `3` | most recently used agent images that image collection always keeps |
+
+Sizes take `Ki`, `Mi`, `Gi` or `Ti`, or a plain number of bytes.
+
+### Network check
+
+The host takes no work until a probe container on the agents network has shown
+that the isolation holds: the callback reachable; the host's other ports, the
+cloud metadata address and other agents blocked.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `HALIPHRON_NETCHECK_INTERVAL_SECONDS` | `600` | how often the check runs again |
+| `HALIPHRON_NETCHECK_PUBLIC_URL` | — | a URL that must be reachable, such as the git host |
+| `HALIPHRON_NETCHECK_BLOCKED` | — | further hosts or `host:port` targets that must be blocked, comma or space separated |
+| `HALIPHRON_CONTROL_PLANE_HOST` | — | the address the control plane's published ports answer on when it shares the host; empty means it does not, and its ports are not checked |
+| `HALIPHRON_CONTROL_PLANE_PORTS` | `8080,8081,8082,9090,5432` | the control plane's ports that must be blocked |
+| `HALIPHRON_CONTROL_PLANE_MCP` | — | `host:port` of the control plane's MCP endpoint as an agent reaches it on this host; must be reachable, and is removed from the ports that must be blocked |
+| `HALIPHRON_INSECURE_SKIP_NETCHECK` | `false` | development only: no check, and the host registers with the label `haliphron.io/insecure-network=true` |
+
+### Observability
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `HALIPHRON_METRICS_ADDR` | `127.0.0.1:9091` | Prometheus metrics |
+| `HALIPHRON_HEALTH_ADDR` | `127.0.0.1:8084` | health probes |
+| `HALIPHRON_LOG_LEVEL` | `info` | |

@@ -35,8 +35,9 @@ cluster:
   # renaming it after registration registers a second cluster.
   name: ""
 
-  # Free-form labels the control plane assigns work by: region, tier, whatever
-  # the scheduler is told to match on.
+  # Free-form labels reported to the control plane at registration: region,
+  # tier, whatever. Placement does not use them yet; a role's clusterSelector is
+  # stored but not applied.
   labels: {}
   #  region: eu-central-1
   #  tier: production

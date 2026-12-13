@@ -38,7 +38,13 @@ curl -sX POST https://haliphron.example.com/api/v1/tokens \
 ```
 
 `subject` is recorded as `created_by` on every run the client starts, which is
-what makes the audit log readable later.
+what makes the audit log readable later; without one it is `token:<name>`.
+
+To let the client work only under some roles, add `"allowed_roles":
+["coder","reviewer"]` (not with `admin`). It then sees only those roles in
+`list_roles` and only their runs and schedules, and `run_agent` must name one of
+them. The runs it starts keep the limit, and so do the agents' own tokens and
+their children.
 
 `list_clusters` requires `runs:read` like the rest, but is offered only to
 tokens that are not per-run tokens. The same holds for the role configuration
@@ -61,8 +67,10 @@ token gets twelve: `run_agent`, `get_run_result`, `cancel_run`, `list_runs`,
 `list_roles`, `list_locks`, `get_role`, `list_schedules`, `put_schedule`,
 `delete_schedule`, `run_schedule` and `list_clusters`. An `admin` token
 gets `put_role`, `delete_role` and `inspect_marketplace` as well. A per-run
-token gets the first five and the four lock tools. `initialize` and
-`ping` need no token; everything else does.
+token gets the first five, the four lock tools (`list_locks`, `set_lock`,
+`unset_lock`, `schedule_agent`) and the four note tools (`put_note`,
+`get_note`, `list_notes`, `delete_note`). `initialize` and `ping` need no
+token; everything else does.
 
 ## Start a run
 
@@ -139,10 +147,12 @@ An agent pod is issued a per-run MCP token for the life of its run, so an
 agent can delegate by calling `run_agent` itself.
 
 Such a run is bound to its caller: `parent_run_id` is set, `depth` is one
-greater, and an omitted `role` or `repo` is inherited from the parent. Only the
-parent's working repository is inherited, not its extra ones: a child that
-should work in several repositories passes `repos` itself. Cost is
-charged to the right budget because the chain is recorded.
+greater, and an omitted `role`, `repo` or `max_cost_usd` is inherited from the
+parent. Only the parent's working repository is inherited, not its extra ones:
+a child that should work in several repositories passes `repos` itself. Cost is
+charged to the right budget because the chain is recorded. A child also keeps
+its parent's role limit, so it can be started only under a role its parent's
+team may use.
 
 Two ceilings bound this, both on the control-plane chart:
 
@@ -152,7 +162,8 @@ helm upgrade haliphron deploy/charts/haliphron -n haliphron --reuse-values \
   --set agent.maxRunChildren=10
 ```
 
-A run past the depth limit is refused at admission.
+A run past the depth limit, or past the number of children one run may start
+over its lifetime, is refused at admission.
 
 To trace a chain afterwards:
 
@@ -184,12 +195,17 @@ other's pods. Exactly one release must serve `cluster` or `all`.
 
 ## Read an error
 
-Failures come back as JSON-RPC errors, not as HTTP status codes.
+Failures never come back as HTTP status codes. A refusal the caller can act on
+— a field admission refused, a role outside the token's limit, a run that does
+not exist or has already ended — is a normal tool result with `isError: true`
+and the reason as text, so a model reads it and can correct itself.
+
+A call that could not happen at all is a JSON-RPC error:
 
 | Code | Meaning |
 |---|---|
 | `-32001` | the token is missing or not usable |
-| `-32602` | invalid arguments |
-| `-32601` | no such method |
+| `-32602` | the arguments could not be read |
+| `-32601` | no such method, or no such tool |
 
 `-32001` does not distinguish unknown, revoked and expired tokens.

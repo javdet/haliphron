@@ -29,17 +29,22 @@ is the one component that has to change when that arrives.
 | Page | What it does |
 |---|---|
 | Runs | Filter by status, role, agent and text; submit a run, against one repository or several (**Add repository**); delete a finished run; page with the `before` cursor. A run with several repositories shows "+N" |
-| Run | Status, accounting, source; result, logs and the attempt ledger; for a run with several repositories, each one's branch, commit and pull request; the run's MCP token, revocable while live; cancel, retry, delete (the token goes with the run) |
+| Run | Status, accounting, source; result, logs and the attempt ledger; for a run with several repositories, each one's branch, commit and pull request; the files attached to it; the locks it holds and the runs it deferred or was deferred from; the run's MCP token, revocable while live; cancel, retry, delete (the token goes with the run) |
 | Schedules | Create, edit, enable/disable and delete schedules (cron, timezone, concurrency policy, starting deadline, the run template); run now; next fire and what the last fire did |
 | Schedule | One schedule's definition and template, and every run it started |
-| Clusters | Registered clusters with heartbeat and slots; revoke; delete a revoked one no run ran on; mint bootstrap tokens |
-| Statistics | Runs per cluster and status over 24 hours, 7 days, 30 days or all time; duration and queue-wait p50/p95; active runs, free slots and heartbeat per cluster |
-| Roles | Create, edit and soft-delete role specs, including opencode's own packages (**Plugins → OpenCode packages**) |
-| Secrets | The model credential and the git token, each with its own card; list, add and rotate the rest. Values are never shown because the API never returns them |
-| Settings | API tokens minted by hand: list, mint, revoke, remove revoked or expired ones; run and per-run token retention; run limits (how many repositories one run may name) |
+| Alerts | Alertmanager receivers: create, edit and delete (role, template, suppression window, the chat channel to answer in); show the `hla_` credential once at create |
+| Alert receiver | One receiver's definition, the alerts suppressed now (clear them), its notifications and its runs; rotate the credential |
+| Locks | The resource locks agents hold, with each holder's status, force-release (admin); the deferred runs waiting on them, cancel one |
+| Clusters | Registered clusters with heartbeat, slots and the environments each can mount; revoke; delete a revoked one no run ran on; mint bootstrap tokens |
+| Statistics | Runs per cluster and status over 24 hours, 7 days, 30 days or all time; duration and queue-wait p50/p95; active runs, free slots and heartbeat per cluster; finished runs and spend per role and per model key |
+| Roles | Create, edit and soft-delete role specs, including opencode's own packages (**Plugins → OpenCode packages**), **Environments** and **Resources** (limits and requests) |
+| Secrets | The model keys (several, and which one each agent uses by default) and the git token, each with its own card; list, add and rotate the rest. Values are never shown because the API never returns them |
+| Integrations | The Mattermost, Slack and Telegram bots: enable, credentials (write-only), allowed chats |
+| Settings | API tokens minted by hand: list, mint, limit to roles (at mint or later), revoke, remove revoked or expired ones; run and per-run token retention; run limits (how many repositories one run may name); analytics retention and size limit |
 
-Not covered, because the backend has none of it: workflows and audit. Logs are polled rather than streamed — the API pages over chunks and
-offers no SSE.
+Not covered, because the API has none of it: workflows (not built) and the
+audit log (the backend writes one, but no endpoint serves it). Logs are polled
+rather than streamed — the API pages over chunks and offers no SSE.
 
 ## Working on it
 

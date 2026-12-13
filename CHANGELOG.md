@@ -67,11 +67,6 @@ of `VERSION`, and it is the tag of the published images.
 
 ### Changed
 
-- **Agent CLIs updated in the agent image:** claude-code 2.1.332 (from
-  2.1.274), codex 0.177.1 (from 0.154.0), opencode 2.5.1 (from 2.3.0).
-
-### Changed
-
 - **Newer agent CLIs in the agent image.** Claude Code 2.1.332 (was 2.1.274),
   Codex 0.177.1 (was 0.154.0) and OpenCode `@opencode/cli` 2.5.1 (was 2.3.0).
 
@@ -158,6 +153,21 @@ of `VERSION`, and it is the tag of the published images.
   `_tokens_total`, `_cost_usd_total`, `_turns_total` and
   `haliphron_agent_duration_seconds`. The chart gains an optional Grafana
   dashboard (`metrics.dashboard`) and two alerts (`metrics.prometheusRule`).
+- **Several model keys.** An installation can hold several named model keys,
+  each listing the agents it works with (a Claude subscription token:
+  claude-code only), and each agent has at most one default key. A role may
+  pick another key for its agent with `modelCredential`; a run cannot pick one
+  itself. The key is chosen when the run is accepted and saved on the run
+  (migration `0025`), so editing a role does not change the key of a waiting
+  run. A key cannot be deleted while it is a default, a role uses it, or an
+  unfinished run was accepted with it. The single key of an older installation
+  becomes the key `default`, for every agent (claude-code alone if it is a
+  subscription token). New REST calls under
+  `/model-credentials`, `/model-credential-defaults` and
+  `/stats/model-credentials`; the old `/model-credential` calls still work on
+  the default agent's default key. The UI gets a **Model keys** card, a key
+  picker in the role form, the key on the run page and spend per key in
+  **Statistics**.
 
 - **Agent environments.** A role's `environments` (`["go-1.24",
   "terraform-1.9"]`) names prepared toolchains that every run under it mounts
@@ -593,6 +603,42 @@ of `VERSION`, and it is the tag of the published images.
   `runRetention` still applies to every run, and a failed run goes at whichever
   comes first. MCP tasks now carry the shorter of the two as their `ttl`.
 - Migration `0012_run_retention` adds the `run_retention` table.
+
+### Changed
+
+- **Upgrading starts deleting old failed runs.** The first retention pass, one
+  `reapInterval` (an hour by default) after the new backend starts, deletes
+  every failed run that finished more than three days ago. To keep them, choose
+  *Keep forever* on the Settings page before then.
+- **Reply policy `if_unanswered`:** a run that succeeded now gets no post from
+  the bot, whether or not the agent answered. Before, it was reported unless a
+  bot account had posted in the thread after the request.
+- On the Secrets page, the row button that replaces a secret's value or
+  reference is now **Edit** instead of **Rotate**. On the model credential's row
+  it opens the model credential dialog, so the gateway endpoint and the type
+  check are kept.
+
+## 0.5.2 — 2026-10-27
+
+0.5.0 and 0.5.1 were version bumps without a release of their own; what they
+changed is listed here.
+
+### Added
+
+- **Schedules.** A schedule is a run template on a cron expression and a
+  timezone, fired by the backend and admitted by the same rules as any other
+  run. It has a concurrency policy (`Allow`, `Forbid` — the default — or
+  `Replace`), an optional starting deadline, and a run-now. Missed fires
+  collapse into one catch-up run. Managed on the new Schedules page or with
+  `GET` and `POST /api/v1/schedules`, `GET`, `PATCH` and `DELETE
+  /api/v1/schedules/{id}` and `POST /api/v1/schedules/{id}/run`. The chart's
+  `backend.scheduleInterval` (default `10s`, `HALIPHRON_SCHEDULE_INTERVAL`) is
+  how often due schedules are fired. Migration `0010_schedules`.
+- **Published Helm charts.** Every `v*` tag publishes both charts, after the
+  images: as OCI artifacts under `ghcr.io/<owner>/charts`, as a Helm repository
+  on GitHub Pages, and as packages on the tag's GitHub release. The chart
+  version comes from the tag, and a published version is never replaced.
+  `make chart-package` takes `CHART_VERSION`.
 - **Slack.** A Slack app in Socket Mode turns mentions, and direct messages,
   into runs, the way the Mattermost bot does. Before it acts, the bot reads the
   whole thread the message was posted in and quotes it into the prompt. The
@@ -636,10 +682,11 @@ of `VERSION`, and it is the tag of the published images.
 - **Reply policy.** `always` is the existing behaviour: an acknowledgement,
   then the result. `if_unanswered` is for agents that answer in the thread
   themselves: the bot only reacts with :eyes:. A run that did not succeed is
-  always reported; a run that succeeded gets no post from the bot, whether or
-  not the agent answered. The policy is frozen on each request when it is
-  claimed. A configuration saved from the UI defaults to `if_unanswered`; one
-  from the environment keeps `always`.
+  always reported. A run that succeeded is reported only if no bot account
+  posted in the thread after the request, because `Succeeded` means the agent
+  exited 0, not that the person was answered. The policy is frozen on each
+  request when it is claimed. A configuration saved from the UI defaults to
+  `if_unanswered`; one from the environment keeps `always`.
 - **Children of a chat run answer the same person.** A run started by a run
   that came from chat owes a reply in the same thread, and so do its own
   children. Its prompt opens with the same chat header as its parent's, added
@@ -708,10 +755,9 @@ of `VERSION`, and it is the tag of the published images.
 
 ### Changed
 
-- **Upgrading starts deleting old failed runs.** The first retention pass, one
-  `reapInterval` (an hour by default) after the new backend starts, deletes
-  every failed run that finished more than three days ago. To keep them, choose
-  *Keep forever* on the Settings page before then.
+- **The prompt reaches claude-code and codex on stdin**, not as an argument. A
+  chat prompt opening with `---` was refused as an unknown option, and an
+  argument is visible in `ps` and capped in length.
 - When the agent CLI exits non-zero, the failure message now gives the reason
   (`claude exited 1 after 3s: Invalid API key`). Before, it gave only the exit
   code.
@@ -731,10 +777,6 @@ of `VERSION`, and it is the tag of the published images.
   only the container's, except names the entrypoint reserves.
 - Changing the Mattermost bot's configuration no longer needs a restart when it
   is saved from the UI. A configuration from the environment still does.
-- On the Secrets page, the row button that replaces a secret's value or
-  reference is now **Edit** instead of **Rotate**. On the model credential's row
-  it opens the model credential dialog, so the gateway endpoint and the type
-  check are kept.
 
 ## 0.4.0 — 2026-10-02
 

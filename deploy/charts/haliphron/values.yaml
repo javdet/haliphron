@@ -213,8 +213,9 @@ objectStorage:
 # before you store anything under it.
 #
 # The chart provides one by default. With all three settings below empty the
-# backend starts and says so, referenced secrets keep working, and managed
-# secrets are unavailable.
+# backend starts and says so, and managed secrets are unavailable: no model
+# key, git token or role secret can reach a run. Referenced secrets are never
+# resolved into a lease, so they do not stand in for them.
 #
 # The key is mounted as a file rather than passed as a variable, because a
 # variable is visible in `kubectl describe pod` and in every crash dump.
