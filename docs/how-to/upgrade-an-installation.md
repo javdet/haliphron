@@ -75,10 +75,12 @@ a run that needs a feature is leased only to a controller that declares it:
 
 - a run with several repositories (`repos`) needs `extraRepos` (0.7.2);
 - a run whose role names `environments` needs `environments` (0.7.3), and a
-  cluster that reported every one of them.
+  cluster that reported every one of them;
+- a run whose role keeps a `session` needs `sessions` (0.8.0).
 
 Until its cluster is upgraded, such a run waits in `Queued` rather than
-failing. A Docker host never declares `environments`.
+failing. A Docker host never declares `environments`; from 0.8.0 it declares
+`sessions`.
 
 Some changes are not fenced that way. A role's `resources.requests` (0.7.6)
 reach the pod only through a controller that knows the field; an older one
@@ -114,7 +116,9 @@ the release that added `repos` (0.7.2) ignores a run's extra repositories and
 works in the working repository only, and one older than 0.7.3 neither checks
 nor puts on the agent's PATH the environments a role names. Rebuild role
 images on the new base before those roles use either. A role pinned to an
-image older than 0.7.4 also keeps dropping its `CLAUDE_CODE_*` variables.
+image older than 0.7.4 also keeps dropping its `CLAUDE_CODE_*` variables, and
+one older than 0.8.0 does not keep a session: it answers once and exits, as a
+one-shot run does.
 
 ## When the CRD schema changes
 
@@ -162,6 +166,29 @@ ask for a step of their own:
 - **Telegram, 0.7.5.** New and off by default. Enabling it in the chart needs
   `telegram.allowedChats`; see [connect a Telegram
   bot](connect-a-telegram-bot.md).
+
+## Upgrading to 0.8
+
+0.8.0 adds migrations `0030` and `0031`, applied at startup. A rollback past
+them needs the database restored (see [roll back](#roll-back)).
+
+- **Audit log, migration `0030`.** The audit log becomes a table partitioned by
+  month. The migration copies nothing, so it is quick however many records
+  there are: the existing table becomes the first partition in place. Nothing
+  is ever dropped until `backend.auditRetention` is set to an age of at least
+  `30d`; it then drops the months wholly older than that.
+- **Retention values.** `backend.runRetention` and `backend.auditRetention`
+  take a Go duration (`2160h`) or a number of days (`90d`), and the backend now
+  refuses to start on anything else. Before, `90d` was silently read as unset:
+  an installation that set it that way starts deleting runs older than 90 days
+  on its first reap. Check the value before upgrading. When
+  `backend.runRetention` is not set, the install notes now warn that every
+  finished run is kept for ever.
+- **Sessions, runtime chart and agent image.** The CRD gains `spec.session` and
+  `status.session`, and the controller declares `sessions`. Upgrade the runtime
+  chart, and rebuild role images on the 0.8.0 base, before a role is given a
+  `session`; see [the role's `session`](../reference/role-spec.md#session).
+  Roles without one run exactly as before.
 
 ## Roll back
 
