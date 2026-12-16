@@ -118,7 +118,9 @@ nor puts on the agent's PATH the environments a role names. Rebuild role
 images on the new base before those roles use either. A role pinned to an
 image older than 0.7.4 also keeps dropping its `CLAUDE_CODE_*` variables, and
 one older than 0.8.0 does not keep a session: it answers once and exits, as a
-one-shot run does.
+one-shot run does. From 0.8.1 the entrypoint opens no pull request: a role that relied on one
+has to ask the agent for it in its `systemPrompt`, and a role pinned to an
+image older than 0.8.1 cannot run a repository under a 0.8.1 controller.
 
 ## When the CRD schema changes
 
@@ -189,6 +191,30 @@ them needs the database restored (see [roll back](#roll-back)).
   chart, and rebuild role images on the 0.8.0 base, before a role is given a
   `session`; see [the role's `session`](../reference/role-spec.md#session).
   Roles without one run exactly as before.
+
+## Upgrading to 0.8.1
+
+0.8.1 adds migrations `0032` and `0033`, applied at startup. A rollback past
+them needs the database restored (see [roll back](#roll-back)).
+
+- **Upgrade the agent image with the controllers.** The entrypoint no longer
+  commits, pushes or opens a pull request, and the controllers no longer set
+  `HALIPHRON_TARGET_BRANCH`. An agent image older than 0.8.1 refuses a run with
+  a repository from a 0.8.1 controller (`MissingConfiguration`), so move the
+  control plane, every runtime chart, every Docker host and every role image
+  in one window. Runs that were mid-flight on an old image finish as they were.
+- **Pull requests are the agent's.** A run no longer opens one by itself. Ask
+  for it in the prompt or in the role's `systemPrompt`; the agent names the
+  branch and the pull request. Clients that send `create_pr` or
+  `target_branch` are refused with `422`: drop the fields. Migration `0033`
+  drops the stored pull request links and strips the two fields from saved
+  schedules, deferred runs and alert receivers.
+- **The agent holds the git token.** A stored token now reaches the agent,
+  which can push and open pull requests with it — and can be talked into
+  leaking it. Before upgrading, replace a broad, non-expiring stored token with
+  a fine-grained one scoped to the repositories runs need, or configure a
+  GitHub App (migration `0032`), which mints a token per run that expires
+  within the hour; see [provide run credentials](provide-run-credentials.md).
 
 ## Roll back
 
