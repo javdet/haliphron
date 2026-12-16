@@ -298,7 +298,8 @@ func serve(ctx context.Context) error {
 	}
 	cb := &callback.Server{
 		Store: store, Sink: reporter, Inputs: artifactSpool, Messages: artifactSpool, Turns: reporter,
-		Addr: cfg.CallbackAddr, Base: callback.BaseOf(cfg.CallbackURL),
+		GitCredentials: api,
+		Addr:           cfg.CallbackAddr, Base: callback.BaseOf(cfg.CallbackURL),
 		MaxBytesPerRun: cfg.MaxArtifactBytesPerRun, Spent: reporter.Spent, Log: log,
 	}
 	collector := &gc.Collector{Engine: engine, Store: store, Keep: cfg.ImageKeep, Log: log}

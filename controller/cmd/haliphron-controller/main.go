@@ -257,6 +257,7 @@ func run(ctx context.Context) error {
 		Inputs:         artifactSpool,
 		Messages:       artifactSpool,
 		Turns:          reporter,
+		GitCredentials: api,
 		Addr:           cfg.CallbackAddr,
 		CallbackURL:    cfg.CallbackURL,
 		MaxBytesPerRun: cfg.MaxArtifactBytesPerRun,

@@ -185,6 +185,12 @@ outright rather than merging with them.
 |---|---|
 | `secretNames.llmApiKey` | `llm-api-key` |
 | `secretNames.gitToken` | `git-token` |
+| `githubApp.enabled` | `false` |
+| `githubApp.appId` | `""` |
+| `githubApp.host` | `""` (github.com) |
+| `githubApp.allowWorkflows` | `false` |
+| `githubApp.existingSecret` | `""`: the Secret with the App's private key; required when enabled |
+| `githubApp.privateKeyKey` | `private-key.pem` |
 
 These name entries in the backend's own secret store, not Kubernetes Secrets.
 

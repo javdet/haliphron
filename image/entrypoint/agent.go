@@ -111,7 +111,7 @@ func runtimeFor(agent runv1.AgentType) (Runtime, error) {
 // in it leaves it in the repository's configuration, which the agent will read
 // and may send wherever it sees fit; a credential helper bound to the host does
 // the same job and leaves nothing behind.
-func phaseAuth(_ context.Context, r *Run) error {
+func phaseAuth(ctx context.Context, r *Run) error {
 	rt, err := runtimeFor(r.cfg.Agent)
 	if err != nil {
 		return err
@@ -132,9 +132,13 @@ func phaseAuth(_ context.Context, r *Run) error {
 				"Anthropic only, and it has a gateway endpoint (%s); store the gateway's API key instead",
 			r.secrets.LLMBaseURL)
 	}
-	// What the agent's child process gets, and the whole of it. Not the git
-	// token, not the callback token, not one presigned link: the entrypoint
-	// handles those before and after the run, and the agent has a shell.
+	// What the agent's child process gets, and the whole of it. Not the
+	// callback token, not one presigned link: the entrypoint handles those
+	// before and after the run, and the agent has a shell. Not a stored git
+	// token either. A token minted for this run — its repositories only, an
+	// hour at a time — reaches the agent through the credential helper and the
+	// gh and glab wrappers (agentGitAccess), never as a variable that would go
+	// stale an hour into a session.
 	r.agentEnv = rt.Env(r)
 	if r.cfg.Agent == runv1.AgentClaudeCode && len(r.cfg.ClaudeSettings) > 0 {
 		names := make([]string, len(r.cfg.ClaudeSettings))
@@ -159,6 +163,26 @@ func phaseAuth(_ context.Context, r *Run) error {
 		r.logf("model calls go through %s as %s", r.secrets.LLMBaseURL, r.cfg.Model)
 	}
 
+	if err := r.wireGitCredential(); err != nil {
+		return err
+	}
+	// The tokens that expire are kept current for as long as this process
+	// lives, which is as long as the pod: a session's later turns, and the
+	// push after them, get the token of their hour.
+	r.startGitRefresher(ctx)
+	if r.agentGitAccess() {
+		if err := r.writeAgentGitTools(); err != nil {
+			return err
+		}
+		r.logf("the agent can use git, gh and glab with the run's own token, which opens the run's " +
+			"repositories only and is refreshed before it expires")
+	}
+	return nil
+}
+
+// wireGitCredential writes the credential helper for the run's repositories,
+// or for its marketplace when it has none.
+func (r *Run) wireGitCredential() error {
 	if !r.cfg.HasRepo() {
 		return r.wireMarketplaceCredential()
 	}
@@ -166,7 +190,7 @@ func phaseAuth(_ context.Context, r *Run) error {
 	if err != nil {
 		return fail(runv1.ExitConfig, "RepoURLUnusable", "%s", err)
 	}
-	if len(r.cfg.ExtraRepos) == 0 {
+	if len(r.cfg.ExtraRepos) == 0 && r.secrets.GitTokens == nil {
 		if err := r.writeGitCredentialHelper(host); err != nil {
 			return err
 		}
@@ -177,13 +201,16 @@ func phaseAuth(_ context.Context, r *Run) error {
 	return r.wireHostCredentials(host)
 }
 
-// wireHostCredentials is the git credential of a run with extra repositories:
-// one token per host the run clones from, each written to a file of its own,
-// and a helper that answers each of those hosts from its own file.
+// wireHostCredentials is the git credential of a run with extra repositories
+// or with a token that expires: one token per scope the run clones from, each
+// in a file of its own, and a helper that answers each scope from its file.
 //
-// Only the hosts the spec names, and only those with a token. A host in
-// SecretKeyGitTokens that no repository of the run is on gets no answer, by the
-// same rule that keeps the run's token from a marketplace a repository named.
+// Only the hosts the spec names, and only those with a token. A scope in
+// SecretKeyGitTokens on a host no repository of the run is on gets no answer,
+// by the same rule that keeps the run's token from a marketplace a repository
+// named. A host with tokens per owner (a GitHub App mints one per
+// installation) is answered per owner only: its plain host entry, written for
+// images that predate owner scopes, is not used.
 func (r *Run) wireHostCredentials(primaryHost string) error {
 	hosts := []string{primaryHost}
 	for _, extra := range r.cfg.ExtraRepos {
@@ -195,36 +222,68 @@ func (r *Run) wireHostCredentials(primaryHost string) error {
 			hosts = append(hosts, host)
 		}
 	}
+	return r.wireScopes(hosts, primaryHost)
+}
 
-	dir := filepath.Join(r.layout.RunPrivate, "git-tokens")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return failWrap(runv1.ExitConfig, "LayoutUnwritable", err, "creating %s", dir)
+// wireScopes writes a token file per scope of the given hosts, records them
+// in r.gitCreds and writes the helper that answers them.
+func (r *Run) wireScopes(hosts []string, primaryHost string) error {
+	creds := &gitCredentials{}
+	add := func(scope, host, owner string, entry runv1.GitHostToken) error {
+		c := &gitCredential{scope: scope, host: host, owner: owner, provider: entry.Provider,
+			path: r.gitTokenFile(scope), token: entry.Token}
+		if entry.ExpiresAt != nil {
+			expires := *entry.ExpiresAt
+			c.expires = &expires
+		}
+		if err := writeTokenFile(c.path, entry.Token); err != nil {
+			return failWrap(runv1.ExitConfig, "LayoutUnwritable", err, "writing %s", c.path)
+		}
+		creds.list = append(creds.list, c)
+		return nil
 	}
-	var answers []credentialAnswer
-	for i, host := range hosts {
+	for _, host := range hosts {
+		var scoped []string
+		for scope, entry := range r.secrets.GitTokens {
+			h, owner, err := runv1.ParseGitScope(scope)
+			if err == nil && owner != "" && strings.EqualFold(h, host) && entry.Token != "" {
+				scoped = append(scoped, scope)
+			}
+		}
+		slices.Sort(scoped)
+		if len(scoped) > 0 {
+			for _, scope := range scoped {
+				_, owner, _ := runv1.ParseGitScope(scope)
+				if err := add(runv1.GitScope(host, owner), host, owner, r.secrets.GitTokens[scope]); err != nil {
+					return err
+				}
+			}
+			continue
+		}
 		entry, ok := r.secrets.GitTokens[host]
 		switch {
 		case ok && entry.Token != "":
-			path := filepath.Join(dir, strconv.Itoa(i))
-			if err := os.WriteFile(path, []byte(entry.Token), 0o400); err != nil {
-				return failWrap(runv1.ExitConfig, "LayoutUnwritable", err, "writing %s", path)
+			if err := add(host, host, "", entry); err != nil {
+				return err
 			}
-			answers = append(answers, credentialAnswer{host: host, tokenPath: path})
 		case host == primaryHost && r.secrets.GitToken != "":
 			// A backend that wrote no entry for the working repository's
 			// host still wrote git-token for it.
-			answers = append(answers, credentialAnswer{
-				host: host, tokenPath: filepath.Join(r.layout.Secrets, runv1.SecretKeyGitToken)})
+			creds.list = append(creds.list, &gitCredential{scope: host, host: host,
+				path: filepath.Join(r.layout.Secrets, runv1.SecretKeyGitToken), token: r.secrets.GitToken})
 		default:
 			r.logf("no git token for %s; its repositories are cloned without one", host)
 		}
 	}
+	r.gitCreds = creds
+	answers := make([]credentialAnswer, 0, len(creds.list))
+	names := make([]string, 0, len(creds.list))
+	for _, c := range creds.list {
+		answers = append(answers, credentialAnswer{host: c.host, owner: c.owner, tokenPath: c.path})
+		names = append(names, c.scope)
+	}
 	if err := r.writeCredentialHelper(answers); err != nil {
 		return err
-	}
-	names := make([]string, len(answers))
-	for i, a := range answers {
-		names[i] = a.host
 	}
 	r.logf("model credential wired for %s; git credential helper at %s answers %s",
 		r.cfg.Agent, r.gitCredentialHelperPath(), orDefault(strings.Join(names, ", "), "no host"))
@@ -257,6 +316,11 @@ func (r *Run) wireMarketplaceCredential() error {
 	if err != nil {
 		return fail(runv1.ExitConfig, "MarketplaceUnusable", "%s", err)
 	}
+	if r.secrets.GitTokens != nil {
+		// A token minted for the catalogue, which expires and is refreshed
+		// like a repository's.
+		return r.wireScopes([]string{host}, host)
+	}
 	if err := r.writeGitCredentialHelper(host); err != nil {
 		return err
 	}
@@ -284,43 +348,61 @@ func (r *Run) gitCredentialHelperPath() string {
 // helper which host it is talking to; the helper answers that one and stays
 // silent for the rest.
 func (r *Run) writeGitCredentialHelper(host string) error {
-	return r.writeCredentialHelper([]credentialAnswer{
-		{host: host, tokenPath: filepath.Join(r.layout.Secrets, runv1.SecretKeyGitToken)},
-	})
+	path := filepath.Join(r.layout.Secrets, runv1.SecretKeyGitToken)
+	r.gitCreds = &gitCredentials{list: []*gitCredential{
+		{scope: host, host: host, path: path, token: r.secrets.GitToken},
+	}}
+	return r.writeCredentialHelper([]credentialAnswer{{host: host, tokenPath: path}})
 }
 
-// credentialAnswer is one host the credential helper answers, and the file its
-// token is read from.
+// credentialAnswer is one scope the credential helper answers — a host, or an
+// owner on a host — and the file its token is read from.
 type credentialAnswer struct {
-	host, tokenPath string
+	host, owner, tokenPath string
 }
 
 // writeCredentialHelper writes the helper for a set of hosts. Each host is a
 // quoted case pattern, so a '*' or '?' in it matches itself and nothing else;
 // gitHost has already refused a quote or a newline.
 func (r *Run) writeCredentialHelper(answers []credentialAnswer) error {
-	var cases strings.Builder
+	var owners, hosts strings.Builder
 	for _, a := range answers {
-		cases.WriteString("  '" + a.host + "') token='" + a.tokenPath + "' ;;\n")
+		if a.owner != "" {
+			owners.WriteString("  '" + a.host + "/" + a.owner + "') token='" + a.tokenPath + "' ;;\n")
+			continue
+		}
+		hosts.WriteString("  '" + a.host + "') token='" + a.tokenPath + "' ;;\n")
 	}
 	script := "#!/bin/sh\n" +
 		"# Answers git's credential protocol for haliphron runs. Only 'get' is\n" +
 		"# implemented: there is nothing to store and nothing to erase, because the\n" +
-		"# credential lives in a read-only file for the lifetime of the pod.\n" +
+		"# credential lives in a file the entrypoint keeps current for the\n" +
+		"# lifetime of the pod.\n" +
 		"#\n" +
-		"# The answer is bound to the hosts of the run's own repositories. A clone\n" +
-		"# of anything else — a plugin marketplace on another forge, or one a\n" +
-		"# repository named — proceeds unauthenticated rather than with a token.\n" +
+		"# The answer is bound to the hosts of the run's own repositories, and on a\n" +
+		"# host with a token per owner to that owner, which git names as the first\n" +
+		"# segment of the path (credential.useHttpPath). A clone of anything else —\n" +
+		"# a plugin marketplace on another forge, or one a repository named —\n" +
+		"# proceeds unauthenticated rather than with a token.\n" +
 		"[ \"$1\" = get ] || exit 0\n" +
 		"asked=\n" +
+		"path=\n" +
 		"while IFS='=' read -r key value; do\n" +
 		"  [ -n \"$key\" ] || break\n" +
 		"  [ \"$key\" = host ] && asked=$value\n" +
+		"  [ \"$key\" = path ] && path=$value\n" +
 		"done\n" +
-		"case \"$asked\" in\n" +
-		cases.String() +
-		"  *) exit 0 ;;\n" +
+		"token=\n" +
+		"case \"$asked/${path%%/*}\" in\n" +
+		owners.String() +
+		"  *) ;;\n" +
 		"esac\n" +
+		"if [ -z \"$token\" ]; then\n" +
+		"  case \"$asked\" in\n" +
+		hosts.String() +
+		"  *) exit 0 ;;\n" +
+		"  esac\n" +
+		"fi\n" +
 		"printf 'username=x-access-token\\n'\n" +
 		"printf 'password=%s\\n' \"$(cat \"$token\")\"\n"
 

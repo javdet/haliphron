@@ -23,6 +23,7 @@ func (b *Backend) routes() http.Handler {
 	mux.HandleFunc("POST "+p+"/leases/{runID}/artifacts", b.handleArtifacts)
 	mux.HandleFunc("GET "+p+"/leases/{runID}/inputs/{file}", b.handleInput)
 	mux.HandleFunc("GET "+p+"/leases/{runID}/messages", b.handleMessages)
+	mux.HandleFunc("POST "+p+"/leases/{runID}/git-credential", b.handleGitCredential)
 	mux.HandleFunc("POST "+p+"/ingest/status", b.handleIngestStatus)
 	mux.HandleFunc("POST "+p+"/ingest/completion", b.handleIngestCompletion)
 	mux.HandleFunc("POST "+p+"/ingest/artifacts", b.handleIngestArtifacts)

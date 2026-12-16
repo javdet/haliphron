@@ -145,6 +145,11 @@ spec:
               mountPath: /haliphron/telegram
               readOnly: true
             {{- end }}
+            {{- if .Values.githubApp.enabled }}
+            - name: github-app
+              mountPath: /haliphron/github-app
+              readOnly: true
+            {{- end }}
             {{- if not (include "haliphron.objectStore" .) }}
             # The artifact volume. readOnlyRootFilesystem is on, so this is one
             # of exactly two writable paths the process has — and the one that
@@ -222,6 +227,15 @@ spec:
             items:
               - key: {{ include "haliphron.telegramBotTokenKey" . }}
                 path: {{ include "haliphron.telegramBotTokenKey" . }}
+        {{- end }}
+        {{- if .Values.githubApp.enabled }}
+        - name: github-app
+          secret:
+            secretName: {{ .Values.githubApp.existingSecret }}
+            defaultMode: 0400
+            items:
+              - key: {{ .Values.githubApp.privateKeyKey }}
+                path: {{ .Values.githubApp.privateKeyKey }}
         {{- end }}
         {{- with .Values.backend.extraVolumes }}
         {{- toYaml . | nindent 8 }}

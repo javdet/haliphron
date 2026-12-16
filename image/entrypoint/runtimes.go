@@ -51,7 +51,7 @@ func baseEnv(r *Run) []string {
 		runv1.EnvAttempt + "=" + strconv.Itoa(int(r.cfg.Attempt)),
 		"HALIPHRON_OUTPUT_FILE=" + r.layout.Output,
 		"HALIPHRON_ARTIFACTS_DIR=" + r.layout.Artifacts,
-	}, r.safeDirectoryEnv()...)
+	}, r.safeDirectoryEnv(r.agentGitConfig()...)...)
 }
 
 // agentPath is the agent's PATH: the image's, then each environment's bin in
@@ -64,8 +64,15 @@ func baseEnv(r *Run) []string {
 // runs with the token in reach build their own from the image's, so a volume
 // can add tools for the agent and never substitute one for the process that
 // holds a credential.
+//
+// The one directory put first is the image's own: the gh and glab wrappers an
+// agent with git access gets (gitcreds.go), which hand the CLI the run's token
+// of the hour and then run the image's binary.
 func (r *Run) agentPath() string {
 	path := orDefault(os.Getenv("PATH"), "/usr/local/bin:/usr/bin:/bin")
+	if r.agentGitAccess() {
+		path = r.agentToolsDir() + string(os.PathListSeparator) + path
+	}
 	for _, dir := range r.environmentBinDirs() {
 		path += string(os.PathListSeparator) + dir
 	}

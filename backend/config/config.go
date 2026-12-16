@@ -28,6 +28,7 @@ import (
 	runv1 "github.com/automagicops/haliphron/api/run/v1"
 	"github.com/automagicops/haliphron/backend/app"
 	"github.com/automagicops/haliphron/backend/artifacts"
+	"github.com/automagicops/haliphron/backend/githubapp"
 	"github.com/automagicops/haliphron/backend/run"
 	"github.com/automagicops/haliphron/backend/store"
 )
@@ -50,6 +51,14 @@ type Config struct {
 	// database, which is the entire property: a dump is not a credential leak.
 	KEKID string
 	KEK   []byte
+
+	// GitHubApp is a GitHub App given in the deployment rather than stored
+	// through the API: HALIPHRON_GITHUB_APP_ID and the private key in
+	// HALIPHRON_GITHUB_APP_PRIVATE_KEY_FILE (or _KEY), for an installation
+	// that puts the key in place with a Vault agent or External Secrets. Nil
+	// when no App id is set. When set it wins over a stored App, and the
+	// stored one is not read.
+	GitHubApp *githubapp.Config
 
 	// BootstrapToken is the admin credential an installation starts with, and
 	// the answer to a chicken-and-egg the API cannot solve on its own: every
@@ -486,6 +495,28 @@ func Load() (Config, error) {
 	// reason.
 	if cfg.Limits.AuditRetention, err = retentionEnv("HALIPHRON_AUDIT_RETENTION"); err != nil {
 		return Config{}, err
+	}
+
+	if appID := strings.TrimSpace(os.Getenv("HALIPHRON_GITHUB_APP_ID")); appID != "" {
+		key, err := loadSecret("HALIPHRON_GITHUB_APP_PRIVATE_KEY")
+		if err != nil {
+			return Config{}, err
+		}
+		app := githubapp.Config{
+			AppID: appID, PrivateKey: key,
+			Host:           strings.TrimSpace(os.Getenv("HALIPHRON_GITHUB_APP_HOST")),
+			AllowWorkflows: boolEnv("HALIPHRON_GITHUB_APP_ALLOW_WORKFLOWS", false),
+		}
+		if err := app.Validate(); err != nil {
+			return Config{}, fmt.Errorf("config: HALIPHRON_GITHUB_APP_*: %w", err)
+		}
+		if len(kek) == 0 {
+			// A minted token is kept, sealed, until it is revoked: without a
+			// key every lease of a GitHub repository would fail.
+			return Config{}, errors.New("config: a GitHub App needs a key encryption key " +
+				"(HALIPHRON_KEK or HALIPHRON_KEK_FILE) to hold the tokens it mints until they are revoked")
+		}
+		cfg.GitHubApp = &app
 	}
 
 	bootstrap, err := loadSecret("HALIPHRON_BOOTSTRAP_TOKEN")

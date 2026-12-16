@@ -1433,6 +1433,43 @@ whitespace in it, or with a documented prefix naming the other forge
 (`ghp_`, `github_pat_`, … for GitHub; `glpat-` for GitLab), is refused with
 `422` too. Returns `200` with the same body as the `GET`.
 
+### `GET /api/v1/git-credential/github-app`
+
+Scope: `admin`. The GitHub App runs on its host get their tokens from, without
+its key, and what GitHub says about it. See [mint a token per run with a GitHub
+App](../how-to/provide-run-credentials.md#mint-a-token-per-run-with-a-github-app).
+
+| Field | Type | Meaning |
+|---|---|---|
+| `configured` | boolean | the only field when no App is configured |
+| `source` | string | `environment` when `HALIPHRON_GITHUB_APP_ID` sets it, `stored` when it was saved here |
+| `app_id` | string | |
+| `host` | string | `github.com` or a GitHub Enterprise Server host |
+| `allow_workflows` | boolean | whether tokens carry `workflows: write` |
+| `name` | string | the App's name, from GitHub |
+| `owners` | array of string | the accounts the App is installed on |
+| `problem` | string | why the App will not mint: GitHub refused it, it is installed nowhere, or there is no key encryption key |
+
+### `PUT /api/v1/git-credential/github-app`
+
+Scope: `admin`. Stores the App.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `app_id` | string | required: the App ID or its client ID |
+| `private_key` | string | the PEM the App generated; omit to keep the stored one |
+| `host` | string | a GitHub Enterprise Server host; absent for github.com |
+| `allow_workflows` | boolean | default false |
+
+The backend asks GitHub for the App with the key before storing it; an id and
+key GitHub refuses is `422`. A configuration set by the environment is `422`
+too. Returns `200` with the same body as the `GET`.
+
+### `DELETE /api/v1/git-credential/github-app`
+
+Scope: `admin`. Removes the stored App; runs on its host go back to the stored
+token. Tokens already minted are still revoked when their runs end. `204`.
+
 ---
 
 ## Integrations

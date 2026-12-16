@@ -303,6 +303,11 @@ const gitCredential = () => ({
   tokens: gitTokens,
 })
 
+// The GitHub App runs on GitHub mint their tokens with; null is none. Its
+// private key is never held, as the real backend never sends one back.
+let gitHubApp = null
+const gitHubAppBody = () => (gitHubApp ? { configured: true, ...gitHubApp } : { configured: false })
+
 // Runs deleted since the mock started, so a deletion is seen to take. The
 // fixture is rebuilt on every request, so it is filtered rather than edited.
 const deletedRuns = new Set()
@@ -865,6 +870,27 @@ const routes = [
     return telegram
   }],
   ['GET', /^\/api\/v1\/git-credential$/, () => gitCredential()],
+  ['GET', /^\/api\/v1\/git-credential\/github-app$/, () => gitHubAppBody()],
+  ['PUT', /^\/api\/v1\/git-credential\/github-app$/, (_m, _url, _fx, payload) => {
+    if (gitHubApp?.source === 'environment') return invalid('', 'the GitHub App is set by the deployment (HALIPHRON_GITHUB_APP_*) and cannot be changed here')
+    const appID = String(payload?.app_id ?? '').trim()
+    if (!appID) return invalid('app_id', 'app_id is required')
+    const key = String(payload?.private_key ?? '').trim()
+    if (key && !key.includes('PRIVATE KEY')) return invalid('private_key', 'private_key is not a PEM private key')
+    if (!key && !gitHubApp) return invalid('private_key', 'private_key is required')
+    const host = String(payload?.host ?? '').trim().toLowerCase()
+    // The key is not kept: the mock only needs to know there is one.
+    gitHubApp = {
+      source: 'stored', app_id: appID, host: host || 'github.com', allow_workflows: !!payload?.allow_workflows,
+      name: 'haliphron-runs', owners: ['acme', 'acme-labs'],
+    }
+    return gitHubAppBody()
+  }],
+  ['DELETE', /^\/api\/v1\/git-credential\/github-app$/, () => {
+    if (gitHubApp?.source === 'environment') return invalid('', 'the GitHub App is set by the deployment (HALIPHRON_GITHUB_APP_*) and cannot be removed here')
+    gitHubApp = null
+    return {}
+  }],
   ['PUT', /^\/api\/v1\/git-credential$/, (_m, _url, _fx, payload) => {
     const token = gitTokens.find((t) => t.provider === payload?.provider)
     if (token) Object.assign(token, { configured: true, kind: 'managed', updated_at: iso(0) })

@@ -3,6 +3,42 @@
 All notable changes to Haliphron are recorded here. The version is the content
 of `VERSION`, and it is the tag of the published images.
 
+## Unreleased
+
+### Added
+
+- **Git tokens minted per run by a GitHub App.** With a GitHub App configured
+  (Secrets → Git token → GitHub App, `PUT /api/v1/git-credential/github-app`,
+  or `HALIPHRON_GITHUB_APP_*` / the chart's `githubApp.*` to keep its key out of
+  the database), a run on its host no longer gets the stored token: the backend
+  mints one per owner, for the run's repositories of that owner only, with
+  `contents`, `pull_requests` and `metadata` (and `workflows` only when
+  `allow_workflows` is set), for an hour. The pod asks its controller for the
+  next token fifteen minutes before each expires, for as long as the run lives —
+  a session's idle hours included — and the backend revokes every token when the
+  run ends or its lease moves to another epoch. Because such a token is narrow
+  and short-lived, the agent gets it too, through the run's credential helper
+  and `gh`/`glab` wrappers that read the token of the hour; a stored token
+  still never reaches the agent. A working repository whose owner has not
+  installed the App fails its run at lease with `GitCredentialUnavailable`,
+  naming the owner; there is no fallback to the stored token. GitLab and hosts
+  without an App keep working with stored tokens as before. Migration `0032`
+  adds `run_git_tokens`; the Cluster API gains `POST
+  /leases/{id}/git-credential` and the problem codes `GitScopeUnknown` and
+  `GitCredentialUnavailable`; the agent runtime gains `GET /git-credential` on
+  the callback port and `host/owner` keys with `expiresAt` in
+  `git-tokens.json`. Every mint and revocation is in the audit log
+  (`git_token.minted`, `git_token.revoked`), values excluded. A controller or
+  image older than this release keeps working, with the hour the lease's token
+  gives it.
+
+### Changed
+
+- **A lease whose git token cannot be minted no longer fails the whole batch.**
+  A forge outage leaves that run to its ack deadline and leases the rest; a
+  refusal no repeat changes fails the run with its reason (`run.lease_failed`
+  in the audit log).
+
 ## 0.8.0 — 2026-12-15
 
 ### Added

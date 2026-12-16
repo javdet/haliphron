@@ -67,6 +67,8 @@ import (
 	clusterv1 "github.com/automagicops/haliphron/api/cluster/v1"
 	runv1 "github.com/automagicops/haliphron/api/run/v1"
 
+	"github.com/automagicops/haliphron/controller/agentrun"
+	"github.com/automagicops/haliphron/controller/gitcredential"
 	"github.com/automagicops/haliphron/controller/spool"
 )
 
@@ -119,6 +121,10 @@ type Server struct {
 	// controller with no spool has nowhere to keep either.
 	Messages MessageReader
 	Turns    TurnSink
+	// GitCredentials relays a pod's request for a fresh git token to the
+	// backend. Nil answers every such request 503, and the pod keeps the
+	// token it holds.
+	GitCredentials gitcredential.API
 	// PollInterval is how often a waiting messages poll looks again; zero
 	// means session.DefaultPollInterval.
 	PollInterval time.Duration
@@ -149,10 +155,11 @@ type Config struct {
 	Sink      Sink
 	Inputs    InputSource
 	// Messages and Turns are a session's; see Server.
-	Messages     MessageReader
-	Turns        TurnSink
-	PollInterval time.Duration
-	Addr         string
+	Messages       MessageReader
+	Turns          TurnSink
+	GitCredentials gitcredential.API
+	PollInterval   time.Duration
+	Addr           string
 	// CallbackURL is the URL handed to pods; its path is what this server
 	// listens on, so that the two cannot drift apart.
 	CallbackURL string
@@ -199,7 +206,7 @@ func New(cfg Config) (*Server, error) {
 	}
 	return &Server{
 		K8s: cfg.K8s, Namespace: cfg.Namespace, Sink: cfg.Sink, Inputs: cfg.Inputs,
-		Messages: cfg.Messages, Turns: cfg.Turns, PollInterval: cfg.PollInterval,
+		Messages: cfg.Messages, Turns: cfg.Turns, GitCredentials: cfg.GitCredentials, PollInterval: cfg.PollInterval,
 		Addr: cfg.Addr, Base: base, Clock: cfg.Clock, Log: cfg.Log,
 		MaxBytesPerRun: cfg.MaxBytesPerRun, Spent: cfg.Spent,
 	}, nil
@@ -224,6 +231,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET "+s.path(runv1.CallbackPathInputs), s.handleInput)
 	mux.HandleFunc("GET "+s.path(runv1.CallbackPathMessages), s.handleMessages)
 	mux.HandleFunc("POST "+s.path(runv1.CallbackPathTurns), s.handleTurn)
+	mux.HandleFunc("GET "+s.path(runv1.CallbackPathGitCredential), s.handleGitCredential)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
@@ -657,6 +665,27 @@ func (s *Server) authenticatedRunSecret(ctx context.Context, w http.ResponseWrit
 		return nil, nil, false
 	}
 	return &cr, secret, true
+}
+
+// handleGitCredential relays a pod's request for a fresh git token. The run
+// must be one this controller holds and has not abandoned: a pod of a run that
+// went elsewhere has no business holding a token for it.
+func (s *Server) handleGitCredential(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	runID := runv1.ULID(r.URL.Query().Get(runv1.QueryRunID))
+	if runID == "" {
+		http.Error(w, "a git credential request must name its run", http.StatusBadRequest)
+		return
+	}
+	cr, ok := s.authenticatedRun(ctx, w, r, runID)
+	if !ok {
+		return
+	}
+	if agentrun.IsAbandoned(cr) || cr.DeletionTimestamp != nil {
+		http.Error(w, "this run is no longer held here", http.StatusConflict)
+		return
+	}
+	gitcredential.Serve(w, r, s.GitCredentials, runID, cr.Spec.LeaseEpoch, s.Log)
 }
 
 // write answers with JSON.

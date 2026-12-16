@@ -19,6 +19,7 @@ import (
 	clusterv1 "github.com/automagicops/haliphron/api/cluster/v1"
 	"github.com/automagicops/haliphron/backend/artifacts"
 	"github.com/automagicops/haliphron/backend/forge"
+	"github.com/automagicops/haliphron/backend/githubapp"
 	"github.com/automagicops/haliphron/backend/run"
 	"github.com/automagicops/haliphron/backend/store"
 )
@@ -30,6 +31,10 @@ type Service struct {
 	git       GitTokenMinter
 	repoFiles RepoFiles
 	log       *slog.Logger
+
+	// githubApp is the GitHub App runs on its host get their git tokens from.
+	// See gitapp.go.
+	githubApp githubAppSource
 
 	timings  clusterv1.Timings
 	versions clusterv1.VersionRange
@@ -125,6 +130,12 @@ type Options struct {
 	RepoFiles RepoFiles
 	Logger    *slog.Logger
 
+	// GitHubApp is an App the deployment configures; nil means one stored
+	// through the API, if any. GitHubAppOptions are handed to every App
+	// built, for tests that point it at a fake GitHub.
+	GitHubApp        *githubapp.Config
+	GitHubAppOptions []githubapp.Option
+
 	Timings  clusterv1.Timings
 	Versions clusterv1.VersionRange
 	Defaults run.Defaults
@@ -176,6 +187,7 @@ func New(opts Options) *Service {
 		git:       opts.Git,
 		repoFiles: repoFiles,
 		log:       logger,
+		githubApp: githubAppSource{env: opts.GitHubApp, opts: opts.GitHubAppOptions},
 		timings:   timings,
 		versions:  opts.Versions,
 		defaults:  opts.Defaults,

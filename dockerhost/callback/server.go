@@ -29,6 +29,7 @@ import (
 	clusterv1 "github.com/automagicops/haliphron/api/cluster/v1"
 	runv1 "github.com/automagicops/haliphron/api/run/v1"
 
+	"github.com/automagicops/haliphron/controller/gitcredential"
 	"github.com/automagicops/haliphron/controller/spool"
 
 	"github.com/automagicops/haliphron/dockerhost/state"
@@ -67,6 +68,9 @@ type Server struct {
 	// Messages and Turns serve a session's two paths; nil answers 503.
 	Messages MessageReader
 	Turns    TurnSink
+	// GitCredentials relays a container's request for a fresh git token to
+	// the backend; nil answers 503, and the container keeps the one it holds.
+	GitCredentials gitcredential.API
 	// PollInterval is how often a waiting messages poll looks again; zero
 	// means session.DefaultPollInterval.
 	PollInterval   time.Duration
@@ -106,6 +110,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET "+s.path(runv1.CallbackPathInputs), s.handleInput)
 	mux.HandleFunc("GET "+s.path(runv1.CallbackPathMessages), s.handleMessages)
 	mux.HandleFunc("POST "+s.path(runv1.CallbackPathTurns), s.handleTurn)
+	mux.HandleFunc("GET "+s.path(runv1.CallbackPathGitCredential), s.handleGitCredential)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	return mux
 }
@@ -425,6 +430,22 @@ func (s *Server) authenticatedRun(ctx context.Context, w http.ResponseWriter, r 
 		return nil, false
 	}
 	return &row, true
+}
+
+// handleGitCredential relays a container's request for a fresh git token,
+// as the Kubernetes controller does; authenticatedRun has already refused a
+// run this host abandoned.
+func (s *Server) handleGitCredential(w http.ResponseWriter, r *http.Request) {
+	runID := runv1.ULID(r.URL.Query().Get(runv1.QueryRunID))
+	if runID == "" {
+		http.Error(w, "a git credential request must name its run", http.StatusBadRequest)
+		return
+	}
+	row, ok := s.authenticatedRun(r.Context(), w, r, runID)
+	if !ok {
+		return
+	}
+	gitcredential.Serve(w, r, s.GitCredentials, runID, row.Epoch, s.log())
 }
 
 func bearer(r *http.Request) (string, bool) {

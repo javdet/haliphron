@@ -461,6 +461,68 @@ func gitCredentialBody(cred app.GitCredential) map[string]any {
 	return body
 }
 
+type gitHubAppRequest struct {
+	AppID          string `json:"app_id"`
+	PrivateKey     string `json:"private_key,omitempty"`
+	Host           string `json:"host,omitempty"`
+	AllowWorkflows bool   `json:"allow_workflows,omitempty"`
+}
+
+func (s *Server) getGitHubApp(w http.ResponseWriter, r *http.Request, _ caller) {
+	status, err := s.app.GitHubAppStatus(r.Context())
+	if err != nil {
+		s.failFor(w, r, err)
+		return
+	}
+	s.write(w, http.StatusOK, gitHubAppBody(status))
+}
+
+func (s *Server) putGitHubApp(w http.ResponseWriter, r *http.Request, c caller) {
+	var req gitHubAppRequest
+	if _, ok := s.decode(w, r, &req); !ok {
+		return
+	}
+	status, err := s.app.PutGitHubApp(r.Context(), app.GitHubAppRequest{
+		AppID: req.AppID, PrivateKey: req.PrivateKey, Host: req.Host, AllowWorkflows: req.AllowWorkflows,
+	}, c.Name())
+	if err != nil {
+		s.failFor(w, r, err)
+		return
+	}
+	s.write(w, http.StatusOK, gitHubAppBody(status))
+}
+
+func (s *Server) deleteGitHubApp(w http.ResponseWriter, r *http.Request, c caller) {
+	if err := s.app.DeleteGitHubApp(r.Context(), c.Name()); err != nil {
+		s.failFor(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// gitHubAppBody is the App without its key, which is never sent back.
+func gitHubAppBody(status app.GitHubAppStatus) map[string]any {
+	body := map[string]any{"configured": status.Configured}
+	if !status.Configured {
+		return body
+	}
+	owners := status.Owners
+	if owners == nil {
+		owners = []string{}
+	}
+	body["allow_workflows"] = status.AllowWorkflows
+	body["owners"] = owners
+	for k, v := range map[string]string{
+		"source": status.Source, "app_id": status.AppID, "host": status.Host,
+		"name": status.Name, "problem": status.Problem,
+	} {
+		if v != "" {
+			body[k] = v
+		}
+	}
+	return body
+}
+
 // ---------------------------------------------------------------------------
 // run retention
 // ---------------------------------------------------------------------------

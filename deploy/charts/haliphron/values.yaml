@@ -371,6 +371,29 @@ secretNames:
   llmApiKey: llm-api-key
   gitToken: git-token
 
+# A GitHub App the backend mints per-run git tokens from: the run's
+# repositories only, an hour at a time, refreshed while the run lives and
+# revoked when it ends. Set here to keep its private key out of the database;
+# otherwise store it from the UI (Secrets -> Git token -> GitHub App). Set here,
+# it takes precedence and the UI shows it read-only. Needs encryption (a key
+# encryption key): minted tokens are held, sealed, until they are revoked.
+# See docs/how-to/provide-run-credentials.md.
+githubApp:
+  enabled: false
+  # The App ID, or its client ID.
+  appId: ""
+  # A GitHub Enterprise Server host; empty is github.com.
+  host: ""
+  # Grant workflows: write. Without it GitHub refuses a push that changes
+  # .github/workflows/; with it an agent can change what CI runs with the
+  # repository's secrets.
+  allowWorkflows: false
+  # The Kubernetes Secret holding the private key (PEM), and its key. Never a
+  # value in this file: create it from the .pem GitHub generated, or let a
+  # Vault or External Secrets operator write it.
+  existingSecret: ""
+  privateKeyKey: private-key.pem
+
 # -----------------------------------------------------------------------------
 # The protocol the clusters are handed at registration
 # -----------------------------------------------------------------------------

@@ -1,5 +1,7 @@
 package v1
 
+import "time"
+
 // Materials are the parts of a lease that the controller turns into Kubernetes
 // objects instead of copying into the AgentRun: the secret values, the prompt,
 // the presigned bundle of object-store mode and the role config files. They
@@ -14,15 +16,16 @@ const (
 	// of this run. The entrypoint re-exports it under GH_TOKEN and GL_TOKEN as
 	// well, because gh and glab each insist on their own name.
 	SecretKeyGitToken = "git-token"
-	// SecretKeyGitTokens holds a token for every host the run clones from,
-	// GitHostTokens as JSON, and is absent for a run without extraRepos.
-	// SecretKeyGitToken is still written beside it with the working
-	// repository's token, so an image that predates this key keeps working on
-	// the repository it knows about.
+	// SecretKeyGitTokens holds a token for every scope the run clones from,
+	// GitHostTokens as JSON. It is absent for a run without extraRepos whose
+	// token does not expire. SecretKeyGitToken is still written beside it with
+	// the working repository's token, so an image that predates this key
+	// keeps working on the repository it knows about.
 	//
-	// Keyed by host, which is what git names when it asks the credential
-	// helper: the helper answers each host from its own entry and every other
-	// host not at all.
+	// Keyed by scope (GitScope): host, which is what git names when it asks
+	// the credential helper, or host/owner for a token that opens one owner's
+	// repositories only — the helper is asked with the path then. The helper
+	// answers each scope from its own entry and every other host not at all.
 	SecretKeyGitTokens = "git-tokens.json"
 	// SecretKeyLLMAPIKey authenticates the agent CLI to the model provider.
 	// It holds either a provider API key or a Claude subscription OAuth
@@ -97,15 +100,27 @@ const (
 	SecretKeyInputs = "inputs.json"
 )
 
-// GitHostTokens is SecretKeyGitTokens: host[:port], as git spells it to a
-// credential helper, to the token for that host and the forge it belongs to.
+// GitHostTokens is SecretKeyGitTokens: a scope — host[:port], as git spells it
+// to a credential helper, or host[:port]/owner — to the token for that scope
+// and the forge it belongs to.
+//
+// Not a spec type: it travels in a Secret and nothing deep-copies it.
+// +kubebuilder:object:generate=false
 type GitHostTokens map[string]GitHostToken
 
 // GitHostToken is one entry of GitHostTokens. Provider is what the forge CLI
 // of a pull request on that host is told the token is for.
+//
+// +kubebuilder:object:generate=false
 type GitHostToken struct {
 	Provider GitProvider `json:"provider,omitempty"`
 	Token    string      `json:"token"`
+	// ExpiresAt is set on a token minted for this run, which stops working
+	// then. The pod asks the controller for a fresh one before it does
+	// (CallbackPathGitCredential); a token without it never expires and is
+	// never asked for.
+	// +optional
+	ExpiresAt *time.Time `json:"expiresAt,omitempty"`
 }
 
 // PlatformMCPServer is the name the backend gives its own MCP server in

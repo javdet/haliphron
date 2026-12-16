@@ -182,6 +182,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE "+BasePath+"/model-credential-defaults/{agent}", s.scoped(store.ScopeAdmin, s.deleteModelCredentialDefault))
 	mux.HandleFunc("GET "+BasePath+"/git-credential", s.scoped(store.ScopeRunsRead, s.getGitCredential))
 	mux.HandleFunc("PUT "+BasePath+"/git-credential", s.scoped(store.ScopeAdmin, s.putGitCredential))
+	mux.HandleFunc("GET "+BasePath+"/git-credential/github-app", s.scoped(store.ScopeAdmin, s.getGitHubApp))
+	mux.HandleFunc("PUT "+BasePath+"/git-credential/github-app", s.scoped(store.ScopeAdmin, s.putGitHubApp))
+	mux.HandleFunc("DELETE "+BasePath+"/git-credential/github-app", s.scoped(store.ScopeAdmin, s.deleteGitHubApp))
 
 	mux.HandleFunc("GET "+BasePath+"/integrations/mattermost", s.scoped(store.ScopeAdmin, s.getMattermost))
 	mux.HandleFunc("PUT "+BasePath+"/integrations/mattermost", s.scoped(store.ScopeAdmin, s.putMattermost))

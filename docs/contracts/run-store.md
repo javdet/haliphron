@@ -1250,6 +1250,59 @@ serialises the count with the insert, so two admissions cannot both take the
 last place. The partial index `runs_session_open` keeps the count off the rest
 of `runs`.
 
+### Git tokens minted for a run
+
+**A GitHub App token handed to a run is a row of `run_git_tokens`** (0032):
+one per (run, epoch, scope) and again at every refresh (Cluster API §10b). A
+token an operator stored is not here: it is a secret, handed out as it is, and
+nothing about it is per run.
+
+| Column | Meaning |
+|---|---|
+| `id` | a ULID |
+| `run_id` | the run, `ON DELETE CASCADE`: a run is deleted long after its tokens expired |
+| `lease_epoch` | the epoch the token was minted under; a token of an earlier epoch is revoked |
+| `scope` | `host` or `host/owner`, the key of the run's `git-tokens.json` |
+| `kind` | `github-app` |
+| `host`, `installation_id` | where it was minted |
+| `repositories`, `permissions` | what GitHub says the token opens, as it said it |
+| `kek_id`, `nonce`, `ciphertext` | the value, sealed under the KEK; NULL once revoked or expired |
+| `expires_at`, `created_at`, `revoked_at` | its life |
+
+The value is kept because GitHub revokes an installation token only on a
+request authenticated by that token, and because a refresh hands back the
+newest token while it has time left. It is sealed under the KEK directly: a row
+is written once, never rotated, and erased within the hour, so the data-key
+layer the secrets table needs for re-keying buys nothing here. Without a KEK no
+App token is minted; the lease fails the run with `GitCredentialUnavailable`.
+
+**One writer for a row's birth, two for its value's death.**
+
+- `RecordGitToken` (backend/store/gittokens.go) inserts the row and appends
+  `git_token.minted` to the audit log — scope, repositories, permissions,
+  expiry, never the value — in one transaction. The lease path and the refresh
+  path both go through it; a token that cannot be recorded is revoked at once
+  rather than handed out.
+- `MarkGitTokenRevoked` erases the value after a successful revocation and
+  appends `git_token.revoked`, in one transaction.
+- `EraseExpiredGitTokens` erases the value of every token past its expiry, and
+  deletes rows thirty days after it.
+
+**What is revoked** is decided in one query, `RevocableGitTokens`: a token whose
+value is still held and which has not expired, of a run that is terminal
+or gone, or whose epoch has risen past the token's, or which a newer
+token of the same scope replaced more than fifteen minutes ago. Every replica
+runs the pass every thirty seconds, without a leader and without claiming rows:
+a second revocation of one token is a no-op GitHub answers 401 to, and the
+second `MarkGitTokenRevoked` changes no row and records nothing.
+
+**A lease the forge refuses for good fails the run** in `FailLeasedRun`: under
+the row lock, only while the run is still `Leased` at the lease's epoch, the
+epoch rises, the status turns `Failed` with `status_reason`
+`GitCredentialUnavailable` and `failure_class` `config`, and `run.lease_failed`
+is appended to the audit log. Nothing had started: nothing starts before the
+ack.
+
 ---
 
 ## 12. There is no table of downward commands

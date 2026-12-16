@@ -92,6 +92,12 @@ its turns onto the spool; `status.session` holds `fetchedSeq`, `turn` and
 `forwardedTurn`. The run's deadline (§7.3) gets `session.maxLifetimeSeconds`
 more, as `activeDeadlineSeconds` does.
 
+A git token that expires is refreshed as on Kubernetes (Cluster API §10b): the
+callback server's `GET /git-credential` relays the container's request to the
+backend under the row's epoch, through the same `controller/gitcredential`
+step, and keeps nothing. An abandoned row answers 409, like the other callback
+routes, and the container keeps the token it holds.
+
 The rules are the CRD contract's §14, unchanged: **reconciliation remembers
 nothing** — every decision is a function of the row and of what the daemon
 reports at that moment; **commands are column writes**, recorded the first time
@@ -457,6 +463,7 @@ and an in-memory daemon.
 - [x] a controller restart re-attaches without a second attempt
 - [x] a callback with another run's token, or an escaping key, is refused
 - [x] a lease with inputs is not acknowledged until every input is spooled and verified; `InputNotFound` and a digest mismatch refuse it; the row holds the manifest and `inputs.json` is written from it; the callback serves only keys of the run's own manifest; removing the row removes its inputs
+- [x] `GET /git-credential` is relayed under the row's epoch and refused for an abandoned row or another run's token; nothing is kept
 - [x] the network check's verdict: DROP passes, a reset fails; the network's configuration
 - [ ] `make dockerhost-e2e` on a Linux host: the check fails without the firewall and passes with it
 - [ ] the same host with the control plane: an agent reaches MCP, and 8080/8082/8443/9090/5432 are closed

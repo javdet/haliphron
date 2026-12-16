@@ -62,7 +62,15 @@ const (
 	// whose object is gone from the store. Always action fatal: no repeat
 	// brings an object back, and the controller refuses the lease rather than
 	// start the run without a file the agent will be told it has.
-	CodeInputNotFound             ProblemCode = "InputNotFound"
+	CodeInputNotFound ProblemCode = "InputNotFound"
+	// CodeGitScopeUnknown is a git credential asked for a scope the run was
+	// never minted a refreshable token for. Action fatal: the pod keeps the
+	// token it has.
+	CodeGitScopeUnknown ProblemCode = "GitScopeUnknown"
+	// CodeGitCredentialUnavailable is a forge that would not mint a token.
+	// Action retry when the forge failed, fatal when it refused for good —
+	// the App lost its installation or its access to the repository.
+	CodeGitCredentialUnavailable  ProblemCode = "GitCredentialUnavailable"
 	CodeEpochMismatch             ProblemCode = "EpochMismatch"
 	CodeRunLeasedByAnotherCluster ProblemCode = "RunLeasedByAnotherCluster"
 	CodeRunTerminal               ProblemCode = "RunTerminal"

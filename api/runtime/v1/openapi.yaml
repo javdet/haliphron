@@ -73,6 +73,8 @@ tags:
     description: The run's output, in relay mode
   - name: inputs
     description: The files that arrived with the request
+  - name: git
+    description: Git tokens that expire, refreshed before they do
 
 security:
   - callbackToken: []
@@ -418,6 +420,64 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
 
+  /git-credential:
+    get:
+      tags: [git]
+      operationId: getGitCredential
+      summary: A fresh git token for one scope of the run
+      description: |
+        Asked for a scope whose entry in git-tokens.json carries `expiresAt`,
+        before that time (§12, "Tokens that expire"); never for a token that
+        does not expire. The
+        controller relays the request to the control plane and keeps nothing.
+        Any answer but 200 means "keep the token you hold": the pod retries
+        shortly, and git commands go on with the token in hand until it
+        expires.
+      parameters:
+        - $ref: '#/components/parameters/RuntimeContract'
+        - name: runID
+          in: query
+          required: true
+          schema: {type: string, minLength: 26, maxLength: 26}
+        - name: scope
+          in: query
+          required: true
+          description: A key of git-tokens.json, host[:port] or host[:port]/owner.
+          schema: {type: string, minLength: 1, maxLength: 512}
+      responses:
+        '200':
+          description: The token, never logged and never cached.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/GitCredential'}
+        '400':
+          description: No run, or a scope that is not one.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '401':
+          description: The token is missing, does not match, or is bound to a different run.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '409':
+          description: |
+            The run is over, no longer held here, or has no expiring token for
+            the scope. A repeat changes nothing; the pod keeps what it holds.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '502':
+          description: The control plane could not be reached. The pod tries again shortly.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '503':
+          description: The forge did not mint, or this controller relays no git credentials. The pod tries again shortly.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+
   /turns:
     post:
       tags: [session]
@@ -737,6 +797,14 @@ components:
         duplicate:
           type: boolean
           description: A report for this (runID, attempt) pair has already been accepted; the repeat was ignored
+
+    GitCredential:
+      type: object
+      required: [scope, token, expiresAt]
+      properties:
+        scope: {type: string}
+        token: {type: string, minLength: 1}
+        expiresAt: {type: string, format: date-time}
 
     MessagesResponse:
       type: object

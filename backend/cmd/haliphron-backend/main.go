@@ -153,6 +153,7 @@ func run() error {
 		Store:     db,
 		Artifacts: objects,
 		Git:       app.StoredGitToken{Store: db, Name: cfg.Limits.GitTokenSecret},
+		GitHubApp: cfg.GitHubApp,
 		Logger:    log,
 		Timings:   cfg.Timings,
 		Versions:  cfg.Versions,
@@ -305,8 +306,9 @@ func run() error {
 	// schedule's next_run_at inside the transaction that inserts its run, so
 	// the replica that loses has its run rolled back.
 	if cfg.Mode.Serves(config.ModeCluster) {
-		wg.Add(8)
+		wg.Add(9)
 		go func() { defer wg.Done(); service.RunSweeper(ctx, cfg.SweepInterval) }()
+		go func() { defer wg.Done(); service.RunGitTokenRevoker(ctx, 30*time.Second) }()
 		go func() { defer wg.Done(); service.RunScheduler(ctx, cfg.ScheduleInterval) }()
 		go func() { defer wg.Done(); service.RunReaper(ctx, cfg.ReapInterval) }()
 		// Retention for runs: failed runs after the age set in the UI, three

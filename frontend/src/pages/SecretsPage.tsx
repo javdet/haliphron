@@ -1,9 +1,12 @@
 import { Fragment, useState } from 'react'
 import {
+  useDeleteGitHubApp,
   useDeleteModelCredential,
   useGitCredential,
+  useGitHubApp,
   useModelCredentials,
   usePutGitCredential,
+  usePutGitHubApp,
   usePutNamedModelCredential,
   usePutSecret,
   useSecrets,
@@ -14,6 +17,7 @@ import { AGENT_TYPES } from '../api/types'
 import type {
   AgentType,
   GitCredential,
+  GitHubApp,
   GitToken,
   GitTokenProvider,
   ModelCredentials,
@@ -22,6 +26,7 @@ import type {
   Secret,
 } from '../api/types'
 import { FORGE_LABEL, forgeOf } from '../api/gitToken'
+import { ApiError } from '../api/client'
 
 type Kind = 'managed' | 'referenced'
 
@@ -521,6 +526,7 @@ function gitTokenStatus(token: GitToken, fallback?: GitToken): { label: string; 
  */
 function GitCredentialCard() {
   const cred = useGitCredential()
+  const app = useGitHubApp().data
   const [editing, setEditing] = useState<{ provider?: GitTokenProvider } | null>(null)
   const c = cred.data
   const fallback = c?.tokens.find((t) => !t.provider)
@@ -547,7 +553,18 @@ function GitCredentialCard() {
               </div>
             </div>
           )}
-          {!c.configured && c.secret_name && (
+          {!c.configured && c.secret_name && app?.configured && (
+            <div className="banner info" role="status">
+              <div>
+                <div className="banner-title">No stored token — runs on {app.host || 'github.com'} use the GitHub App</div>
+                <div className="small muted">
+                  A repository on any other host has no token: a private one fails at <span className="mono">clone</span>{' '}
+                  and a pull request at <span className="mono">push</span>, both with exit code 20.
+                </div>
+              </div>
+            </div>
+          )}
+          {!c.configured && c.secret_name && !app?.configured && (
             <div className="banner warn" role="alert">
               <div>
                 <div className="banner-title">Not set — most runs with a repository will fail</div>
@@ -616,6 +633,255 @@ function GitCredentialCard() {
         </div>
       )}
       {editing && c && <GitTokenDialog initial={editing.provider} cred={c} onClose={() => setEditing(null)} />}
+    </Card>
+  )
+}
+
+/** The PEM armour GitHub's .pem files carry; the backend parses the rest. */
+const PEM_MARK = 'PRIVATE KEY'
+
+/** The fields the backend names in a 422, shown under their input rather than in the banner. */
+const GITHUB_APP_FIELDS = ['app_id', 'private_key', 'host']
+
+function GitHubAppDialog({ existing, onClose }: { existing?: GitHubApp; onClose: () => void }) {
+  const put = usePutGitHubApp()
+  const [appID, setAppID] = useState(existing?.app_id ?? '')
+  // The key is held here and only here: it is never read back, and the
+  // mutation that carries it is dropped with this dialog.
+  const [privateKey, setPrivateKey] = useState('')
+  const [host, setHost] = useState(existing?.host && existing.host !== 'github.com' ? existing.host : '')
+  const [allowWorkflows, setAllowWorkflows] = useState(existing?.allow_workflows ?? false)
+
+  // A stored App whose row could not be read has no app_id; its key is not worth keeping either.
+  const keepsKey = !!existing?.configured && !!existing.app_id
+  const key = privateKey.trim()
+  const badKey = key && !key.includes(PEM_MARK) ? 'Paste the whole .pem file, from -----BEGIN … PRIVATE KEY----- to its END line.' : undefined
+  const badHost = /[/\s]/.test(host.trim()) ? 'The host name alone, without https:// or a path.' : undefined
+  const ready = appID.trim() && (keepsKey || key) && !badKey && !badHost
+
+  const error = put.error
+  const fieldError = (field: string) => (error instanceof ApiError && error.field === field ? error.message : undefined)
+  const unplaced = error instanceof ApiError && error.field && GITHUB_APP_FIELDS.includes(error.field) ? null : error
+
+  const save = () =>
+    put.mutate(
+      {
+        app_id: appID.trim(),
+        ...(key ? { private_key: key } : {}),
+        ...(host.trim() ? { host: host.trim() } : {}),
+        allow_workflows: allowWorkflows,
+      },
+      {
+        onSuccess: () => {
+          setPrivateKey('')
+          onClose()
+        },
+      },
+    )
+
+  return (
+    <Dialog
+      title={existing?.configured ? 'Edit the GitHub App' : 'Configure a GitHub App'}
+      onClose={onClose}
+      footer={
+        <>
+          <button className="ghost" onClick={onClose}>
+            Cancel
+          </button>
+          <button className="primary" onClick={save} disabled={!ready || put.isPending}>
+            {put.isPending ? 'Checking with GitHub…' : 'Save App'}
+          </button>
+        </>
+      }
+    >
+      <ErrorBanner error={unplaced} what="save the GitHub App" />
+
+      <Field
+        label="App ID"
+        error={fieldError('app_id')}
+        hint="From the App’s settings page on GitHub: its App ID, or its client ID."
+      >
+        <input value={appID} autoComplete="off" placeholder="123456" onChange={(e) => setAppID(e.target.value)} />
+      </Field>
+
+      <Field
+        label={keepsKey ? 'Private key (leave empty to keep the current one)' : 'Private key'}
+        error={fieldError('private_key') ?? badKey}
+        hint={
+          keepsKey
+            ? 'Leave it empty to keep the stored key. A new one replaces it. Encrypted under a key of its own; no endpoint can read it back.'
+            : 'The .pem file GitHub generated for the App, pasted whole. Encrypted under a key of its own; no endpoint can read it back.'
+        }
+      >
+        <textarea
+          rows={6}
+          value={privateKey}
+          spellCheck={false}
+          autoComplete="off"
+          placeholder={'-----BEGIN RSA PRIVATE KEY-----\n…\n-----END RSA PRIVATE KEY-----'}
+          onChange={(e) => setPrivateKey(e.target.value)}
+        />
+      </Field>
+
+      <Field label="Host (optional)" error={fieldError('host') ?? badHost} hint="Only for GitHub Enterprise Server.">
+        <input value={host} autoComplete="off" placeholder="github.com" onChange={(e) => setHost(e.target.value)} />
+      </Field>
+
+      <label className={allowWorkflows ? 'check on' : 'check'}>
+        <input type="checkbox" checked={allowWorkflows} onChange={(e) => setAllowWorkflows(e.target.checked)} />
+        Allow workflows
+      </label>
+      <div className="hint">
+        Without it, GitHub refuses a push that changes <span className="mono">.github/workflows/</span>. With it, an
+        agent can change what CI runs with the repository’s secrets.
+      </div>
+      {allowWorkflows && (
+        <div className="banner warn" role="status">
+          <div className="small">
+            Grant this only if runs are meant to edit workflows: a prompt-injected agent could push a workflow that
+            reads the repository’s secrets.
+          </div>
+        </div>
+      )}
+    </Dialog>
+  )
+}
+
+function DeleteGitHubAppDialog({ app, onClose }: { app: GitHubApp; onClose: () => void }) {
+  const del = useDeleteGitHubApp()
+  return (
+    <Dialog
+      title="Remove the GitHub App"
+      onClose={onClose}
+      footer={
+        <>
+          <button className="ghost" onClick={onClose}>
+            Cancel
+          </button>
+          <button className="danger" onClick={() => del.mutate(undefined, { onSuccess: onClose })} disabled={del.isPending}>
+            {del.isPending ? 'Removing…' : 'Remove App'}
+          </button>
+        </>
+      }
+    >
+      <ErrorBanner error={del.error} what="remove the GitHub App" />
+      <p className="small">
+        The App’s id and private key are removed. Runs leased from now on that use a repository on{' '}
+        <span className="mono">{app.host || 'github.com'}</span> are handed a stored git token again, if there is one.
+        The App itself stays on GitHub.
+      </p>
+    </Dialog>
+  )
+}
+
+/**
+ * The GitHub App, when there is one, is where every run on its host gets its
+ * git token from: minted per run, narrowed to the run's repositories, and
+ * never the stored one.
+ */
+function GitHubAppCard() {
+  const q = useGitHubApp()
+  const [editing, setEditing] = useState(false)
+  const [removing, setRemoving] = useState(false)
+  const app = q.data
+  const managed = app?.source === 'environment'
+  const owners = app?.owners ?? []
+
+  return (
+    <Card
+      title="GitHub App"
+      actions={
+        app && !managed ? (
+          app.configured ? (
+            <>
+              <button className="sm ghost" onClick={() => setEditing(true)}>
+                Edit
+              </button>
+              <button className="sm ghost" onClick={() => setRemoving(true)}>
+                Remove
+              </button>
+            </>
+          ) : (
+            <button className="sm ghost" onClick={() => setEditing(true)}>
+              Configure GitHub App
+            </button>
+          )
+        ) : undefined
+      }
+    >
+      <ErrorBanner error={q.error} what="read the GitHub App" />
+      {q.isLoading && <Spinner />}
+      {app && !app.configured && (
+        <div className="small muted">
+          With a GitHub App, every run on GitHub gets a token for its own repositories only, for an hour at a time,
+          refreshed while the run lives and revoked when it ends. The stored tokens above keep working for GitLab and
+          other hosts.
+        </div>
+      )}
+      {app?.configured && (
+        <div className="stack">
+          {app.problem && (
+            <div className="banner" role="alert">
+              <div>
+                <div className="banner-title">
+                  The App is configured, but runs on {app.host || 'github.com'} will not receive a token
+                </div>
+                <div className="small muted">{app.problem}</div>
+              </div>
+            </div>
+          )}
+          {managed && (
+            <div className="banner warn" role="status">
+              <div>
+                <div className="banner-title">Configured by the deployment</div>
+                <div className="small muted">
+                  The backend’s environment (<span className="mono">HALIPHRON_GITHUB_APP_*</span>, the chart’s{' '}
+                  <span className="mono">githubApp</span> values) sets the App, so it is read-only here. Unset{' '}
+                  <span className="mono">githubApp.enabled</span> to manage it from this page.
+                </div>
+              </div>
+            </div>
+          )}
+          <dl className="kv">
+            <dt>App ID</dt>
+            <dd className="mono">{app.app_id ?? '—'}</dd>
+            <dt>Name</dt>
+            <dd>{app.name ? <span className="mono">{app.name}</span> : <span className="muted">—</span>}</dd>
+            <dt>Host</dt>
+            <dd className="mono">{app.host || 'github.com'}</dd>
+            <dt>Installed on</dt>
+            <dd>
+              {owners.length ? (
+                owners.map((o, i) => (
+                  <Fragment key={o}>
+                    {i > 0 && ' '}
+                    <span className="badge idle">{o}</span>
+                  </Fragment>
+                ))
+              ) : (
+                <span className="small muted">no account</span>
+              )}
+            </dd>
+            <dt>Workflows</dt>
+            <dd>
+              {app.allow_workflows ? (
+                <span className="badge warn">allowed</span>
+              ) : (
+                <span className="small muted">not allowed — a push that changes .github/workflows/ is refused</span>
+              )}
+            </dd>
+            <dt>Stored</dt>
+            <dd className="small">{managed ? 'in the deployment’s environment' : 'here, encrypted'}</dd>
+          </dl>
+          <div className="small muted">
+            Runs on {app.host || 'github.com'} get a token for their own repositories only, for an hour at a time,
+            refreshed while the run lives and revoked when it ends. Only repositories whose owner the App is installed
+            on can be reached.
+          </div>
+        </div>
+      )}
+      {editing && app && <GitHubAppDialog existing={app.configured ? app : undefined} onClose={() => setEditing(false)} />}
+      {removing && app && <DeleteGitHubAppDialog app={app} onClose={() => setRemoving(false)} />}
     </Card>
   )
 }
@@ -710,6 +976,7 @@ export function SecretsPage() {
         <ErrorBanner error={secrets.error} what="load the secrets" />
         <ModelKeysCard editing={editingModel} setEditing={setEditingModel} />
         <GitCredentialCard />
+        <GitHubAppCard />
         <div className="banner info">
           <div>
             <div className="banner-title">Values are never shown</div>

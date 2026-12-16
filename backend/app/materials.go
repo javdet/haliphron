@@ -28,11 +28,9 @@ import (
 // GitTokenMinter is the GitProvider port, reduced to the one call the lease
 // path makes.
 //
-// The target implementation mints a GitHub App installation token: one hour,
-// one repository. That property is the main compensating control in the
-// absence of egress filtering — a token leaked through a compromised agent
-// lives an hour and opens one repository — so the port is shaped around a TTL
-// and a repository rather than around "fetch the credential".
+// The GitHub App path does not go through it: an App token is minted per
+// owner rather than per host, expires, refreshes and is revoked, and all of
+// that is in gittokens.go. This port is what every other host uses.
 type GitTokenMinter interface {
 	MintToken(ctx context.Context, repoURL string, provider runv1.GitProvider, ttl time.Duration) (string, error)
 }
@@ -41,9 +39,7 @@ type GitTokenMinter interface {
 // in the secrets table, handed out as it is.
 //
 // It does not narrow anything — the token is as wide and as long-lived as the
-// one that was stored — and that is why it sits behind the port rather than
-// being called directly. Replacing it with an App-based minter is a
-// constructor change here and nothing else anywhere.
+// one that was stored. A host with a GitHub App configured never reaches it.
 type StoredGitToken struct {
 	Store *store.Store
 	// Name is the secret to resolve. Per-provider names are tried first, so an
@@ -73,7 +69,7 @@ func (g StoredGitToken) MintToken(ctx context.Context, _ string, provider runv1.
 }
 
 // materials builds the secret map and the role files for one lease.
-func (s *Service) materials(ctx context.Context, runID runv1.ULID, spec runv1.RenderedRunSpec) (
+func (s *Service) materials(ctx context.Context, lease leaseRef, runID runv1.ULID, spec runv1.RenderedRunSpec) (
 	secrets map[string]string, roleConfig map[string]string, err error) {
 
 	secrets = map[string]string{}
@@ -103,10 +99,8 @@ func (s *Service) materials(ctx context.Context, runID runv1.ULID, spec runv1.Re
 		}
 	}
 
-	if s.git != nil {
-		if err := s.gitTokens(ctx, runID, spec, role, secrets); err != nil {
-			return nil, nil, err
-		}
+	if err := s.gitTokens(ctx, lease, runID, spec, role, secrets); err != nil {
+		return nil, nil, err
 	}
 
 	if err := s.leaseModelCredential(ctx, runID, secrets); err != nil {
@@ -130,69 +124,6 @@ func (s *Service) materials(ctx context.Context, runID runv1.ULID, spec runv1.Re
 	}
 
 	return secrets, roleConfig, nil
-}
-
-// gitTokens mints the run's git credentials into secrets: SecretKeyGitToken for
-// the working repository (or the marketplace of a run without one), and — for a
-// run with extraRepos — SecretKeyGitTokens, one entry per host the run clones
-// from, the working repository's included.
-//
-// One mint per host rather than per repository: git asks the credential helper
-// by host, so two tokens for one host could not both be offered. Two
-// repositories on one host that need different tokens — two GitHub App
-// installations — are the known limit of that, and the run fails at clone or
-// push for the one the token does not open.
-func (s *Service) gitTokens(ctx context.Context, runID runv1.ULID, spec runv1.RenderedRunSpec,
-	role *run.Role, secrets map[string]string) error {
-
-	ttl := time.Duration(runSeconds(spec)) * time.Second * 2
-
-	gitURL := gitTokenTarget(spec, role)
-	if gitURL != "" {
-		provider := spec.Repo.Provider
-		if spec.Repo.URL == "" {
-			provider = run.ProviderFor(gitURL)
-		}
-		token, err := s.git.MintToken(ctx, gitURL, provider, ttl)
-		if err != nil {
-			return fmt.Errorf("mint git token for %s: %w", runID, err)
-		}
-		if token != "" {
-			secrets[runv1.SecretKeyGitToken] = token
-		}
-	}
-	if len(spec.ExtraRepos) == 0 || spec.Repo.URL == "" {
-		return nil
-	}
-
-	hosts := runv1.GitHostTokens{}
-	if host := repoHost(spec.Repo.URL); host != "" && secrets[runv1.SecretKeyGitToken] != "" {
-		hosts[host] = runv1.GitHostToken{Provider: spec.Repo.Provider, Token: secrets[runv1.SecretKeyGitToken]}
-	}
-	minted := map[string]bool{repoHost(spec.Repo.URL): true}
-	for _, extra := range spec.ExtraRepos {
-		host := repoHost(extra.URL)
-		if host == "" || minted[host] {
-			continue
-		}
-		minted[host] = true
-		token, err := s.git.MintToken(ctx, extra.URL, extra.Provider, ttl)
-		if err != nil {
-			return fmt.Errorf("mint git token for %s on %s: %w", runID, host, err)
-		}
-		if token != "" {
-			hosts[host] = runv1.GitHostToken{Provider: extra.Provider, Token: token}
-		}
-	}
-	if len(hosts) == 0 {
-		return nil
-	}
-	encoded, err := json.Marshal(hosts)
-	if err != nil {
-		return fmt.Errorf("render git tokens for %s: %w", runID, err)
-	}
-	secrets[runv1.SecretKeyGitTokens] = string(encoded)
-	return nil
 }
 
 // repoHost is host[:port] of a repository URL, as git names it to a credential

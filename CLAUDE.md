@@ -185,9 +185,20 @@ refuses is an object spooled, forwarded, rejected and dropped with the pod gone.
 on the grounds that the work cannot have started, so the Job waits for the ack (recorded as a
 CR annotation) and a run that never gets one is discarded rather than launched.
 
-**The lease body is never logged.** It is the one message carrying secret material in the
-clear — a git token (the operator's stored one, unnarrowed, in phase 1), a model key, bucket
-capabilities. There is no debug mode that prints it, and `controller/clusterapi/client_test.go` asserts so.
+**The lease body is never logged, and neither is a git credential refresh.** They are the two
+messages carrying secret material in the clear — the lease with a git token (an App-minted one, or
+the operator's stored one unnarrowed), a model key, bucket capabilities; `POST
+/leases/{id}/git-credential` with a fresh App token. There is no debug mode that prints either, and
+`controller/clusterapi/client_test.go` asserts so for the lease. The controller relays a refresh and
+keeps nothing (`controller/gitcredential`).
+
+**A minted git token is a `run_git_tokens` row, and it is revoked, not forgotten.** Only
+`RecordGitToken` (`backend/store/gittokens.go`) inserts one, with its `git_token.minted` audit record
+in the same transaction; a token that cannot be recorded is revoked at once rather than handed out.
+Its value is erased only by `MarkGitTokenRevoked` or `EraseExpiredGitTokens`. A refresh mints for the
+repositories and permissions the replaced token had, never from the request. With an App on a host,
+that host never falls back to the stored token. Never give the agent a stored token: only an expiring
+one reaches it, through the helper (`agentGitAccess` in `image/entrypoint/gitcreds.go`).
 
 **A failure is acted on by its `Problem.action`, never by its status code.** Two independently
 written sides always diverge on what a 409 means. `controller/clusterapi/client.go` is the only

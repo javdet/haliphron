@@ -3,7 +3,7 @@
 // backend/app/materials.go — and this is the same rule, transcribed, so the UI
 // can say before a run is submitted that it will fail at clone or push.
 
-import type { GitCredential, GitToken, GitTokenProvider } from './types'
+import type { GitCredential, GitHubApp, GitToken, GitTokenProvider } from './types'
 
 /** The forge a clone URL belongs to, by the backend's guess; undefined when it has no name of its own. */
 export function providerFor(repo: string): GitTokenProvider | undefined {
@@ -25,8 +25,38 @@ export function tokenFor(cred: GitCredential, provider?: GitTokenProvider): GitT
   return fallback?.configured ? fallback : undefined
 }
 
+/** The host and owner of a clone URL, https or scp-like; undefined when it is neither. */
+function hostAndOwner(repo: string): { host: string; owner?: string } | undefined {
+  const v = repo.trim().toLowerCase()
+  const scp = /^[^@/\s]+@([^:/\s]+):\/?([^/\s]+)/.exec(v)
+  if (scp) return { host: scp[1], owner: scp[2] }
+  try {
+    const u = new URL(v)
+    return { host: u.hostname, owner: u.pathname.split('/').filter(Boolean)[0] }
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Whether a configured GitHub App is where this repository's token comes
+ * from. The App is the mode of its host (backend/app/gitapp.go): every
+ * repository there gets a minted token, and no stored one.
+ */
+export function appCovers(app: GitHubApp | undefined, repo: string): boolean {
+  if (!app?.configured) return false
+  const at = hostAndOwner(repo)
+  return !!at && at.host === (app.host || 'github.com').toLowerCase()
+}
+
 /** Whether a run against this repository would be handed a usable token. */
-export function hasUsableToken(cred: GitCredential, repo: string): boolean {
+export function hasUsableToken(cred: GitCredential, repo: string, app?: GitHubApp): boolean {
+  if (appCovers(app, repo)) {
+    if (app?.problem) return false
+    // A token is minted for an owner the App is installed on, and for no other.
+    const owner = hostAndOwner(repo)?.owner
+    return !owner || !app?.owners || app.owners.some((o) => o.toLowerCase() === owner)
+  }
   const token = tokenFor(cred, providerFor(repo))
   return !!token && !token.problem
 }

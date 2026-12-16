@@ -382,10 +382,11 @@ network in the clear. The backend cannot create a Secret in the cluster
 
 Requirements, mandatory to check in code review on both sides:
 
-1. `Cache-Control: no-store` on the `/leases`, `/leases/{id}/artifacts` and
-   `/leases/{id}/inputs/{file}` responses.
+1. `Cache-Control: no-store` on the `/leases`, `/leases/{id}/artifacts`,
+   `/leases/{id}/inputs/{file}` and `/leases/{id}/git-credential` responses.
 2. The bodies of those responses are **not logged** at any logging level. Only
-   `runID`, `epoch` and the number of leases are logged.
+   `runID`, `epoch`, the scope of a git credential and the number of leases
+   are logged.
 3. Tracing does not write the body into span attributes.
 4. **No value from `secrets` or `artifacts` ends up in the CR's `spec`.** The
    structural schema has no field to put one in, and the contract test checks
@@ -417,14 +418,23 @@ A run with `spec.extraRepos` also carries `git-tokens.json` in `secrets`: one
 token per host its repositories are on, keyed by host, beside `git-token` for
 the working repository. It is handled exactly like `git-token`.
 
-The git token is meant to be hour-long and scoped to one repository (section
-14 of the architecture). That is the main compensating control in the absence of
-egress filtering, and it is also what makes points 1–3 acceptable: the cost of a
-logging mistake is bounded by an hour. Phase 1 does not deliver it yet: the
-backend hands out the operator's stored token unchanged (`StoredGitToken` behind
-the `GitTokenMinter` port in `backend/app/materials.go`), so until a minter
-replaces it the bound is whatever scope and expiry the operator gave that
-token.
+The git token is meant to be hour-long and scoped to the run's repositories
+(section 14 of the architecture). That is the main compensating control in the
+absence of egress filtering, and it is also what makes points 1–3 acceptable:
+the cost of a logging mistake is bounded by an hour. With a GitHub App
+configured for a host, every token for that host is such a token: minted per
+run and per owner, for the run's repositories of that owner, with `contents`,
+`pull_requests` and `metadata` only, an hour each, refreshed through §10b and
+revoked when the run ends. Such an entry of `git-tokens.json` carries
+`expiresAt`, and its key is `host/owner` (with the plain `host` beside it for an
+image that predates owner keys). For a host without an App the backend still
+hands out the operator's stored token unchanged (`StoredGitToken` behind the
+`GitTokenMinter` port in `backend/app/materials.go`), and the bound is whatever
+scope and expiry the operator gave that token.
+
+`POST /leases/{id}/git-credential` is the second response that carries a
+credential, and the only one outside the lease body. Everything above applies
+to it.
 
 ### What in the report cannot be trusted
 
@@ -521,6 +531,44 @@ sized for `maxLifetimeSeconds + timeoutSeconds` rather than `timeoutSeconds`,
 so a session's later turns do not find them expired.
 
 ---
+
+## 10b. Git credentials
+
+A git token that expires — a GitHub App installation token lives an hour — is
+replaced before it does, for as long as the run lives: a session can keep its
+pod for hours, and the push after its last turn needs a token as much as the
+clone before its first. The pod asks its controller (agent runtime contract
+§12, "Tokens that expire"); the controller relays the request to
+`POST /leases/{runID}/git-credential?epoch=N` with the scope (a key of the run's
+`git-tokens.json`), keeps nothing, and hands the answer back.
+
+- **Fenced like the ack.** A stale epoch is `EpochMismatch`, abandon; a run
+  another cluster holds is `RunLeasedByAnotherCluster`, abandon. A pod of a run
+  that went elsewhere has no business holding a token for it.
+- **A run that is over gets nothing.** A terminal status is `RunTerminal`,
+  action fatal. The revocation pass (run store contract §11, "Git tokens minted
+  for a run") revokes what the run still holds.
+- **Only what was minted is refreshed.** A scope the run was never minted an
+  expiring token for is `GitScopeUnknown`, fatal. A refresh mints for the same
+  repositories and the same permissions as the token it replaces, never more:
+  the request names a scope, not repositories.
+- **A burst mints once.** The newest token of the scope is handed back while it
+  has more than fifteen minutes (`runv1.GitCredentialRefreshMargin`) left. A
+  token replaced by a fresher one stays usable for another fifteen minutes and
+  is then revoked, so a clone that started on it finishes.
+- **The forge's failures are the pod's to absorb.** `GitCredentialUnavailable`
+  is action retry when the forge failed and fatal when it refused for good (the
+  App was uninstalled, or lost the repository). None of these answers is a
+  reason for the controller to act on the run: it tells the pod no, and the pod
+  keeps the token it holds and asks again shortly.
+
+A controller that cannot reach the backend still finishes the run, as §4
+requires; what it cannot do is extend a token past its hour. git commands after
+the expiry fail with git's own message and are retried as the git class is.
+
+An older controller has no such route; the pod's request gets a 404 and the pod
+keeps the token the lease carried. That is the one-hour bound the run had
+before, not a failure.
 
 ## 11. Version compatibility
 

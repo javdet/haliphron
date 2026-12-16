@@ -336,6 +336,84 @@ paths:
         '429': {$ref: '#/components/responses/RateLimited'}
         '500': {$ref: '#/components/responses/ServerError'}
 
+  /leases/{runID}/git-credential:
+    post:
+      tags: [lease]
+      operationId: postLeaseGitCredential
+      summary: Mint a fresh git token for a leased run's pod
+      description: |
+        A git token that expires — a GitHub App installation token lives an
+        hour — is replaced before it does (§10b). The pod asks its controller
+        (agent runtime contract §12, "Tokens that expire"), and the controller
+        relays the request here and keeps nothing. The backend hands back the
+        newest token of the scope while it has more than fifteen minutes left,
+        so a burst of
+        requests mints once, and otherwise mints the next one for the same
+        repositories and permissions as the token it replaces, never more.
+
+        Requires the run's current epoch, like `/ack`: a stale one is
+        `EpochMismatch`, action abandon. A run in a terminal status is
+        `RunTerminal`, action fatal: a run that is over gets no more tokens. A
+        scope the run was never minted an expiring token for is
+        `GitScopeUnknown`, action fatal. A forge that would not mint is
+        `GitCredentialUnavailable`: action retry when it failed, fatal when it
+        refused for good. None of these is a reason for the controller to act
+        on the run; it tells the pod no, and the pod keeps the token it holds.
+
+        The response carries a credential in the clear. It is the second
+        message of this API that does, after the lease body, and like it is
+        `no-store` and never logged by either side, not even its length.
+      parameters:
+        - $ref: '#/components/parameters/RunID'
+        - $ref: '#/components/parameters/ControllerVersion'
+        - $ref: '#/components/parameters/Traceparent'
+        - name: epoch
+          in: query
+          required: true
+          schema: {$ref: '#/components/schemas/Epoch'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/LeaseGitCredentialRequest'}
+      responses:
+        '200':
+          description: The token
+          headers:
+            Cache-Control: {$ref: '#/components/headers/NoStore'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LeaseGitCredentialResponse'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404':
+          description: |
+            The run is unknown (code=RunNotFound, action=abandon), or it has no
+            expiring token for the scope (code=GitScopeUnknown, action=fatal).
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+        '409':
+          description: |
+            A stale epoch (code=EpochMismatch, action=abandon), or a run that is
+            over (code=RunTerminal, action=fatal).
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+        '422':
+          description: The forge refused for good (code=GitCredentialUnavailable, action=fatal).
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '500': {$ref: '#/components/responses/ServerError'}
+        '503':
+          description: The forge failed (code=GitCredentialUnavailable, action=retry).
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+
   /clusters/{clusterID}/heartbeat:
     post:
       tags: [heartbeat]
@@ -876,6 +954,8 @@ components:
             - UnsupportedControllerVersion
             - RunNotFound
             - InputNotFound
+            - GitScopeUnknown
+            - GitCredentialUnavailable
             - EpochMismatch
             - RunLeasedByAnotherCluster
             - RunTerminal
@@ -2027,6 +2107,25 @@ components:
           type: array
           maxItems: 16
           items: {$ref: '#/components/schemas/SessionMessage'}
+
+    LeaseGitCredentialRequest:
+      type: object
+      required: [scope]
+      properties:
+        scope:
+          type: string
+          minLength: 1
+          maxLength: 512
+          description: A key of the run's git-tokens.json, host or host/owner.
+
+    LeaseGitCredentialResponse:
+      type: object
+      required: [runID, scope, token, expiresAt]
+      properties:
+        runID: {$ref: '#/components/schemas/ULID'}
+        scope: {type: string}
+        token: {type: string, minLength: 1}
+        expiresAt: {type: string, format: date-time}
 
     SessionMessage:
       type: object

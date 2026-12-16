@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Link, NavLink, Navigate, Route, Routes, useLocation } from 'react-router-dom'
-import { useGitCredential, useModelCredential } from './api/hooks'
+import { useGitCredential, useGitHubApp, useModelCredential } from './api/hooks'
 import { gitProblems } from './api/gitToken'
 import { RunsPage } from './pages/RunsPage'
 import { RunDetailPage } from './pages/RunDetailPage'
@@ -107,6 +107,7 @@ function readDismissed(): boolean {
  */
 function GitCredentialPrompt() {
   const cred = useGitCredential()
+  const app = useGitHubApp().data
   const { pathname } = useLocation()
   const [dismissed, setDismissed] = useState(readDismissed)
   const c = cred.data
@@ -127,7 +128,8 @@ function GitCredentialPrompt() {
       </div>
     )
   }
-  if (c.configured || dismissed) return null
+  // With a GitHub App, runs on GitHub need no stored token; the Secrets page says what other hosts do.
+  if (c.configured || app?.configured || dismissed) return null
 
   const dismiss = () => {
     setDismissed(true)

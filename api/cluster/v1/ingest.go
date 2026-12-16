@@ -250,3 +250,18 @@ func StatusForPhase(p runv1.Phase) string {
 		return ""
 	}
 }
+
+// LeaseGitCredentialRequest is the body of POST /leases/{runID}/git-credential:
+// the scope a pod asked its controller to refresh, a key of the run's
+// SecretKeyGitTokens.
+type LeaseGitCredentialRequest struct {
+	Scope string `json:"scope"`
+}
+
+// LeaseGitCredentialResponse is a token for that scope. It is the second
+// message of this API that carries secret material in the clear, after the
+// lease body, and like it is never logged by either side.
+type LeaseGitCredentialResponse struct {
+	RunID runv1.ULID `json:"runID"`
+	runv1.GitCredential
+}

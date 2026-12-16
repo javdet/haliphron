@@ -44,6 +44,11 @@ type faults struct {
 	messagesRemaining int
 	turnsStatus       int
 	turnsRemaining    int
+
+	// gitStatus is the answer GET /git-credential gives while gitRemaining
+	// is non-zero; -1 is forever.
+	gitStatus    int
+	gitRemaining int
 }
 
 type storageFaultRule struct {

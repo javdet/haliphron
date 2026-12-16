@@ -97,6 +97,7 @@ func TestProblemCodesMatchSchema(t *testing.T) {
 			string(clusterv1.CodeClusterNameTaken), string(clusterv1.CodeBootstrapTokenInvalid),
 			string(clusterv1.CodeBootstrapTokenConsumed), string(clusterv1.CodeUnsupportedControllerVersion),
 			string(clusterv1.CodeRunNotFound), string(clusterv1.CodeInputNotFound),
+			string(clusterv1.CodeGitScopeUnknown), string(clusterv1.CodeGitCredentialUnavailable),
 			string(clusterv1.CodeEpochMismatch),
 			string(clusterv1.CodeRunLeasedByAnotherCluster), string(clusterv1.CodeRunTerminal),
 			string(clusterv1.CodePhaseRegression), string(clusterv1.CodeAttemptRegression),

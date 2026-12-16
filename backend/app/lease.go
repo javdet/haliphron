@@ -203,8 +203,29 @@ func (s *Service) issue(ctx context.Context, cluster store.Cluster, runtimes []r
 			return nil, fmt.Errorf("decode stored spec for %s: %w", l.RunID, err)
 		}
 
-		secrets, roleConfig, err := s.materials(ctx, l.RunID, spec)
-		if err != nil {
+		secrets, roleConfig, err := s.materials(ctx, leaseRef{cluster: cluster.ID, epoch: l.Epoch}, l.RunID, spec)
+		var gitErr *GitCredentialError
+		switch {
+		case errors.As(err, &gitErr) && gitErr.Permanent:
+			// The forge refused the run's token for good. Failing the run
+			// here says why, on the run, now — rather than letting the lease
+			// time out and cycle until the ack ceiling fails it with a reason
+			// that names nothing.
+			s.log.Warn("a leased run cannot be given its git token; run failed",
+				"run", l.RunID, "cluster", cluster.ID, "error", gitErr.Err)
+			if ferr := s.store.FailLeasedRun(ctx, l.RunID, l.Epoch, "GitCredentialUnavailable",
+				gitErr.Err.Error()); ferr != nil {
+				return nil, ferr
+			}
+			continue
+		case errors.As(err, &gitErr):
+			// The forge is down or limiting us. This run sits out the batch;
+			// its ack deadline returns it to the queue, and the rest of the
+			// batch is not held hostage to one forge.
+			s.log.Warn("a leased run's git token could not be minted; it is returned to the queue "+
+				"at its ack deadline", "run", l.RunID, "cluster", cluster.ID, "error", gitErr.Err)
+			continue
+		case err != nil:
 			return nil, err
 		}
 		bundle, err := artifacts.Bundle(s.artifacts, l.RunID,

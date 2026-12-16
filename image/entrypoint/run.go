@@ -69,10 +69,17 @@ type Run struct {
 	inputs []fetchedInput
 	// agentEnv is the environment handed to the agent's child process, built
 	// rather than inherited. It carries the model key under the name that CLI
-	// expects, the MCP header values and what the role adds: the git token, the
-	// callback token and the presigned links are the entrypoint's business
-	// before and after the run, and the agent needs none of them.
+	// expects, the MCP header values and what the role adds: the callback
+	// token and the presigned links are the entrypoint's business before and
+	// after the run, and the agent needs none of them. A git token minted for
+	// the run reaches it through the helper, never as a variable.
 	agentEnv []string
+
+	// gitCreds are the scopes the credential helper answers, and the tokens
+	// that expire among them; stopGitRefresh ends the goroutine that keeps
+	// those current (gitcreds.go). Nil until the auth phase.
+	gitCreds       *gitCredentials
+	stopGitRefresh func()
 
 	agent     AgentResult
 	payload   *AgentPayload

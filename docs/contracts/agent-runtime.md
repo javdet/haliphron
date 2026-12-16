@@ -152,7 +152,7 @@ independent reasons, either of which would have sufficed.
 `mcp.json`, `callback-token`, `presigned.json` in object-store mode,
 `agent-env.json` when the role adds variables to the agent's environment,
 `inputs.json` when files were sent with the request (section 2.4), and
-`git-tokens.json` when the run has extra repositories. All but the first are
+`git-tokens.json` when the run has extra repositories or a token that expires. All but the first are
 invalid environment variable names.
 `envFrom` silently skips such keys, leaving an Event in the namespace — which
 means the pod starts with no git token, no MCP configuration and no credentials
@@ -231,19 +231,27 @@ values are not secret and are not redacted; the log names the variables. These
 names stay reserved in `agent-env.json`, so a backend never sends them there and
 an image older than this rule still starts, without the settings.
 
-**`git-tokens.json`** is the git credential of a run with extra repositories: a
-JSON object of host (as git names it to a credential helper, `host[:port]`) to
-`{"provider", "token"}`, one entry per host of `HALIPHRON_REPO_URL` and
-`HALIPHRON_EXTRA_REPOS` the backend holds a token for. `git-token` is still
-written beside it with the working repository's token. The `auth` phase writes
-each token to a file of its own under `/haliphron/run/git-tokens/` (0400), and
-the credential helper answers **only the hosts of the run's own repositories**,
-each from its own file; a host in the file that no repository of the run is on
-gets no answer, and neither does anything else. The forge CLI of a pull request
-is given the token of its repository's host. Every token is redacted. A file
-that is not such an object, or that names a host with a quote, a newline or a
-slash in it, is exit 30, `MalformedSecret`. Two repositories on one host that
-need different tokens are not supported: git asks by host.
+**`git-tokens.json`** is the git credential of a run with extra repositories or
+with a token that expires: a JSON object of scope to `{"provider", "token",
+"expiresAt"}`. A scope is a host as git names it to a credential helper
+(`host[:port]`), or `host[:port]/owner` for a token that opens one owner's
+repositories only — a GitHub App mints one per installation, and an
+installation is one owner. `expiresAt` is set on a token minted for the run and
+absent on one an operator stored. There is one entry per scope of
+`HALIPHRON_REPO_URL` and `HALIPHRON_EXTRA_REPOS` the backend holds a token for;
+a host with owner entries also has a plain host entry, holding the working
+repository's token, for an image that predates owner scopes. `git-token` is
+still written beside it with the working repository's token. The `auth` phase
+writes each token to a file of its own under `/haliphron/run/git-tokens/`
+(0400), and the credential helper answers **only the hosts of the run's own
+repositories**, each from its own file; on a host with owner entries it answers
+per owner only (git is asked with `credential.useHttpPath`, so the helper sees
+the path), and its plain host entry is not used. A scope in the file that no
+repository of the run is on gets no answer, and neither does anything else.
+The forge CLI of a pull request is given the token of its repository's scope.
+Every token is redacted, a refreshed one included. A file that is not such an
+object, or that names a scope with a quote, whitespace, a second slash or no
+host, is exit 30, `MalformedSecret`.
 
 ### 2.3 The prompt is the one exception, and it is a deliberate one
 
@@ -1289,6 +1297,39 @@ secret — it protects against all the other ways, and those are the majority.
 - **Direct writes to a protected branch never happen.** The only channel for
   changes is a PR. This is also the main control against prompt injection from
   the repository: whatever the agent does, a reviewer will see it.
+
+### Tokens that expire
+
+A token whose `git-tokens.json` entry has `expiresAt` is replaced before then,
+for as long as the pod lives: a session waits for the person between turns, and
+its push may come hours after its clone.
+
+- **The helper does not change.** It reads the token from its file each time
+  git asks. The entrypoint, which lives as long as the pod, watches every
+  expiring token and, fifteen minutes before it expires
+  (`runv1.GitCredentialRefreshMargin`), asks the controller with
+  `GET /git-credential?runID=&scope=` and replaces the file in one rename, so a
+  helper reading it sees the old token or the new one and never half of either.
+- **Before `push` and `pr`** the entrypoint checks the token it is about to use
+  and refreshes it first when it is due: the push after an hour-long agent turn
+  does not go out with a token that expired during it.
+- **A refusal keeps the token in hand.** Any answer but 200 means the pod keeps
+  the token it holds and asks again in thirty seconds; git commands after the
+  expiry fail with git's own message and are retried as the git class is. A
+  controller older than this route answers 404, and the run has the one hour
+  the lease's token gives it.
+- **The agent gets it, through the helper.** When the run's tokens expire, the
+  agent's environment carries `credential.helper` and `credential.useHttpPath`
+  in `GIT_CONFIG_*`, and its `PATH` starts with a directory of `gh` and `glab`
+  wrappers that read the working repository's token from its file at each call.
+  So the agent can fetch, push and open pull requests itself, always with the
+  token of the hour; no variable holding a token is in its environment to go
+  stale. A token an operator stored never reaches the agent this way: it is as
+  wide as the account that made it, and stays the entrypoint's.
+- **What a token opens is the backend's decision.** `contents` (write when the
+  run has a repository), `pull_requests` when it opens pull requests,
+  `metadata`, and `workflows` only when the App is configured to grant it: a
+  push that changes `.github/workflows/` is refused without it.
 
 ### Several repositories
 

@@ -41,6 +41,10 @@ type Backend struct {
 	// configuration at all.
 	artifactMode     runv1.ArtifactMode
 	maxArtifactBytes int64
+
+	// gitUnavailable is how many more git credential requests answer
+	// GitCredentialUnavailable (FailGitCredentials).
+	gitUnavailable int
 	// maxAckExpiries is the ceiling on unacknowledged leases of one run; the
 	// expiry that reaches it fails the run with AckTimeoutExhausted.
 	maxAckExpiries int
@@ -196,6 +200,12 @@ type run struct {
 	// sess is the run's session: the person's messages, the agent's replies
 	// and the session columns of the real runs row (sessions.go).
 	sess sessionState
+
+	// gitTokens are the tokens the refresh route minted, by epoch and scope;
+	// gitMinted and gitRequests count mints and requests (gitcredential.go).
+	gitTokens   map[gitTokenKey]runv1.GitCredential
+	gitMinted   int
+	gitRequests int
 }
 
 // AttemptRecord is one row of what the real backend keeps in run_attempts.

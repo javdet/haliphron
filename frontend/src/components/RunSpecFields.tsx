@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom'
-import { useCurrentToken, useGitCredential, useRunLimits } from '../api/hooks'
+import { useCurrentToken, useGitCredential, useGitHubApp, useRunLimits } from '../api/hooks'
 import { FORGE_LABEL, hasUsableToken, providerFor } from '../api/gitToken'
 import { AGENT_TYPES, type RepoRequest, type RunTemplate } from '../api/types'
 import { Field } from './ui'
@@ -50,6 +50,7 @@ export function RunSpecFields<T extends RunTemplate>({
   roles: string[]
 }) {
   const git = useGitCredential().data
+  const app = useGitHubApp()
   const limit = useRunLimits().data?.max_repos_per_run
   // A token limited to roles is refused a run without one, so "Default" is
   // not offered to it; the role list it is shown is already its own roles.
@@ -57,7 +58,8 @@ export function RunSpecFields<T extends RunTemplate>({
   const { working, extras } = reposOf(form)
   const urls = [working.url, ...extras.map((r) => r.url)].map((u) => u.trim()).filter(Boolean)
   // Only once the answer is in: a warning that flashes while it loads is noise.
-  const tokenless = git ? urls.filter((u) => !hasUsableToken(git, u)) : []
+  // A failed App query is read as no App: the stored tokens are then all there is to judge by.
+  const tokenless = git && !app.isPending ? urls.filter((u) => !hasUsableToken(git, u, app.data)) : []
   const noToken = tokenless.length > 0
   const forge = noToken ? providerFor(tokenless[0]) : undefined
 

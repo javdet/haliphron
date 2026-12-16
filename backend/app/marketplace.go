@@ -90,14 +90,8 @@ func (s *Service) InspectMarketplace(ctx context.Context, source, ref string) (M
 	// can fetch. Its absence is fine — a public catalogue needs none — and so is
 	// a token that will not resolve: the read is tried without it, and a private
 	// repository then reports itself unreadable.
-	token := ""
-	if s.git != nil {
-		if t, err := s.git.MintToken(ctx, src, provider, 0); err == nil {
-			token = t
-		} else {
-			s.log.Warn("inspecting a marketplace without a git token", "url", src, "err", err)
-		}
-	}
+	token, release := s.inspectionToken(ctx, src, provider)
+	defer release()
 
 	var body []byte
 	for _, path := range marketplaceManifests {

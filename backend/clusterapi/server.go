@@ -41,6 +41,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST "+p+"/leases/{runID}/artifacts", s.artifacts)
 	mux.HandleFunc("GET "+p+"/leases/{runID}/inputs/{file}", s.input)
 	mux.HandleFunc("GET "+p+"/leases/{runID}/messages", s.messages)
+	mux.HandleFunc("POST "+p+"/leases/{runID}/git-credential", s.gitCredential)
 	mux.HandleFunc("POST "+p+"/ingest/status", s.ingestStatus)
 	mux.HandleFunc("POST "+p+"/ingest/completion", s.ingestCompletion)
 	mux.HandleFunc("POST "+p+"/ingest/turns", s.ingestTurn)
@@ -278,6 +279,43 @@ func (s *Server) messages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resp, err := s.app.LeaseMessages(r.Context(), cluster, runID, epoch, after)
+	if err != nil {
+		s.fail(w, r, runID, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	s.write(w, http.StatusOK, resp)
+}
+
+// gitCredential hands a fresh git token to the controller holding the run,
+// for a pod whose token nears its end. no-store, and never logged: it is a
+// credential, the only one this API carries outside the lease body.
+func (s *Server) gitCredential(w http.ResponseWriter, r *http.Request) {
+	runID := runv1.ULID(r.PathValue("runID"))
+	epoch, err := strconv.ParseInt(r.URL.Query().Get(clusterv1.QueryEpoch), 10, 64)
+	if err != nil || epoch < 1 {
+		s.problem(w, clusterv1.Problem{
+			Title: "a git credential is asked for under the run's current epoch", Status: http.StatusBadRequest,
+			Code: clusterv1.CodeInvalidRequest, Action: clusterv1.ActionFatal, RunID: runID,
+		})
+		return
+	}
+	var req clusterv1.LeaseGitCredentialRequest
+	if !s.decode(w, r, &req) {
+		return
+	}
+	if _, _, err := runv1.ParseGitScope(req.Scope); err != nil {
+		s.problem(w, clusterv1.Problem{
+			Title: "scope is a key of the run's git tokens", Detail: err.Error(), Status: http.StatusBadRequest,
+			Code: clusterv1.CodeInvalidRequest, Action: clusterv1.ActionFatal, RunID: runID,
+		})
+		return
+	}
+	cluster, ok := s.authenticate(w, r, "")
+	if !ok {
+		return
+	}
+	resp, err := s.app.LeaseGitCredential(r.Context(), cluster, runID, epoch, req.Scope)
 	if err != nil {
 		s.fail(w, r, runID, err)
 		return

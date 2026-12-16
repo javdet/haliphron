@@ -98,6 +98,11 @@ func steps() []step {
 // controller an explanation, and the explanation is the whole product of that
 // run.
 func (r *Run) Execute(ctx context.Context) int32 {
+	defer func() {
+		if r.stopGitRefresh != nil {
+			r.stopGitRefresh()
+		}
+	}()
 	abandoned := false
 	all := steps()
 

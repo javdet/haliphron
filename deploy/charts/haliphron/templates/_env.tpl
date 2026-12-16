@@ -175,6 +175,24 @@ encryption key is not even that: it is a file, because a variable is visible in
   value: {{ .Values.secretNames.llmApiKey | quote }}
 - name: HALIPHRON_GIT_SECRET
   value: {{ .Values.secretNames.gitToken | quote }}
+{{- if .Values.githubApp.enabled }}
+{{- if not .Values.githubApp.appId }}
+{{- fail "githubApp.enabled needs githubApp.appId" }}
+{{- end }}
+{{- if not .Values.githubApp.existingSecret }}
+{{- fail "githubApp.enabled needs githubApp.existingSecret: the Secret that holds the App's private key" }}
+{{- end }}
+- name: HALIPHRON_GITHUB_APP_ID
+  value: {{ .Values.githubApp.appId | quote }}
+- name: HALIPHRON_GITHUB_APP_PRIVATE_KEY_FILE
+  value: /haliphron/github-app/{{ .Values.githubApp.privateKeyKey }}
+{{- with .Values.githubApp.host }}
+- name: HALIPHRON_GITHUB_APP_HOST
+  value: {{ . | quote }}
+{{- end }}
+- name: HALIPHRON_GITHUB_APP_ALLOW_WORKFLOWS
+  value: {{ .Values.githubApp.allowWorkflows | quote }}
+{{- end }}
 {{- with .Values.mcpEndpoint }}
 - name: HALIPHRON_MCP_ENDPOINT
   value: {{ . | quote }}

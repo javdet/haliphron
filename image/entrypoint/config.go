@@ -477,9 +477,10 @@ func splitList(raw string) []string {
 // capable of exfiltrating whatever it can read.
 type Secrets struct {
 	GitToken string
-	// GitTokens are the tokens of a run with extra repositories, by host,
-	// from SecretKeyGitTokens. Nil when the key is absent: a run with one
-	// repository, or one whose backend predates the key.
+	// GitTokens are the tokens of a run with extra repositories or with a
+	// token that expires, by scope (host or host/owner), from
+	// SecretKeyGitTokens. Nil when the key is absent: a run with one
+	// repository and a stored token, or one whose backend predates the key.
 	GitTokens runv1.GitHostTokens
 	LLMAPIKey string
 	// LLMBaseURL is the gateway the key belongs to, normalised, or empty for
@@ -599,15 +600,15 @@ func LoadSecrets(dir string, c *Config) (*Secrets, error) {
 			return nil, failWrap(runv1.ExitConfig, "MalformedSecret", err,
 				"%s is not an object of hosts to tokens", runv1.SecretKeyGitTokens)
 		}
-		for host, entry := range s.GitTokens {
-			// The host becomes a case pattern in the credential helper, in
+		for scope, entry := range s.GitTokens {
+			// The scope becomes a case pattern in the credential helper, in
 			// single quotes. Refused rather than escaped, like gitHost.
-			if host == "" || strings.ContainsAny(host, "'\n/") {
+			if _, _, err := runv1.ParseGitScope(scope); err != nil {
 				return nil, fail(runv1.ExitConfig, "MalformedSecret",
 					"%s names an unusable host", runv1.SecretKeyGitTokens)
 			}
 			entry.Token = strings.TrimSpace(entry.Token)
-			s.GitTokens[host] = entry
+			s.GitTokens[scope] = entry
 		}
 	}
 

@@ -137,6 +137,10 @@ type runState struct {
 	// session is the run's session, nil for a run prepared without one: the
 	// messages a test pushed, the close, and the turns the pod posted.
 	session *sessionRun
+	// gitRefreshes counts GET /git-credential for the run; gitIssued are the
+	// tokens it was handed.
+	gitRefreshes int
+	gitIssued    []runv1.GitCredential
 }
 
 // ReceivedReport is one delivery of the completion webhook, as it arrived.
@@ -269,6 +273,7 @@ func (c *ControlPlane) Handler() http.Handler {
 	// A session's two, beside them (sessions.go).
 	mux.HandleFunc("GET /runtime/v1"+runv1.CallbackPathMessages, c.handleMessages)
 	mux.HandleFunc("POST /runtime/v1"+runv1.CallbackPathTurns, c.handleTurns)
+	mux.HandleFunc("GET /runtime/v1"+runv1.CallbackPathGitCredential, c.handleGitCredential)
 	return mux
 }
 

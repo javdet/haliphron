@@ -95,6 +95,8 @@ func (r *Run) git(ctx context.Context, args ...string) (string, int32, error) {
 func (r *Run) gitAt(ctx context.Context, dir string, w *repoWork, args ...string) (string, int32, error) {
 	full := []string{
 		"-c", "credential.helper=" + r.gitCredentialHelperPath(),
+		// The path is what tells two owners' tokens on one host apart.
+		"-c", "credential.useHttpPath=true",
 		"-c", "user.name=haliphron",
 		"-c", "user.email=haliphron@invalid",
 		// Never prompt. A pod waiting on a terminal that does not exist is a
@@ -150,6 +152,15 @@ func (r *Run) gitEnvFor(w *repoWork) []string {
 // SecretKeyGitTokens, or — for the working repository, and for a run whose
 // backend wrote no such key — SecretKeyGitToken.
 func (r *Run) tokenFor(w *repoWork) string {
+	repoURL := r.cfg.RepoURL
+	if w != nil && w.URL != "" {
+		repoURL = w.URL
+	}
+	// The token the helper answers this repository with, refreshed first if
+	// it is about to expire.
+	if token, ok := r.freshToken(context.Background(), repoURL); ok {
+		return token
+	}
 	if w == nil {
 		return r.secrets.GitToken
 	}
@@ -176,15 +187,19 @@ func (r *Run) tokenFor(w *repoWork) string {
 // It is command scope, which git honours for safe.directory where it ignores
 // the repository's own configuration, and it names the run's own work trees
 // rather than "*".
-func (r *Run) safeDirectoryEnv() []string {
-	dirs := []string{r.layout.Workspace}
-	for _, extra := range r.cfg.ExtraRepos {
-		dirs = append(dirs, filepath.Join(r.layout.Repos, extra.Path))
+//
+// extra are further key/value pairs in the same set: GIT_CONFIG_COUNT is one
+// variable, so everything set this way is set here.
+func (r *Run) safeDirectoryEnv(extra ...[2]string) []string {
+	pairs := [][2]string{{"safe.directory", r.layout.Workspace}}
+	for _, repo := range r.cfg.ExtraRepos {
+		pairs = append(pairs, [2]string{"safe.directory", filepath.Join(r.layout.Repos, repo.Path)})
 	}
-	env := []string{"GIT_CONFIG_COUNT=" + strconv.Itoa(len(dirs))}
-	for i, dir := range dirs {
+	pairs = append(pairs, extra...)
+	env := []string{"GIT_CONFIG_COUNT=" + strconv.Itoa(len(pairs))}
+	for i, pair := range pairs {
 		n := strconv.Itoa(i)
-		env = append(env, "GIT_CONFIG_KEY_"+n+"=safe.directory", "GIT_CONFIG_VALUE_"+n+"="+dir)
+		env = append(env, "GIT_CONFIG_KEY_"+n+"="+pair[0], "GIT_CONFIG_VALUE_"+n+"="+pair[1])
 	}
 	return env
 }

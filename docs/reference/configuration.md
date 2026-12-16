@@ -170,6 +170,23 @@ in, which is capped at 1 MiB across all its keys together.
 | `HALIPHRON_GIT_SECRET` | `git-token` | which stored secret carries the git credential; `<name>-github` and `<name>-gitlab` are tried first |
 | `HALIPHRON_MCP_ENDPOINT` | — | the MCP URL written into a pod's `mcp.json` |
 
+### GitHub App
+
+Set these to give the App in the deployment rather than through the API; they
+take precedence over a stored App. See [mint a token per run with a GitHub
+App](../how-to/provide-run-credentials.md#mint-a-token-per-run-with-a-github-app).
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `HALIPHRON_GITHUB_APP_ID` | — | the App ID or client ID; unset means no App from the environment |
+| `HALIPHRON_GITHUB_APP_PRIVATE_KEY_FILE` | — | path to the App's private key (PEM); read before `HALIPHRON_GITHUB_APP_PRIVATE_KEY` |
+| `HALIPHRON_GITHUB_APP_PRIVATE_KEY` | — | the PEM itself |
+| `HALIPHRON_GITHUB_APP_HOST` | `github.com` | a GitHub Enterprise Server host |
+| `HALIPHRON_GITHUB_APP_ALLOW_WORKFLOWS` | `false` | grant `workflows: write`, without which a push changing `.github/workflows/` is refused |
+
+An App id with a key that does not parse, or without a key encryption key,
+refuses to start.
+
 ### Background work and logging
 
 | Variable | Default | Meaning |

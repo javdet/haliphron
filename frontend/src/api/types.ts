@@ -759,6 +759,35 @@ export interface GitCredential {
 }
 
 /**
+ * The GitHub App the backend mints per-run git tokens with, in place of a
+ * stored token, for runs on GitHub. The private key is never returned.
+ */
+export interface GitHubApp {
+  configured: boolean
+  /** environment: HALIPHRON_GITHUB_APP_*, read-only here. Absent when the App could not be read at all. */
+  source?: 'environment' | 'stored'
+  app_id?: string
+  /** github.com, or a GitHub Enterprise Server's host. */
+  host?: string
+  /** Whether minted tokens may change .github/workflows/. */
+  allow_workflows?: boolean
+  /** The App's slug, once GitHub has answered. */
+  name?: string
+  /** The accounts the App is installed on. */
+  owners?: string[]
+  /** Why runs on GitHub will not receive a minted token. */
+  problem?: string
+}
+
+/** What PUT /git-credential/github-app takes. An empty private_key keeps the stored one. */
+export interface PutGitHubApp {
+  app_id: string
+  private_key?: string
+  host?: string
+  allow_workflows: boolean
+}
+
+/**
  * How long finished runs are kept. Failed runs have an age of their own, set
  * here; every other run is kept for the deployment's retention_seconds.
  */

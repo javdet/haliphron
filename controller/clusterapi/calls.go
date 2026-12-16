@@ -371,6 +371,25 @@ func (c *Client) LeaseMessages(ctx context.Context, runID runv1.ULID, epoch, aft
 	return &out, nil
 }
 
+// LeaseGitCredential asks for a fresh git token of one scope for a run this
+// controller holds, on behalf of its pod (Cluster API §10b). Fenced like the
+// ack. The response carries a credential and is never logged, not even its
+// length; the caller relays it and keeps nothing.
+func (c *Client) LeaseGitCredential(ctx context.Context, runID runv1.ULID, epoch int64, scope string) (*clusterv1.LeaseGitCredentialResponse, error) {
+	auth, err := c.authed()
+	if err != nil {
+		return nil, err
+	}
+	q := url.Values{clusterv1.QueryEpoch: {strconv.FormatInt(epoch, 10)}}
+	path := "/leases/" + url.PathEscape(string(runID)) + "/git-credential?" + q.Encode()
+	var out clusterv1.LeaseGitCredentialResponse
+	if _, err := c.do(ctx, "leases/git-credential", path, auth,
+		clusterv1.LeaseGitCredentialRequest{Scope: scope}, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
 // IngestTurn forwards one finished turn of a session, as the pod posted it.
 // Idempotent on the far side, so the caller repeats it until it gets an
 // answer other than a retry. The reply is the agent's words to a person and

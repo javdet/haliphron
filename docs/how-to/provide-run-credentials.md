@@ -6,8 +6,9 @@ and handed to a pod for the life of one run.
 
 A credential reaches the pod only through the per-run Secret, which is
 deleted with the run's other objects. Nothing here puts a secret into a role, a
-prompt, or a Kubernetes Secret you manage. The git token, though, is handed
-over as you stored it, so [scope it](#scope-the-git-token).
+prompt, or a Kubernetes Secret you manage. A git token you store is handed over
+as you stored it, so [scope it](#scope-the-git-token) — or, for GitHub, [let a
+GitHub App mint one per run](#mint-a-token-per-run-with-a-github-app) instead.
 
 ## Set the model credential
 
@@ -281,6 +282,9 @@ Store the secrets under the new names before you roll the Deployment.
 
 ## Scope the git token
 
+This is about a token you store. A [GitHub App](#mint-a-token-per-run-with-a-github-app)
+scopes its tokens per run on its own.
+
 The pod gets the stored token unchanged, through the per-run Secret. Nothing
 narrows it: its scope and its lifetime are exactly what you gave it, and an
 agent that misbehaves holds it for as long as its run does. It is never written
@@ -301,6 +305,111 @@ Haliphron does not read a pull request's state after opening it.
 A role whose plugins come from a private marketplace repository needs the
 token to read that repository too: the role form reads the marketplace with
 it, and a run without a repository clones the marketplace with it.
+
+## Mint a token per run with a GitHub App
+
+With a GitHub App configured, the backend stops handing out a stored token for
+GitHub repositories and mints one for each run instead: for that run's
+repositories only, with the permissions below only, for an hour at a time. The
+pod gets a fresh one before each expires, for as long as the run lives — a
+session that waits hours for the next message included — and the token is
+revoked when the run ends. A token that leaks from an agent opens a handful of
+repositories for at most an hour.
+
+Because such a token is narrow and short-lived, the agent gets it too: git in
+the agent's shell uses it through the run's credential helper, and `gh` is a
+wrapper that reads the current token at each call. The agent can push and open
+pull requests itself. A token you stored never reaches the agent this way.
+
+GitLab, and GitHub without an App, keep working with stored tokens as before.
+
+### Create the App
+
+On GitHub: **Settings → Developer settings → GitHub Apps → New GitHub App**
+(for an organisation, its own settings page). Then:
+
+1. **Webhook**: clear **Active**. Haliphron never receives events from it.
+2. **Repository permissions**:
+
+   | Permission | Access | Why |
+   |---|---|---|
+   | Contents | Read and write | clone, push the run's branch |
+   | Pull requests | Read and write | open or update the run's pull request |
+   | Metadata | Read-only | required by GitHub for any repository access |
+   | Workflows | Read and write | only if runs may change `.github/workflows/` — see below |
+
+3. **Where can this GitHub App be installed?** Only on this account, unless
+   runs use repositories of several organisations.
+4. Create it, note the **App ID**, and under **Private keys** generate a key:
+   a `.pem` file downloads.
+5. **Install App**, on every owner whose repositories runs use. Choose **Only
+   select repositories** to bound what any run can reach.
+
+### Give it to Haliphron
+
+In the UI: **Secrets → Git token → GitHub App**. Or through the API:
+
+```sh
+jq -n --arg key "$(cat my-app.private-key.pem)" \
+  '{app_id: "123456", private_key: $key}' |
+curl -sX PUT https://haliphron.example.com/api/v1/git-credential/github-app \
+  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H 'Content-Type: application/json' -d @-
+```
+
+The backend signs a request with the key before it stores anything, and
+refuses an App id and key GitHub does not accept. The answer lists the owners
+the App is installed on. For GitHub Enterprise Server add `"host":
+"ghe.example.com"`.
+
+The key is stored as the managed secret `git-token-github-app`, encrypted like
+any other. To keep it out of the database — in Vault, through External Secrets
+— give it to the backend's Deployment instead, which takes precedence and makes
+the UI read-only:
+
+| Variable | Meaning |
+|---|---|
+| `HALIPHRON_GITHUB_APP_ID` | the App ID or its client ID |
+| `HALIPHRON_GITHUB_APP_PRIVATE_KEY_FILE` | path to the `.pem` (or `HALIPHRON_GITHUB_APP_PRIVATE_KEY` with the PEM itself) |
+| `HALIPHRON_GITHUB_APP_HOST` | a GitHub Enterprise Server host; github.com when unset |
+| `HALIPHRON_GITHUB_APP_ALLOW_WORKFLOWS` | `true` to grant `workflows: write` |
+
+In the chart these are `backend.githubApp.*`; see [Helm values](../reference/helm-values.md).
+
+Either way the installation needs a key encryption key: a minted token is held,
+sealed, until it is revoked.
+
+### What a run's token can do
+
+- **Contents**: write when the run has a repository, read when it only installs
+  plugins from a marketplace.
+- **Pull requests**: write when the run opens one (`create_pr`, true by
+  default).
+- **Metadata**: read.
+- **Workflows**: only with `allow_workflows`. Without it GitHub refuses any
+  push that adds or changes a file under `.github/workflows/`, and the run fails
+  at `push`. That is deliberate: a workflow runs with the repository's secrets,
+  and an agent that can change one can reach them. Turn it on only for
+  repositories whose CI you would let the agent rewrite.
+
+A token is minted per owner, for that owner's repositories of the run. A
+private plugin marketplace of the same owner rides in the same token. An extra
+repository or a marketplace of an owner the App is not installed on is cloned
+without a token, which works for a public one; the working repository of such
+an owner fails the run with `GitCredentialUnavailable` and says which owner to
+install the App on. The run never falls back to a stored token.
+
+### When the token cannot be refreshed
+
+The pod asks for the next token fifteen minutes before the current one
+expires, and again every thirty seconds if that fails. If the backend or the
+controller stays unreachable past the expiry, git commands after it fail with a
+401 and the run is retried as any git failure is. A controller older than this
+release cannot relay the request at all: its runs get the hour of the token
+their lease carried.
+
+The run page's audit log (`git_token.minted`, `git_token.revoked`) shows which
+repositories each token opened, with which permissions, and when it ended.
 
 ## Run without a repository
 

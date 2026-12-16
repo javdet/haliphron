@@ -176,7 +176,7 @@ func testDefaults() run.Defaults {
 	}
 }
 
-func newHarness(t *testing.T) *harness {
+func newHarness(t *testing.T, opts ...func(*app.Options)) *harness {
 	t.Helper()
 
 	conn := newDB(t)
@@ -188,7 +188,7 @@ func newHarness(t *testing.T) *harness {
 	store3 := artifacts.NewMemory("haliphron", "http://storage.test.invalid")
 	logs := newLogRecorder()
 
-	service := app.New(app.Options{
+	options := app.Options{
 		Store:     st,
 		Artifacts: store3,
 		Git:       app.StoredGitToken{Store: st, Name: "git-token"},
@@ -200,7 +200,11 @@ func newHarness(t *testing.T) *harness {
 			GitTokenSecret:  "git-token",
 			MCPEndpoint:     "http://haliphron-backend.haliphron.svc:8081/mcp",
 		},
-	})
+	}
+	for _, opt := range opts {
+		opt(&options)
+	}
+	service := app.New(options)
 
 	h := &harness{t: t, Store: st, Artifacts: store3, App: service, Logs: logs}
 

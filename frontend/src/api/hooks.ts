@@ -32,6 +32,8 @@ import {
   type DeferredState,
   type GitCredential,
   type GitTokenProvider,
+  type GitHubApp,
+  type PutGitHubApp,
   type Lock,
   type LogPage,
   type MarketplaceInspection,
@@ -93,6 +95,7 @@ export const keys = {
   modelCredentials: () => ['model-credentials'] as const,
   modelCredentialStats: (since: string | null) => ['stats', 'model-credentials', since ?? 'all'] as const,
   gitCredential: () => ['git-credential'] as const,
+  gitHubApp: () => ['git-credential', 'github-app'] as const,
   runRetention: () => ['run-retention'] as const,
   tokenRetention: () => ['token-retention'] as const,
   roleStats: (since: string | null) => ['stats', 'roles', since ?? 'all'] as const,
@@ -841,6 +844,45 @@ export function usePutGitCredential() {
       }),
     onSuccess: (cred) => {
       qc.setQueryData(keys.gitCredential(), cred)
+      void qc.invalidateQueries({ queryKey: keys.secrets() })
+    },
+  })
+}
+
+export function useGitHubApp() {
+  return useQuery({
+    queryKey: keys.gitHubApp(),
+    queryFn: ({ signal }) => request<GitHubApp>('/git-credential/github-app', { signal }),
+    staleTime: 60_000,
+  })
+}
+
+/**
+ * Saves the GitHub App. The body carries the private key, so the mutation is
+ * dropped from the cache as soon as the dialog that owns it is gone (gcTime 0):
+ * the key lives in the form and nowhere after it. The answer never has the key.
+ */
+export function usePutGitHubApp() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (body: PutGitHubApp) =>
+      request<GitHubApp>('/git-credential/github-app', { method: 'PUT', body }),
+    gcTime: 0,
+    onSuccess: (app) => {
+      qc.setQueryData(keys.gitHubApp(), app)
+      void qc.invalidateQueries({ queryKey: keys.gitCredential(), exact: true })
+      void qc.invalidateQueries({ queryKey: keys.secrets() })
+    },
+  })
+}
+
+export function useDeleteGitHubApp() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: () => request<void>('/git-credential/github-app', { method: 'DELETE' }),
+    onSuccess: () => {
+      qc.setQueryData<GitHubApp>(keys.gitHubApp(), { configured: false })
+      void qc.invalidateQueries({ queryKey: keys.gitCredential() })
       void qc.invalidateQueries({ queryKey: keys.secrets() })
     },
   })
