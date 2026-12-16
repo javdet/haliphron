@@ -21,12 +21,11 @@ import (
 
 // Sessions (agent runtime contract §14a).
 //
-// Turn 1 is the pipeline as it always was. When its pr phase is done and the
-// run has a session, Execute calls converse instead of going on to finalize:
-// the turn is reported, and then the entrypoint waits for the person's
-// messages, pulled from the controller, and answers each batch with another
-// turn — run, parse, output, persist, commit, push, pr — until the session
-// ends. finalize and notify then run once, as for any run.
+// Turn 1 is the pipeline as it always was. When its persist phase is done and
+// the run has a session, Execute calls converse instead of going on to
+// finalize: the turn is reported, and then the entrypoint waits for the
+// person's messages, pulled from the controller, and answers each batch with
+// another turn — run, parse, output, persist — until the session ends. finalize and notify then run once, as for any run.
 //
 // The CLI exits between turns; this process is what waits. A later turn starts
 // the CLI again resuming its own conversation by id, from the transcript the
@@ -51,12 +50,11 @@ type sessionState struct {
 // turnPhases are the phases a later turn goes through, in order.
 var turnPhases = map[runv1.RuntimePhase]bool{
 	runv1.RuntimePhaseRun: true, runv1.RuntimePhaseParse: true, runv1.RuntimePhaseOutput: true,
-	runv1.RuntimePhasePersist: true, runv1.RuntimePhaseCommit: true, runv1.RuntimePhasePush: true,
-	runv1.RuntimePhasePR: true,
+	runv1.RuntimePhasePersist: true,
 }
 
 // sessionGiveUp is how long a turn report is retried before it is given up:
-// the turn is persisted and pushed whatever happens to its report.
+// the turn is persisted whatever happens to its report.
 const sessionGiveUp = 60 * time.Second
 
 // resumeID is the conversation a launch resumes: set only for a later turn of
@@ -81,7 +79,7 @@ func (r *Run) markSessionStart() {
 	}
 }
 
-// converse is everything between turn 1's pr phase and finalize.
+// converse is everything between turn 1's persist phase and finalize.
 func (r *Run) converse(ctx context.Context, steps []step) {
 	r.markSessionStart()
 	s := r.session
@@ -127,10 +125,9 @@ func (r *Run) converse(ctx context.Context, steps []step) {
 	}
 }
 
-// runTurn is one later turn: the turn phases, with the outcomes this turn's
-// own and nothing reported as a phase — phase reports and the checkpoint are
+// runTurn is one later turn: the turn phases, with nothing reported as a phase — phase reports and the checkpoint are
 // turn 1's (§14a), and phaseTimings stays a record of the pipeline rather than
-// growing by seven entries a turn.
+// growing by four entries a turn.
 func (r *Run) runTurn(ctx context.Context, steps []step) {
 	r.failure = nil
 	r.agent = AgentResult{}
@@ -144,18 +141,11 @@ func (r *Run) runTurn(ctx context.Context, steps []step) {
 		if !turnPhases[st.phase] {
 			continue
 		}
-		err := r.runStep(ctx, st)
-		switch {
-		case err == nil:
-			r.outcomes[st.phase] = runv1.PhaseOutcomeOK
-		case errors.Is(err, errSkip):
-			r.outcomes[st.phase] = runv1.PhaseOutcomeSkipped
-		default:
+		if err := r.runStep(ctx, st); err != nil && !errors.Is(err, errSkip) {
 			f := classify(err, st.defaultCode)
 			if f.Phase == "" {
 				f.Phase = st.phase
 			}
-			r.outcomes[st.phase] = runv1.PhaseOutcomeFailed
 			r.errorf("turn %d: phase %s failed: %s (%s, exit %d)",
 				r.session.turn, st.phase, f.Message(), f.Reason, f.Code)
 			if r.failure == nil {

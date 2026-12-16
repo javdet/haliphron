@@ -516,7 +516,6 @@ func TestEveryContractVariableIsEitherSetOrOptional(t *testing.T) {
 	p := cp.Prepare(controlplane.RunRequest{
 		Prompt: "hello", RepoURL: "https://example.invalid/org/repo.git",
 		GitProvider: runv1.GitProviderGitHub, BaseBranch: "main",
-		TargetBranch: "haliphron/abc-feature", CreatePR: true,
 		Role: "coder", PermissionMode: "acceptEdits",
 		AllowedTools: []string{"Read", "Edit"}, DeniedTools: []string{"WebFetch"},
 		MaxTurns: 40, CloneDepth: 1, LogChunkSeconds: 5,

@@ -165,8 +165,7 @@ func ParseRef(ref string) (scheme, bucket, key string, ok bool) {
 //
 // completion.json is the one that makes the report survivable. The webhook and
 // its forwarding both live in the controller's memory; a crash between them
-// loses the cost and the PR link, and neither result.md nor output.json carries
-// either of those.
+// loses the cost, and neither result.md nor output.json carries it.
 //
 // state.json is gone from this list, and so is prompt.txt from a list of reads
 // that no longer exists. Those two were the reason the bundle needed GET

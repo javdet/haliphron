@@ -204,8 +204,9 @@ When connectivity returns:
 
 - the epoch matches → the reports are accepted and the run recovers by itself;
 - the epoch is stale → `abandon` and local cleanup. Tokens have been spent, and
-  the PR may have been opened twice; convergence is provided by the deterministic
-  branch name and `create-or-update` (ADR 6, 23).
+  two agents may have worked the same task; what each did in the repository is
+  its own, and does not converge by itself (ADR 6, 41). That is the reason a
+  lease is reassigned only before its ack.
 
 The opposite behavior — "the lease expired, kill the Job" — is worse: it turns a
 ten-second network glitch into the loss of an hour of an agent's work.
@@ -424,13 +425,17 @@ absence of egress filtering, and it is also what makes points 1–3 acceptable:
 the cost of a logging mistake is bounded by an hour. With a GitHub App
 configured for a host, every token for that host is such a token: minted per
 run and per owner, for the run's repositories of that owner, with `contents`,
-`pull_requests` and `metadata` only, an hour each, refreshed through §10b and
+`pull_requests` and `metadata` only (write for a run with a repository, since
+its agent pushes and proposes), an hour each, refreshed through §10b and
 revoked when the run ends. Such an entry of `git-tokens.json` carries
 `expiresAt`, and its key is `host/owner` (with the plain `host` beside it for an
 image that predates owner keys). For a host without an App the backend still
 hands out the operator's stored token unchanged (`StoredGitToken` behind the
 `GitTokenMinter` port in `backend/app/materials.go`), and the bound is whatever
-scope and expiry the operator gave that token.
+scope and expiry the operator gave that token. Either kind reaches the agent
+itself, which makes its own branches, pushes and pull requests (agent runtime
+contract §2.2): a stored token is the operator's decision to hand a long-lived
+credential to a process that runs model-decided commands.
 
 `POST /leases/{id}/git-credential` is the second response that carries a
 credential, and the only one outside the lease body. Everything above applies
@@ -536,8 +541,8 @@ so a session's later turns do not find them expired.
 
 A git token that expires — a GitHub App installation token lives an hour — is
 replaced before it does, for as long as the run lives: a session can keep its
-pod for hours, and the push after its last turn needs a token as much as the
-clone before its first. The pod asks its controller (agent runtime contract
+pod for hours, and the agent's push in its last turn needs a token as much as
+the clone before its first. The pod asks its controller (agent runtime contract
 §12, "Tokens that expire"); the controller relays the request to
 `POST /leases/{runID}/git-credential?epoch=N` with the scope (a key of the run's
 `git-tokens.json`), keeps nothing, and hands the answer back.
@@ -635,9 +640,8 @@ is missing, unbound or being deleted, or for an image volume the API server
 dropped in the dry run — so the run is excluded from this cluster and placed
 again.
 
-The report side needs no gate. `extraRepos` in a `CompletionReport` is an
-additive field: the backend merges it into the run by `path`, field by field, so
-a later attempt without a pull request keeps the one an earlier attempt opened.
+The report side needs no gate: a `CompletionReport` says nothing about
+repositories.
 
 Nor does `spec.runtime.resources.requests`, deliberately: a Kubernetes controller
 that does not know it drops it, and the run is requested at its limits — the
@@ -703,7 +707,7 @@ it says, and what to look at during review.
 | D14 | Capacity | `free_slots` | + `quotaExhausted` in the heartbeat | an exhausted ResourceQuota is otherwise visible only as a series of `Failed`s with `exceeded quota` |
 | D15 | `roleConfig` | a `RenderedRunSpec` field | a `Lease` field, next to `secrets` and `artifacts` | it is material: the controller turns it into a ConfigMap and only the name rides in the CR. It has no place in `spec`, by the same rule as secrets |
 | D16 | The ack | positive only | `accepted: false` + `rejection` | otherwise "I cannot materialize this" can only be expressed by a burned run: create the Job, let it fail, report `Failed` |
-| D17 | The PUT bundle's keys | `output.json`, `result.md`, `state.json`, `logs/agent.log` | `output.json`, `result.md`, `completion.json`, `logs/agent.log` | the report lives in the controller's memory between the webhook and ingest; without a durable copy, losing it takes the cost and the PR link with it, and neither `result.md` nor `output.json` carries them. `state.json` is gone: the checkpoint is a column now |
+| D17 | The PUT bundle's keys | `output.json`, `result.md`, `state.json`, `logs/agent.log` | `output.json`, `result.md`, `completion.json`, `logs/agent.log` | the report lives in the controller's memory between the webhook and ingest; without a durable copy, losing it takes the cost with it, and neither `result.md` nor `output.json` carries it. `state.json` is gone: the checkpoint is a column now |
 | D18 | Artifact storage | one path, through S3 | a port with two modes; `/ingest/artifacts` is the relay's half | requiring MinIO to run one agent is a tax on every evaluation and every on-prem install. The mode rides in `ArtifactBundle.mode`, and an absent value reads as relay so a newer controller defaults to the path that needs no configuration |
 | D19 | The retry checkpoint | `state.json`, read by the pod | `RunObservation.completedPhases` up, `Lease.completedPhases` down | the checkpoint is a fact about the run's progress, and the progress already lives in the control plane. Unioned on write, because reports arrive reordered and a stale heartbeat must not shorten what the fast path grew |
 | D20 | `ObjectRef` | carried a `bucket` | key, digest and `uploaded` | which store holds an object is the installation's business; a pod that never learns a bucket name cannot leak one, and `uploaded` is what the backend checks before believing a ref |
@@ -746,7 +750,7 @@ side.
 - [x] the `/leases` response body is absent from the logs at debug level
 - [x] `ack {accepted: false}` → epoch +1, `Queued`, this cluster excluded from selection for this run
 - [x] `ack {accepted: false}` with only one cluster → `Failed`, class `config`, the reason visible in the UI
-- [x] a terminal status without a completion but with `completion.json` in storage → the cost and `prURL` are lifted from it
+- [x] a terminal status without a completion but with `completion.json` in storage → the cost is lifted from it
 - [x] a lease of a run admitted with files carries their manifest, and `GET /leases/{runID}/inputs/{file}` streams each with its digest and `no-store`
 - [x] `GET /leases/{runID}/inputs/{file}` under a stale epoch → 409 `abandon`; for a file the manifest does not name → 404 `InputNotFound`, `fatal`
 - [ ] a run with `spec.session` is leased only to a poll that declares `sessions`, and waits in `Queued` otherwise

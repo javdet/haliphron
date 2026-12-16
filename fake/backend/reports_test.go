@@ -277,12 +277,9 @@ func TestTheResultIsRecoveredFromStorage(t *testing.T) {
 	c.mustAck(l.RunID, l.Epoch)
 
 	// The controller died between the pod's webhook and forwarding it. The
-	// copy in storage costs one PUT and is the only place the cost and the PR
-	// link survive — result.md and output.json carry neither.
+	// copy in storage costs one PUT and is the only place the cost survives —
+	// result.md and output.json do not carry it.
 	report := completionFor(l, "1.2500").Completion
-	report.Repo = &runv1.RepoResult{
-		Pushed: true, PRURL: "https://github.com/acme/widgets/pull/42", PRNumber: 42,
-	}
 	b.SeedStoredCompletion(id, report)
 
 	c.ingest(observation(l, runv1.PhaseSucceeded))
@@ -291,8 +288,8 @@ func TestTheResultIsRecoveredFromStorage(t *testing.T) {
 	if st.Status != clusterv1.StatusSucceeded {
 		t.Fatalf("want Succeeded, got %s", st.Status)
 	}
-	if st.Completion == nil || st.Completion.Repo == nil || st.Completion.Repo.PRURL == "" {
-		t.Fatal("the PR link was not recovered from storage")
+	if st.Completion == nil {
+		t.Fatal("the report was not recovered from storage")
 	}
 	if len(st.Charges) != 1 {
 		t.Fatalf("want one charge, got %d", len(st.Charges))

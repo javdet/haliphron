@@ -270,7 +270,6 @@ func (s *Service) submit(ctx context.Context, req run.SubmitRequest, links submi
 		RepoURL:         spec.Repo.URL,
 		RepoProvider:    spec.Repo.Provider,
 		BaseBranch:      spec.Repo.BaseBranch,
-		TargetBranch:    spec.Repo.TargetBranch,
 		TimeoutSeconds:  spec.Runtime.TimeoutSeconds,
 		MaxCostUSD:      req.MaxCostUSD,
 		ModelCredential: p.modelCredential,

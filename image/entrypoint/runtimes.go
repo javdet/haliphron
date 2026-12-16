@@ -145,9 +145,7 @@ func systemPrompt(r *Run) string {
 	b.WriteString("Write only the payload: identifiers, timestamps and status are added around it.\n")
 	fmt.Fprintf(&b, "Files you want kept beyond this run go in %s.\n", r.layout.Artifacts)
 	if r.cfg.HasRepo() {
-		fmt.Fprintf(&b, "Work in %s. The branch %s already exists and is checked out; "+
-			"do not create or rename branches, and do not push — that is done for you.\n",
-			r.layout.Workspace, r.cfg.TargetBranch)
+		fmt.Fprintf(&b, "Work in %s.\n", r.layout.Workspace)
 	}
 	if r.cfg.HasRepo() && len(r.cfg.ExtraRepos) > 0 {
 		b.WriteString("Additional repositories are checked out next to your working directory:\n")
@@ -158,10 +156,6 @@ func systemPrompt(r *Run) string {
 			}
 			b.WriteString("\n")
 		}
-		fmt.Fprintf(&b, "The branch %s already exists and is checked out in every one of them. "+
-			"Change any of them as the task requires; do not create or rename branches and do not push — "+
-			"the changes in each repository are committed, pushed and proposed for review for you.\n",
-			r.cfg.TargetBranch)
 	}
 	if len(r.cfg.Environments) > 0 {
 		b.WriteString("These toolchains are mounted read-only and their bin directories are on your PATH:\n")
@@ -360,7 +354,7 @@ func claudeServersDown(output string, names []string) []string {
 //
 // --scope user rather than project: project scope writes into the cloned
 // repository's own .claude/settings.json, which would put the marketplace in
-// the diff and then in the pull request.
+// the diff and then in whatever the agent commits.
 func (claudeCode) AddMarketplace(r *Run, source string) Command {
 	return Command{
 		Path: "claude",

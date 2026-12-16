@@ -46,8 +46,7 @@ var reposSchema = map[string]any{
 	"minItems": 1,
 	"maxItems": run.MaxReposCeiling,
 	"description": "Several repositories instead of repo and base_branch. The first is the working directory; " +
-		"the others are cloned beside it under /repos/<name>, and every one you change is pushed to the " +
-		"run's branch and gets its own pull request. The installation limits how many one run may name.",
+		"the others are cloned beside it under /repos/<name>. The installation limits how many one run may name.",
 	"items": map[string]any{
 		"type": "object",
 		"properties": map[string]any{
@@ -282,10 +281,9 @@ type runAgentArgs struct {
 	Model string `json:"model,omitempty"`
 	Role  string `json:"role,omitempty"`
 
-	Repo         string    `json:"repo,omitempty"`
-	BaseBranch   string    `json:"base_branch,omitempty"`
-	TargetBranch string    `json:"target_branch,omitempty"`
-	Repos        []repoArg `json:"repos,omitempty"`
+	Repo       string    `json:"repo,omitempty"`
+	BaseBranch string    `json:"base_branch,omitempty"`
+	Repos      []repoArg `json:"repos,omitempty"`
 
 	TimeoutSeconds int32  `json:"timeout_seconds,omitempty"`
 	MaxCostUSD     string `json:"max_cost_usd,omitempty"`
@@ -367,7 +365,6 @@ func (s *Server) admit(r *http.Request, c Caller, raw json.RawMessage) (runAgent
 		Role:           args.Role,
 		RepoURL:        args.Repo,
 		BaseBranch:     args.BaseBranch,
-		TargetBranch:   args.TargetBranch,
 		TimeoutSeconds: args.TimeoutSeconds,
 		MaxCostUSD:     runv1.MoneyUSD(args.MaxCostUSD),
 		Priority:       args.Priority,
@@ -468,22 +465,12 @@ func (s *Server) getRunResult(r *http.Request, c Caller, raw json.RawMessage) (a
 	return ok(runText(item), restapi.RunView(item)), nil
 }
 
-// runText is a run rendered for a model: its status, and its summary and pull
-// request when it has them.
+// runText is a run rendered for a model: its status, and its summary when it
+// has one. A pull request the agent opened is in the summary, in its words.
 func runText(item store.Run) string {
 	text := fmt.Sprintf("run %s is %s", item.ID, item.ReportedStatus())
 	if item.ResultSummary != "" {
 		text += "\n\n" + item.ResultSummary
-	}
-	if item.PRURL != "" {
-		text += "\n\npull request: " + item.PRURL
-	}
-	// Every repository's, for a run with several: the parent that started it
-	// has to know about each change it is now responsible for.
-	for _, res := range item.ExtraRepoResults {
-		if res.PRURL != "" {
-			text += "\npull request (/repos/" + res.Path + "): " + res.PRURL
-		}
 	}
 	return text
 }

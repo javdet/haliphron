@@ -21,8 +21,8 @@ import (
 
 // Three runtimes, one image.
 //
-// Not three images: git, pull requests, uploads, notification, the checkpoint
-// and log redaction are the same work every way. Four things differ —
+// Not three images: the clone, uploads, notification, the checkpoint and log
+// redaction are the same work every way. Four things differ —
 // authentication, preparing the MCP configuration, the launch command and the
 // output parser — and this file is those four things.
 //
@@ -134,11 +134,10 @@ func phaseAuth(ctx context.Context, r *Run) error {
 	}
 	// What the agent's child process gets, and the whole of it. Not the
 	// callback token, not one presigned link: the entrypoint handles those
-	// before and after the run, and the agent has a shell. Not a stored git
-	// token either. A token minted for this run — its repositories only, an
-	// hour at a time — reaches the agent through the credential helper and the
-	// gh and glab wrappers (agentGitAccess), never as a variable that would go
-	// stale an hour into a session.
+	// before and after the run, and the agent has a shell. The run's git token
+	// reaches the agent through the credential helper and the gh and glab
+	// wrappers (agentGitAccess), never as a variable that would go stale an
+	// hour into a session.
 	r.agentEnv = rt.Env(r)
 	if r.cfg.Agent == runv1.AgentClaudeCode && len(r.cfg.ClaudeSettings) > 0 {
 		names := make([]string, len(r.cfg.ClaudeSettings))
@@ -167,15 +166,20 @@ func phaseAuth(ctx context.Context, r *Run) error {
 		return err
 	}
 	// The tokens that expire are kept current for as long as this process
-	// lives, which is as long as the pod: a session's later turns, and the
-	// push after them, get the token of their hour.
+	// lives, which is as long as the pod: a session's later turns get the
+	// token of their hour.
 	r.startGitRefresher(ctx)
 	if r.agentGitAccess() {
 		if err := r.writeAgentGitTools(); err != nil {
 			return err
 		}
-		r.logf("the agent can use git, gh and glab with the run's own token, which opens the run's " +
-			"repositories only and is refreshed before it expires")
+		if r.gitCreds.expiring() {
+			r.logf("the agent can use git, gh and glab with the run's own token, which opens the run's " +
+				"repositories only and is refreshed before it expires")
+		} else {
+			r.logf("the agent can use git, gh and glab with the stored git token, which does not expire " +
+				"and opens whatever its account can")
+		}
 	}
 	return nil
 }
@@ -635,9 +639,9 @@ func phaseRun(ctx context.Context, r *Run) error {
 	}
 	switch {
 	case errors.Is(budget.Err(), context.DeadlineExceeded):
-		// Exit 11, and the pipeline goes on. parse, output, persist, commit,
-		// push and pr all still run; what the agent managed in its budget is
-		// worth exactly as much as what it would have managed in twice it.
+		// Exit 11, and the pipeline goes on. parse, output and persist all
+		// still run; what the agent managed in its budget is worth exactly as
+		// much as what it would have managed in twice it.
 		return fail(runv1.ExitAgentTimeout, "AgentTimeout",
 			"the agent did not finish within %s and was stopped; the partial result is kept",
 			r.cfg.Timeout)

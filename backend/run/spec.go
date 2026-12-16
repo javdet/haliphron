@@ -29,13 +29,11 @@ type SubmitRequest struct {
 	Model string
 	Role  string
 
-	RepoURL      string
-	BaseBranch   string
-	TargetBranch string
-	CreatePR     *bool
+	RepoURL    string
+	BaseBranch string
 
 	// ExtraRepos are the repositories after the first of a request's repos:
-	// cloned beside the working one and changed, pushed and proposed like it.
+	// cloned beside the working one.
 	// RepoURL and BaseBranch are the first. SetRepos is how a transport fills
 	// the three from one list, so REST and MCP cannot split it differently.
 	ExtraRepos []RepoRequest
@@ -367,17 +365,6 @@ func (e *PromptTooLargeError) Error() string {
 	return fmt.Sprintf("prompt: %d bytes exceeds the limit of %d", e.Size, e.Limit)
 }
 
-// TargetBranch is the branch name for a run, derived from its identifier.
-//
-// Generated rather than invented by the agent, and that is a correctness
-// decision rather than a naming one: a name the agent chooses is a different
-// name on the second attempt, so the retry pushes a second branch and opens a
-// second pull request instead of updating the first. Determinism here is half
-// of what makes a retry idempotent; create-or-update on the PR is the other.
-func TargetBranch(id runv1.ULID) string {
-	return "haliphron/run-" + strings.ToLower(string(id))
-}
-
 // Render validates a request and produces the spec that will be stored, leased
 // and materialised.
 func Render(id runv1.ULID, req SubmitRequest, role *Role, def Defaults) (runv1.RenderedRunSpec, error) {
@@ -394,7 +381,7 @@ func Render(id runv1.ULID, req SubmitRequest, role *Role, def Defaults) (runv1.R
 		// PromptSHA256 is filled in by the caller, which is where the prompt
 		// itself is: this function renders the shape of the run, and the digest
 		// is a fact about the request it was rendered from.
-		Repo:       renderRepo(id, req),
+		Repo:       renderRepo(req),
 		ExtraRepos: renderExtraRepos(req),
 		Runtime:    renderRuntime(req, role, def),
 	}
@@ -472,12 +459,8 @@ func validate(req SubmitRequest, def Defaults) error {
 		// difference between a 422 naming the field and a 500 naming a domain.
 		return invalid("max_cost_usd", "must be a non-negative decimal with at most 6 fractional digits")
 	}
-	for field, branch := range map[string]string{
-		"base_branch": req.BaseBranch, "target_branch": req.TargetBranch,
-	} {
-		if branch != "" && !branchPattern.MatchString(branch) {
-			return invalid(field, "%q is not a usable git branch name", branch)
-		}
+	if req.BaseBranch != "" && !branchPattern.MatchString(req.BaseBranch) {
+		return invalid("base_branch", "%q is not a usable git branch name", req.BaseBranch)
 	}
 	if req.RepoURL != "" && len(req.RepoURL) > 2048 {
 		return invalid("repo", "url exceeds 2048 characters")
@@ -486,9 +469,6 @@ func validate(req SubmitRequest, def Defaults) error {
 		if err := checkRepoURL("repo", req.RepoURL, false); err != nil {
 			return err
 		}
-	}
-	if req.RepoURL == "" && req.TargetBranch != "" {
-		return invalid("target_branch", "a run without a repository has no branch to create")
 	}
 	if err := validateExtraRepos(req, def.RepoLimit()); err != nil {
 		return err
@@ -535,22 +515,17 @@ func pickImage(role *Role, def Defaults) string {
 	return def.Image
 }
 
-func renderRepo(id runv1.ULID, req SubmitRequest) runv1.RepoSpec {
+func renderRepo(req SubmitRequest) runv1.RepoSpec {
 	if req.RepoURL == "" {
 		return runv1.RepoSpec{Provider: runv1.GitProviderNone}
 	}
 	repo := runv1.RepoSpec{
-		URL:          req.RepoURL,
-		Provider:     ProviderFor(req.RepoURL),
-		BaseBranch:   req.BaseBranch,
-		TargetBranch: req.TargetBranch,
-		CreatePR:     req.CreatePR,
+		URL:        req.RepoURL,
+		Provider:   ProviderFor(req.RepoURL),
+		BaseBranch: req.BaseBranch,
 	}
 	if repo.BaseBranch == "" {
 		repo.BaseBranch = "main"
-	}
-	if repo.TargetBranch == "" {
-		repo.TargetBranch = TargetBranch(id)
 	}
 	return repo
 }
@@ -731,10 +706,9 @@ func uniqueName(base string, taken map[string]bool) string {
 	}
 }
 
-// ProviderFor infers the hosting API from the clone URL. It is a guess with one
-// safe fallback: an unrecognised host gets "none", so the run works in the
-// repository and does not try to open a pull request through an API it cannot
-// speak.
+// ProviderFor infers the forge from the clone URL. It is a guess with one safe
+// fallback: an unrecognised host gets "none", which is still cloned with the
+// stored token for its host and gets no forge CLI set up for it.
 func ProviderFor(url string) runv1.GitProvider {
 	host := strings.ToLower(url)
 	switch {

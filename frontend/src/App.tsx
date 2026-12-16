@@ -100,8 +100,8 @@ function readDismissed(): boolean {
 
 /**
  * Asks for a git token while none is stored. The backend admits a run without
- * one, because a public repository without a pull request needs none, so
- * nothing else says it is missing until a run fails at clone or push. Most
+ * one, because a run that only reads a public repository needs none, so
+ * nothing else says it is missing until a run fails at clone or its agent at a push. Most
  * installations do need one; the few that do not can dismiss this, in this
  * browser. A stored token that leases cannot use is not dismissible.
  */
@@ -145,7 +145,7 @@ function GitCredentialPrompt() {
         <div style={{ flex: 1 }}>
           <div className="banner-title">Set a git token</div>
           <div className="small muted">
-            No git token is stored, so runs cannot clone a private repository or open a pull request.{' '}
+            No git token is stored, so runs cannot clone a private repository, and their agents cannot push.{' '}
             <Link to="/secrets">Add one on the Secrets page</Link>
           </div>
         </div>

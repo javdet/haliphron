@@ -545,7 +545,7 @@ func TestAMissingPromptIsRefusedBeforeAnythingIsSpent(t *testing.T) {
 func TestAResumedAttemptDoesNotPayForTheModelAgain(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, controlplane.RunRequest{Prompt: "hello"})
-	h.commander.handle = agentScript(h, "the first attempt's answer", `{"pr":"opened"}`)
+	h.commander.handle = agentScript(h, "the first attempt's answer", `{"done":true}`)
 
 	if code := h.execute(); code != runv1.ExitSuccess {
 		t.Fatalf("the first attempt exited %d", code)
@@ -719,86 +719,57 @@ func TestChunkNumberingContinuesAcrossAttempts(t *testing.T) {
 
 // --- ordering and durability ------------------------------------------------
 
-func TestAFailedPushLeavesTheResultAlreadyInStorage(t *testing.T) {
+// A failure after the agent is the case the persist phase is placed for: the
+// model has been paid for, and something after it fails. Here the durable
+// copy of the report cannot be written, which fails finalize as a retriable
+// storage error — and by then result.md and output.json are already stored,
+// so the next attempt skips the model and still has the result to report.
+func TestAFailureAfterTheAgentLeavesTheResultAlreadyInStorage(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, controlplane.RunRequest{
-		Prompt: "change something", RepoURL: "https://forge.invalid/org/repo.git",
-		GitProvider: runv1.GitProviderGitHub, BaseBranch: "main",
-		TargetBranch: "haliphron/abc-change", CreatePR: true,
-	})
-	h.commander.handle = gitWithChanges(func(c entrypoint.Command) (entrypoint.CommandResult, error) {
-		if c.Path == "git" && gitSubcommand(c.Args) == "push" {
-			c.Stdout.Write([]byte("remote: Internal Server Error\nfatal: unable to access: 500\n"))
-			return entrypoint.CommandResult{ExitCode: 128}, nil
-		}
-		return agentScript(h, "I changed a file", `{"summary":"ok"}`)(c)
-	})
+	h := newHarness(t, controlplane.RunRequest{Prompt: "change something"})
+	h.commander.handle = agentScript(h, "I changed a file", `{"summary":"ok"}`)
+	h.cp.FailStorage(http.MethodPut, runv1.StorageKeyCompletion, http.StatusServiceUnavailable, 0)
 
 	run, code := h.executeRun()
-	if code != runv1.ExitGit {
-		t.Fatalf("exit %d, want %d: a 500 from the forge is surmountable (%v)",
-			code, runv1.ExitGit, run.Failure())
+	if code != runv1.ExitStorage {
+		t.Fatalf("exit %d, want %d: a storage outage is surmountable (%v)",
+			code, runv1.ExitStorage, run.Failure())
 	}
-	// This is the whole of the persist-before-git ordering. Forty minutes and
-	// twenty dollars are already durable when the push fails.
-	if _, ok := h.object(runv1.StorageKeyResult); !ok {
-		t.Error("result.md is not in storage; the second attempt would skip the model and find nothing")
+	if f := run.Failure(); f == nil || f.Phase != runv1.RuntimePhaseFinalize {
+		t.Fatalf("failure %v, want one at finalize", f)
+	}
+	// This is the whole of the persist-first ordering. Forty minutes and
+	// twenty dollars are already durable when the phase after them fails.
+	firstResult, ok := h.object(runv1.StorageKeyResult)
+	if !ok {
+		t.Fatal("result.md is not in storage; the second attempt would skip the model and find nothing")
 	}
 	if _, ok := h.object(runv1.StorageKeyOutput); !ok {
 		t.Error("output.json is not in storage")
 	}
 	if got := h.phase(run, runv1.RuntimePhasePersist); got != runv1.PhaseOutcomeOK {
-		t.Errorf("the persist phase is %s; it must run before the git phases, not after", got)
+		t.Errorf("the persist phase is %s; it must run before anything after it can fail", got)
 	}
-}
 
-func TestA403OnPushIsConfigAnd500IsGit(t *testing.T) {
-	t.Parallel()
-	tests := []struct {
-		name   string
-		answer string
-		want   int32
-	}{
-		{
-			// A retry would reproduce the same answer three times and spend
-			// three pod runs doing it.
-			name:   "a protected branch",
-			answer: "remote: error: GH006: Protected branch update failed\n! [remote rejected] (protected branch hook declined)\n",
-			want:   runv1.ExitConfig,
-		},
-		{
-			name:   "an expired token",
-			answer: "remote: Invalid username or password.\nfatal: Authentication failed\n",
-			want:   runv1.ExitConfig,
-		},
-		{
-			name:   "the forge had a bad minute",
-			answer: "remote: Internal Server Error\nfatal: the remote end hung up unexpectedly\n",
-			want:   runv1.ExitGit,
-		},
+	// The controller retries: the model is not called, the result is the first.
+	h.cp.ClearStorageFaults()
+	second := h.cp.Reissue(h.prepared, 2)
+	h.stage(second)
+	h.commander = &scriptedCommander{handle: func(c entrypoint.Command) (entrypoint.CommandResult, error) {
+		if c.Path == "claude" && len(c.Args) > 0 && c.Args[0] == "-p" {
+			t.Error("the model was called again after a failure that came after it")
+		}
+		return entrypoint.CommandResult{}, nil
+	}}
+	run, code = h.executeRun()
+	if code != runv1.ExitSuccess {
+		t.Fatalf("the second attempt exited %d (%v)", code, run.Failure())
 	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			h := newHarness(t, controlplane.RunRequest{
-				Prompt: "change something", RepoURL: "https://forge.invalid/org/repo.git",
-				GitProvider: runv1.GitProviderGitHub, BaseBranch: "main",
-				TargetBranch: "haliphron/abc-change",
-			})
-			h.commander.handle = gitWithChanges(func(c entrypoint.Command) (entrypoint.CommandResult, error) {
-				if c.Path == "git" && gitSubcommand(c.Args) == "push" {
-					c.Stdout.Write([]byte(tc.answer))
-					return entrypoint.CommandResult{ExitCode: 128}, nil
-				}
-				return agentScript(h, "done", "")(c)
-			})
-
-			_, code := h.executeRun()
-			if code != tc.want {
-				t.Fatalf("exit %d, want %d — the pod has the cause and the "+
-					"controller only has the effect", code, tc.want)
-			}
-		})
+	if got := h.mustObject(runv1.StorageKeyResult); !bytes.Equal(got, firstResult) {
+		t.Error("the second attempt replaced the result it was supposed to inherit")
+	}
+	if report := run.Report(); report.ResultRef == nil {
+		t.Error("the second attempt reported no result reference")
 	}
 }
 
@@ -963,7 +934,7 @@ func TestATimeoutKeepsTheWorkAndExitsEleven(t *testing.T) {
 	h := newHarness(t, controlplane.RunRequest{
 		Prompt: "take too long", TimeoutSeconds: 1,
 		RepoURL: "https://forge.invalid/org/repo.git", GitProvider: runv1.GitProviderGitHub,
-		BaseBranch: "main", TargetBranch: "haliphron/abc-slow",
+		BaseBranch: "main",
 	})
 	h.commander.handle = gitWithChanges(func(c entrypoint.Command) (entrypoint.CommandResult, error) {
 		if c.Path == "claude" && len(c.Args) > 0 && c.Args[0] == "-p" {
@@ -983,12 +954,14 @@ func TestATimeoutKeepsTheWorkAndExitsEleven(t *testing.T) {
 	// Forty minutes that did not fit into an hour cost the same as forty
 	// minutes that did, and there is no reason to throw them away.
 	for _, p := range []runv1.RuntimePhase{
-		runv1.RuntimePhasePersist, runv1.RuntimePhaseCommit,
-		runv1.RuntimePhasePush, runv1.RuntimePhasePR,
+		runv1.RuntimePhaseParse, runv1.RuntimePhaseOutput, runv1.RuntimePhasePersist,
 	} {
-		if got := h.phase(run, p); got == runv1.PhaseOutcomeSkipped && p == runv1.RuntimePhasePersist {
-			t.Errorf("phase %s was skipped after a timeout", p)
+		if got := h.phase(run, p); got != runv1.PhaseOutcomeOK {
+			t.Errorf("phase %s is %s after a timeout, want ok", p, got)
 		}
+	}
+	if _, ok := h.object(runv1.StorageKeyResult); !ok {
+		t.Error("result.md is not in storage after a timeout")
 	}
 	if h.envelope().Status != runv1.OutputStatusPartial {
 		t.Errorf("status %q, want partial: there was a timeout and there is work all the same",
@@ -1259,7 +1232,7 @@ func TestARolesSystemPromptIsAppendedToTheBuiltInInstructionAndReplacesNothing(t
 
 // --- git --------------------------------------------------------------------
 
-func TestARunWithoutARepositorySkipsTheGitPhasesAndSucceeds(t *testing.T) {
+func TestARunWithoutARepositorySkipsTheClonePhasesAndSucceeds(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, controlplane.RunRequest{Prompt: "analyse this for me"})
 	h.commander.handle = agentScript(h, "the analysis", "")
@@ -1269,10 +1242,7 @@ func TestARunWithoutARepositorySkipsTheGitPhasesAndSucceeds(t *testing.T) {
 		t.Fatalf("exit %d, want 0: a run without a repository is a legal case (%v)",
 			code, run.Failure())
 	}
-	for _, p := range []runv1.RuntimePhase{
-		runv1.RuntimePhaseClone, runv1.RuntimePhaseCommit,
-		runv1.RuntimePhasePush, runv1.RuntimePhasePR,
-	} {
+	for _, p := range []runv1.RuntimePhase{runv1.RuntimePhaseClone, runv1.RuntimePhaseCloneExtra} {
 		if got := h.phase(run, p); got != runv1.PhaseOutcomeSkipped {
 			t.Errorf("phase %s is %s, want skipped", p, got)
 		}
@@ -1280,8 +1250,47 @@ func TestARunWithoutARepositorySkipsTheGitPhasesAndSucceeds(t *testing.T) {
 	if h.commander.called("git") {
 		t.Error("git was run for a run with no repository")
 	}
-	if run.Report().Repo != nil {
-		t.Error("the report carries a repo result for a run that has no repository")
+}
+
+// A repository on a forge haliphron has no name for — Bitbucket, Gitea, a
+// self-hosted git server — is rendered with provider none. It is cloned with
+// the stored token for its host like any other, and nothing after the agent
+// needs a forge CLI any more, so nothing refuses it.
+func TestARepositoryOnAnUnknownForgeIsClonedAndRuns(t *testing.T) {
+	t.Parallel()
+	const repoURL = "https://git.example.org/team/service.git"
+	h := newHarness(t, controlplane.RunRequest{
+		Prompt: "change something", RepoURL: repoURL,
+		GitProvider: runv1.GitProviderNone, BaseBranch: "main",
+		Secrets: map[string]string{runv1.SecretKeyGitToken: "plain-stored-token-1234567890"},
+	})
+	var agentEnv []string
+	agent := agentScript(h, "done", "")
+	h.commander.handle = gitWithChanges(func(c entrypoint.Command) (entrypoint.CommandResult, error) {
+		if c.Path == "claude" && len(c.Args) > 0 && c.Args[0] == "-p" {
+			agentEnv = c.Env
+		}
+		return agent(c)
+	})
+
+	run, code := h.executeRun()
+	if code != runv1.ExitSuccess {
+		t.Fatalf("exit %d, want 0 (%v)", code, run.Failure())
+	}
+	if got := h.phase(run, runv1.RuntimePhaseClone); got != runv1.PhaseOutcomeOK {
+		t.Errorf("the clone phase is %s, want ok", got)
+	}
+	cloned := false
+	for _, call := range h.commander.invocations("git") {
+		if gitSubcommand(call.Args) == "clone" && strings.Contains(strings.Join(call.Args, " "), repoURL) {
+			cloned = true
+		}
+	}
+	if !cloned {
+		t.Error("the repository was never cloned")
+	}
+	if !envHasGitConfig(agentEnv, "credential.helper") {
+		t.Error("the agent was not given the credential helper for the repository's host")
 	}
 }
 
@@ -1290,8 +1299,7 @@ func TestTheTokenDoesNotReachGitConfig(t *testing.T) {
 	h := newHarness(t, controlplane.RunRequest{
 		Prompt: "change something", RepoURL: "https://forge.invalid/org/repo.git",
 		GitProvider: runv1.GitProviderGitHub, BaseBranch: "main",
-		TargetBranch: "haliphron/abc-change",
-		Secrets:      map[string]string{runv1.SecretKeyGitToken: "ghs_supersecrettoken_1234567890"},
+		Secrets: map[string]string{runv1.SecretKeyGitToken: "ghs_supersecrettoken_1234567890"},
 	})
 	h.commander.handle = gitWithChanges(agentScript(h, "done", ""))
 
@@ -1314,38 +1322,6 @@ func TestTheTokenDoesNotReachGitConfig(t *testing.T) {
 	}
 }
 
-func TestAnExistingPullRequestIsUpdatedRatherThanRefused(t *testing.T) {
-	t.Parallel()
-	h := newHarness(t, controlplane.RunRequest{
-		Prompt: "change something", RepoURL: "https://forge.invalid/org/repo.git",
-		GitProvider: runv1.GitProviderGitHub, BaseBranch: "main",
-		TargetBranch: "haliphron/abc-change", CreatePR: true,
-	})
-	h.commander.handle = gitWithChanges(func(c entrypoint.Command) (entrypoint.CommandResult, error) {
-		if c.Path == "gh" && len(c.Args) > 1 && c.Args[1] == "list" {
-			c.Stdout.Write([]byte(`[{"url":"https://forge.invalid/org/repo/pull/7","number":7}]`))
-			return entrypoint.CommandResult{}, nil
-		}
-		if c.Path == "gh" && len(c.Args) > 1 && c.Args[1] == "create" {
-			t.Error("a second pull request was opened for a branch that already has one")
-		}
-		return agentScript(h, "done", "")(c)
-	})
-
-	run, code := h.executeRun()
-	if code != runv1.ExitSuccess {
-		t.Fatalf("exit %d (%v)", code, run.Failure())
-	}
-	repo := run.Report().Repo
-	if repo == nil || repo.PRAction != runv1.PRActionUpdated {
-		t.Fatalf("prAction is %+v, want updated: create-or-update is one of the "+
-			"converging side effects that make a retry safe", repo)
-	}
-	if repo.PRNumber != 7 {
-		t.Errorf("prNumber %d, want 7", repo.PRNumber)
-	}
-}
-
 // --- redaction --------------------------------------------------------------
 
 func TestSecretsDoNotReachStorage(t *testing.T) {
@@ -1360,7 +1336,7 @@ func TestSecretsDoNotReachStorage(t *testing.T) {
 			runv1.SecretKeyLLMAPIKey: key,
 		},
 		RepoURL: "https://forge.invalid/org/repo.git", GitProvider: runv1.GitProviderGitHub,
-		BaseBranch: "main", TargetBranch: "haliphron/abc-change",
+		BaseBranch:      "main",
 		LogChunkSeconds: 1,
 	})
 	// The normal way a secret reaches a log: not malice, but a model that
@@ -1456,7 +1432,7 @@ func TestAConfigFailureStillReportsItselfToTheController(t *testing.T) {
 	if report.FailureClass != runv1.FailureConfig {
 		t.Errorf("failureClass %q, want config", report.FailureClass)
 	}
-	// The git phases never ran, so claiming they were skipped rather than
+	// The clone phases never ran, so claiming they were skipped rather than
 	// silently omitting them is what tells the reader the run stopped early.
 	if got := h.phase(run, runv1.RuntimePhaseClone); got != runv1.PhaseOutcomeSkipped {
 		t.Errorf("the clone phase is %s, want skipped", got)
@@ -1602,7 +1578,7 @@ func TestAGitLabRunWithAGitHubMCPIsRefusedExplicitly(t *testing.T) {
 		Prompt:      "open a merge request",
 		RepoURL:     "https://gitlab.invalid/org/repo.git",
 		GitProvider: runv1.GitProviderGitLab,
-		BaseBranch:  "main", TargetBranch: "haliphron/abc-change",
+		BaseBranch:  "main",
 		Secrets: map[string]string{
 			runv1.SecretKeyMCPConfig: `{"mcpServers":{"github":{"command":"github-mcp-server"}}}`,
 		},

@@ -59,7 +59,7 @@ func phaseInit(_ context.Context, r *Run) error {
 
 // excludeRunIO keeps DirRunIO out of git. .git/info/exclude and not .gitignore:
 // the latter is a repository file, and editing it is a change that would ride
-// along into the pull request.
+// along into whatever the agent commits.
 func (r *Run) excludeRunIO() {
 	gitDir := filepath.Join(r.layout.Workspace, ".git")
 	if _, err := os.Stat(gitDir); err != nil {

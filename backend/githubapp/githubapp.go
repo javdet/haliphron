@@ -213,14 +213,14 @@ func (a *App) Host() string { return a.cfg.HostName() }
 func (a *App) AllowWorkflows() bool { return a.cfg.AllowWorkflows }
 
 // Permissions is what a run's token is minted with: metadata to read the
-// repository at all, contents to clone or push, pull requests when the run
-// opens one, workflows only when the App was configured to grant it.
-func (a *App) Permissions(write, pullRequests bool) map[string]string {
+// repository at all; for a run that works in a repository, contents to push
+// and pull requests to propose what it pushed, both the agent's to use;
+// workflows only when the App was configured to grant it. A catalogue's token
+// only reads.
+func (a *App) Permissions(write bool) map[string]string {
 	perms := map[string]string{"metadata": "read", "contents": "read"}
 	if write {
 		perms["contents"] = "write"
-	}
-	if pullRequests {
 		perms["pull_requests"] = "write"
 	}
 	if write && a.cfg.AllowWorkflows {

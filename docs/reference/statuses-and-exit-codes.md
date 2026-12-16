@@ -115,7 +115,7 @@ means](../explanation/what-succeeded-means.md).
 
 ## Runtime phases
 
-The twenty-one phases of the agent image entrypoint, in execution order. The
+The eighteen phases of the agent image entrypoint, in execution order. The
 order is contract: the checkpoint's resume rule is "every phase before the
 first unfinished one is done", which is only meaningful against a fixed
 sequence.
@@ -127,8 +127,8 @@ sequence.
 | 3 | `fetch` | reads the prompt and verifies it against its digest |
 | 4 | `checkpoint` | reads which phases a previous attempt completed |
 | 5 | `auth` | wires the model credential and the git credential helper |
-| 6 | `clone` | clones the working repository into `/workspace` |
-| 7 | `clone-extra` | clones each extra repository into `/repos/<name>`; skipped for a run with one repository or none |
+| 6 | `clone` | clones the working repository into `/workspace`, on its base branch |
+| 7 | `clone-extra` | clones each extra repository into `/repos/<name>`, on its base branch; skipped for a run with one repository or none |
 | 8 | `inputs` | fetches the files sent with the request from the controller into `.haliphron/inputs/`; skipped when there are none |
 | 9 | `role` | resolves the role chain and intersects it with the policy ceiling |
 | 10 | `plugins` | registers the role's marketplaces and installs its plugins |
@@ -138,15 +138,15 @@ sequence.
 | 14 | `parse` | normalises the runtime's output into `result.md` and usage |
 | 15 | `output` | wraps the payload in the envelope and validates any declared schema |
 | 16 | `persist` | uploads the result, output and log so far |
-| 17 | `commit` | commits what the agent left uncommitted, in every repository |
-| 18 | `push` | pushes with `--force-with-lease`, from every repository with changes |
-| 19 | `pr` | creates or updates the pull request of every pushed repository |
-| 20 | `finalize` | uploads the final log and the completion report |
-| 21 | `notify` | posts the report to the controller |
+| 17 | `finalize` | uploads the final log and the completion report |
+| 18 | `notify` | posts the report to the controller |
 
-`persist` runs **before** the git phases, so what the model produced is durable
-before anything allowed to fail. See [what "Succeeded"
-means](../explanation/what-succeeded-means.md#persist-before-git).
+No phase commits, pushes or opens a pull request: the agent does that itself,
+during `run`, when its task calls for it.
+
+`persist` runs right after the result exists, so what the model produced is
+durable before anything else allowed to fail. See [what "Succeeded"
+means](../explanation/what-succeeded-means.md#persist-first).
 
 `notify` is last and cannot change the exit code.
 
@@ -154,8 +154,7 @@ A failure before `run` abandons every later phase except the epilogue —
 `parse`, `output`, `persist`, `finalize` and `notify` — which still runs, so a
 failed run leaves a result object and a report. A failure from `run` onwards
 abandons nothing: the later phases still run, and the first failure is the one
-reported. With several repositories, a push refused in one still leaves the
-others pushed and proposed.
+reported.
 
 A failure before the pipeline starts — the pod's configuration or its secret
 mount cannot be read, or the model key is missing — is exit 30 with no phase
@@ -170,8 +169,7 @@ and no report; the cause is only on the container's stderr.
 | `failed` | the phase ran and failed |
 
 `skipped` is a first-class answer, not a synonym for failure. A run without a
-repository skips five phases (`clone`, `clone-extra`, `commit`, `push`, `pr`),
-a run with one repository skips `clone-extra`, and a run without input files
+repository skips two phases (`clone` and `clone-extra`), a run with one repository skips `clone-extra`, and a run without input files
 skips `inputs`. A resumed attempt — a later attempt whose predecessor completed
 both `run` and `persist` — skips `inputs`, `run`, `parse`, `output` and
 `persist`, and redoes everything else, the clone included: only the model is
@@ -189,9 +187,9 @@ Produced deliberately by the image entrypoint.
 | 10 | agent error | the agent CLI exited non-zero | `agent` |
 | 11 | agent timeout | the entrypoint killed the agent at its timeout | `agent` |
 | 12 | output invalid | `output.json` is missing or fails the declared schema | `agent` |
-| 20 | git | clone, push or PR failed for a reason a retry could change | `git` |
+| 20 | git | a clone failed for a reason a retry could change | `git` |
 | 21 | storage | an artifact upload, or an input file's download from the controller, failed | `infra` |
-| 30 | config | incomplete configuration, an access failure a retry cannot change (a permanently refused push, say), MCP servers that did not come up, or an environment that is not mounted | `config` |
+| 30 | config | incomplete configuration, an access failure a retry cannot change (a clone refused with 403, say), MCP servers that did not come up, or an environment that is not mounted | `config` |
 
 The reason, in `status_reason`, names the specific cause. Common ones for exit
 30: `MissingSecret` (no model key, or a per-run Secret key absent),
@@ -199,8 +197,8 @@ The reason, in `status_reason`, names the specific cause. Common ones for exit
 or opencode, or with a gateway), `ProviderMismatch` (an MCP server for the
 other forge), `EnvironmentMissing`, `MCPServersUnavailable`,
 `PromptDigestMismatch`, `ContractMismatch`, and a git reason (`CloneFailed`,
-`PushRejected`, `PRFailed`, …) whose refusal was permanent — a 401, 403 or 404,
-a protected branch.
+`ExtraCloneFailed`, `SubmodulesFailed`, …) whose refusal was permanent — a 401,
+403 or 404.
 
 Codes above 128 are signals and are not produced by the entrypoint. 137 is
 SIGKILL (OOMKilled, eviction); 143 is SIGTERM (drain, preemption). All of them
@@ -239,7 +237,7 @@ plane.
 |---|---|---|
 | `none` | — | no failure |
 | `infra` | **yes** | the platform failed: eviction, storage, a node going away |
-| `git` | **yes** | clone, push or PR failed for a surmountable reason |
+| `git` | **yes** | a clone failed for a surmountable reason |
 | `agent` | no | the agent ran and did not succeed |
 | `config` | no | the run was misconfigured |
 | `budget` | no | the run exhausted a ceiling |

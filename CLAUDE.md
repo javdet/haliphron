@@ -60,7 +60,7 @@ what keep the module and build caches warm, and `GOMAXPROCS=2` is deliberate.
 docker run --rm -e GOMAXPROCS=2 \
   -v haliphron-gomod:/go/pkg/mod -v haliphron-gocache:/root/.cache/go-build \
   -v "$PWD":/w -w /w golang:1.26 \
-  sh -c 'cd /w/test/image && go test -count=1 -race -run TestAFailedPushLeavesTheResultAlreadyInStorage ./...'
+  sh -c 'cd /w/test/image && go test -count=1 -race -run TestAFailureAfterTheAgentLeavesTheResultAlreadyInStorage ./...'
 ```
 
 For a suite that needs envtest (`test/contract`, `controller/...`, `test/controller`), add
@@ -96,7 +96,7 @@ NetworkPolicy.
 | `backend/` | control plane: `restapi` `mcp` `clusterapi` listeners and the `mattermost` `slack` `telegram` bot adapters → `app` use cases → `store` (pgx) |
 | `controller/` | the in-cluster controller: `lease` → `materialize` → `agentrun` reconciler → `launcher` (Job) |
 | `dockerhost/` | the second runtime, one Docker host: `lease` → `materialize` (SQLite row) → `reconcile` → `launcher` (container); reuses `controller/`'s Kubernetes-free packages and its env builder. Contract: `docs/contracts/docker-host.md` |
-| `image/` | the agent image entrypoint: twenty-one phases, `entrypoint/runner.go` is the spine |
+| `image/` | the agent image entrypoint: eighteen phases, `entrypoint/runner.go` is the spine |
 | `db/` | migrations and the contract queries (`lease.sql`, `expire_*.sql`, `lock_run.sql`) |
 | `fake/` | `backend`, `controller`, `controlplane` — one faithful implementation of each contract side |
 | `test/*` | cross-module contract suites, one per track, kept out of the shipping modules |
@@ -158,8 +158,8 @@ depend on `fake/`, so nothing that ships to a customer can carry a test double.
 Known divergence worth checking before asserting against it: `fake/controller/materialize.go`'s
 `containerEnv` omits `HALIPHRON_LOG_CHUNK_SECONDS`, which the real `controller/launcher` sets
 from the spec's `observability.logChunkIntervalSeconds`, so a run under the fake controller
-uploads log chunks at the image's default interval. It sets `HALIPHRON_CREATE_PR` explicitly, as the launcher does:
-the image reads an absent boolean as false.
+uploads log chunks at the image's default interval. It sets `HALIPHRON_SUBMODULES` and `HALIPHRON_LFS`
+explicitly, as the launcher does: the image reads an absent boolean as false.
 
 ## Invariants that are easy to break
 
@@ -197,8 +197,17 @@ keeps nothing (`controller/gitcredential`).
 in the same transaction; a token that cannot be recorded is revoked at once rather than handed out.
 Its value is erased only by `MarkGitTokenRevoked` or `EraseExpiredGitTokens`. A refresh mints for the
 repositories and permissions the replaced token had, never from the request. With an App on a host,
-that host never falls back to the stored token. Never give the agent a stored token: only an expiring
-one reaches it, through the helper (`agentGitAccess` in `image/entrypoint/gitcreds.go`).
+that host never falls back to the stored token.
+
+**The entrypoint clones and does nothing else with git; the agent holds the run's git credential.**
+There is no commit, push or pull request phase, no backend-named branch, and nothing about git in the
+report or the system prompt: a branch, a commit, a push and a PR are the agent's own decisions. So every
+run with a repository and a token gives the agent its credential — a minted one or the operator's stored
+one alike — through the credential helper and the `gh`/`glab` wrappers (`agentGitAccess` in
+`image/entrypoint/gitcreds.go`), never as an environment variable and never in `.git/config`. A stored
+token is therefore the operator's decision to hand a long-lived credential to an untrusted process, and
+`docs/how-to/provide-run-credentials.md` says so; do not reintroduce a git step after the agent, and do
+not soften that warning. GitLab per-run tokens are planned, not built.
 
 **A failure is acted on by its `Problem.action`, never by its status code.** Two independently
 written sides always diverge on what a 409 means. `controller/clusterapi/client.go` is the only
@@ -308,9 +317,9 @@ refuses any change; a per-run token is held to its run's value (`app.AccessOf`),
 start a role its team cannot. A schedule's fires use `schedules.allowed_roles`, the limit of whoever
 last saved it. Never filter `SetLock`'s answer by role: the later of two locks must see the earlier.
 
-**In the image, `persist` runs before the git phases** — what has been paid for is made durable
-before anything allowed to fail, so a retry never pays for the model twice.
-`TestAFailedPushLeavesTheResultAlreadyInStorage` is what keeps that true.
+**In the image, `persist` runs right after the result exists** — what has been paid for is made
+durable before anything else allowed to fail, so a retry never pays for the model twice.
+`TestAFailureAfterTheAgentLeavesTheResultAlreadyInStorage` is what keeps that true.
 
 **`Succeeded` means exit code 0 and nothing more.** Not "the task was solved". Wording in any
 UI or report must reflect that, or the system systematically claims success it did not have.

@@ -355,8 +355,8 @@ func (s *Service) auditUsage(ctx context.Context, cluster store.Cluster,
 // recoverResult reads runs/{id}/completion.json and applies it.
 //
 // completion.json exists for exactly this: the webhook and its forwarding both
-// live in the controller's memory, and a crash between them loses the cost and
-// the PR link, which neither result.md nor output.json carries.
+// live in the controller's memory, and a crash between them loses the cost,
+// which neither result.md nor output.json carries.
 func (s *Service) recoverResult(ctx context.Context, p store.PendingResult) (bool, error) {
 	raw, err := s.artifacts.Get(ctx, artifacts.Key(p.RunID, runv1.StorageKeyCompletion))
 	if errors.Is(err, artifacts.ErrNotFound) {

@@ -331,14 +331,11 @@ func (c *Controller) containerEnv(state *runState) []corev1.EnvVar {
 		runv1.EnvRepoURL:        spec.Repo.URL,
 		runv1.EnvGitProvider:    string(spec.Repo.Provider),
 		runv1.EnvBaseBranch:     spec.Repo.BaseBranch,
-		runv1.EnvTargetBranch:   spec.Repo.TargetBranch,
 		runv1.EnvPromptSHA256:   spec.PromptSHA256,
 		runv1.EnvArtifactMode:   string(artifactMode(state.lease)),
 		runv1.EnvStoragePrefix:  fmt.Sprintf(runv1.StoragePrefixRun, state.runID),
-		// The image reads an absent boolean as false, so leaving these unset is
-		// not "use the default" — it is "do not open a pull request", on a run
-		// whose spec said to open one.
-		runv1.EnvCreatePR:   strconv.FormatBool(spec.Repo.CreatePR == nil || *spec.Repo.CreatePR),
+		// The image reads an absent boolean as false, so these are set
+		// whatever the spec says, as the launcher sets them.
 		runv1.EnvSubmodules: strconv.FormatBool(spec.Repo.Submodules),
 		runv1.EnvLFS:        strconv.FormatBool(spec.Repo.LFS),
 	}

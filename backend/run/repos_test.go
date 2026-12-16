@@ -54,9 +54,6 @@ func TestTheFirstRepositoryIsTheWorkingRepositoryAndTheRestAreExtra(t *testing.T
 	if spec.Repo.URL != "https://github.com/acme/app" || spec.Repo.BaseBranch != "develop" {
 		t.Errorf("the working repository is %+v, want the first of the list", spec.Repo)
 	}
-	if spec.Repo.TargetBranch != TargetBranch(reposRunID) {
-		t.Errorf("target branch %q, want the generated one", spec.Repo.TargetBranch)
-	}
 	want := []runv1.ExtraRepoSpec{
 		{URL: "https://github.com/acme/lib.git", Provider: runv1.GitProviderGitHub, Path: "lib", CloneDepth: 1},
 		{URL: "https://gitlab.example.com/ops/infra", Provider: runv1.GitProviderGitLab,

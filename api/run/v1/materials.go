@@ -108,8 +108,8 @@ const (
 // +kubebuilder:object:generate=false
 type GitHostTokens map[string]GitHostToken
 
-// GitHostToken is one entry of GitHostTokens. Provider is what the forge CLI
-// of a pull request on that host is told the token is for.
+// GitHostToken is one entry of GitHostTokens. Provider is which forge CLI on
+// that host the token is handed to.
 //
 // +kubebuilder:object:generate=false
 type GitHostToken struct {

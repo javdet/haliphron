@@ -318,7 +318,6 @@ func finished(status string) store.Run {
 func TestASucceededReplyIsTheAgentsAnswerAndNothingElse(t *testing.T) {
 	r := finished(clusterv1.StatusSucceeded)
 	r.ResultSummary = "Restarted the deployment.\n"
-	r.PRURL = "https://git.example/pr/1"
 	r.CostUSD = "0.42"
 	if got := renderAnswer(r, 0); got != "Restarted the deployment." {
 		t.Errorf("reply is %q, want the answer alone", got)

@@ -56,14 +56,12 @@ const (
 	EnvAllowedTools   = "HALIPHRON_ALLOWED_TOOLS"
 	EnvDeniedTools    = "HALIPHRON_DENIED_TOOLS"
 
-	EnvRepoURL      = "HALIPHRON_REPO_URL"
-	EnvGitProvider  = "HALIPHRON_GIT_PROVIDER"
-	EnvBaseBranch   = "HALIPHRON_BASE_BRANCH"
-	EnvTargetBranch = "HALIPHRON_TARGET_BRANCH"
-	EnvCloneDepth   = "HALIPHRON_CLONE_DEPTH"
-	EnvSubmodules   = "HALIPHRON_SUBMODULES"
-	EnvLFS          = "HALIPHRON_LFS"
-	EnvCreatePR     = "HALIPHRON_CREATE_PR"
+	EnvRepoURL     = "HALIPHRON_REPO_URL"
+	EnvGitProvider = "HALIPHRON_GIT_PROVIDER"
+	EnvBaseBranch  = "HALIPHRON_BASE_BRANCH"
+	EnvCloneDepth  = "HALIPHRON_CLONE_DEPTH"
+	EnvSubmodules  = "HALIPHRON_SUBMODULES"
+	EnvLFS         = "HALIPHRON_LFS"
 
 	// EnvExtraRepos is the spec's extraRepos as a JSON array of ExtraRepoSpec,
 	// absent when the run has none. Not a secret: the same values are in the
@@ -103,7 +101,7 @@ const (
 	// reasons.
 	//
 	// If RuntimePhaseRun is in the list, the retry does not call the model: it
-	// finishes push, PR, upload and notify.
+	// finishes upload and notify.
 	EnvCompletedPhases = "HALIPHRON_COMPLETED_PHASES"
 
 	EnvLogChunkSeconds = "HALIPHRON_LOG_CHUNK_SECONDS"
@@ -136,8 +134,8 @@ const (
 //
 // The cost of that choice is that DirRunIO lives inside the work tree, where
 // git would offer it up for commit. The entrypoint writes DirRunIO into
-// .git/info/exclude before the agent starts; forgetting that turns the forced
-// commit of phase PhaseCommit into a commit of the run's own output.
+// .git/info/exclude before the agent starts; forgetting that turns the agent's
+// own `git add -A` into a commit of the run's own output.
 const (
 	MountWorkspace = "/workspace"
 
@@ -195,8 +193,8 @@ const (
 	DirRunPrivate = "/haliphron/run"
 	// DirMarketplaces is where the plugins phase clones the role's plugin
 	// catalogues. Under DirRunPrivate and not in the work tree, because a
-	// marketplace checked out into the workspace is a marketplace in the diff,
-	// the commit and the pull request.
+	// marketplace checked out into the workspace is a marketplace in the diff
+	// and in whatever the agent commits.
 	DirMarketplaces = "/haliphron/run/marketplaces"
 
 	// HomeDir is writable (emptyDir). Every cache the CLIs would put under a
@@ -233,11 +231,11 @@ const RoleConfigKeyPlugins = "plugins.json"
 // systemPrompt field.
 //
 // It is appended, never substituted. The pod puts the CLI's own system prompt
-// first, then the entrypoint's instruction — where structured output goes, that
-// the branch is not the agent's to name — and then this. A role that could
-// replace either would be a role that could switch off the rules the rest of
-// the pipeline relies on, and it would do so silently: the run would still
-// succeed, and push to a branch nobody expected.
+// first, then the entrypoint's instruction — where structured output goes —
+// and then this. A role that could replace either would be a role that could
+// switch off the rules the rest of the pipeline relies on, and it would do so
+// silently: the run would still succeed, with its output somewhere nobody
+// reads.
 //
 // A role that ships a file under this name loses it.
 const RoleConfigKeySystemPrompt = "system-prompt.md"
@@ -255,7 +253,7 @@ const MaxRoleSystemPromptBytes = 32 << 10
 // logging: they key the checkpoint, they are the phase field of PhaseTiming,
 // and the UI groups a run's timeline by them.
 //
-// +kubebuilder:validation:Enum=init;validate;fetch;checkpoint;auth;clone;clone-extra;inputs;role;plugins;mcp-prepare;mcp-verify;run;parse;output;persist;commit;push;pr;finalize;notify
+// +kubebuilder:validation:Enum=init;validate;fetch;checkpoint;auth;clone;clone-extra;inputs;role;plugins;mcp-prepare;mcp-verify;run;parse;output;persist;finalize;notify
 type RuntimePhase string
 
 const (
@@ -281,7 +279,7 @@ const (
 	RuntimePhaseAuth  RuntimePhase = "auth"
 	RuntimePhaseClone RuntimePhase = "clone"
 	// RuntimePhaseCloneExtra clones the spec's extraRepos under MountRepos,
-	// each onto the run's branch. A run without any skips it.
+	// each on its base branch. A run without any skips it.
 	//
 	// A phase of its own rather than the tail of RuntimePhaseClone so that the
 	// timeline says which clone failed and took the time, and so that a
@@ -330,24 +328,16 @@ const (
 	// RuntimePhaseOutput wraps the agent's payload in the envelope and, when
 	// the node declared a schema, validates it.
 	RuntimePhaseOutput RuntimePhase = "output"
-	// RuntimePhasePersist uploads result.md, output.json and the log so far —
-	// before the git phases, not after. Everything from here on can fail and be
-	// retried; what the model produced is already durable and is never paid for
-	// twice.
+	// RuntimePhasePersist uploads result.md, output.json and the log so far,
+	// before anything else that can fail. Everything from here on can fail and
+	// be retried; what the model produced is already durable and is never paid
+	// for twice.
 	//
 	// "Durable" is whatever the mode makes it: the controller's spool, which
 	// does not acknowledge until the bytes are on its volume, or the object
 	// store. What the rule forbids is a paid-for result existing only in the
 	// filesystem of a pod about to be deleted; it does not require a bucket.
 	RuntimePhasePersist RuntimePhase = "persist"
-	// RuntimePhaseCommit commits what the agent left uncommitted. The agent's
-	// own commits are kept as they are.
-	RuntimePhaseCommit RuntimePhase = "commit"
-	// RuntimePhasePush pushes with --force-with-lease to the deterministic
-	// branch the backend named.
-	RuntimePhasePush RuntimePhase = "push"
-	// RuntimePhasePR creates or updates. On a retry the PR already exists.
-	RuntimePhasePR RuntimePhase = "pr"
 	// RuntimePhaseFinalize uploads the final log and the completion report.
 	RuntimePhaseFinalize RuntimePhase = "finalize"
 	// RuntimePhaseNotify posts the report to the controller. Last, and
@@ -365,13 +355,12 @@ var RuntimePhases = []RuntimePhase{
 	RuntimePhaseRole, RuntimePhasePlugins,
 	RuntimePhaseMCPPrepare, RuntimePhaseMCPVerify,
 	RuntimePhaseRun, RuntimePhaseParse, RuntimePhaseOutput, RuntimePhasePersist,
-	RuntimePhaseCommit, RuntimePhasePush, RuntimePhasePR,
 	RuntimePhaseFinalize, RuntimePhaseNotify,
 }
 
 // PhaseOutcome is how a phase ended. "skipped" is a first-class answer and not
-// a synonym for failure: a run without a repository skips four phases, and a
-// resumed attempt skips everything up to and including RuntimePhaseRun.
+// a synonym for failure: a run without a repository skips its clone phases,
+// and a resumed attempt skips everything up to and including RuntimePhaseRun.
 //
 // +kubebuilder:validation:Enum=ok;skipped;failed
 type PhaseOutcome string
@@ -387,8 +376,7 @@ const (
 //
 // Only RuntimePhaseRun is worth skipping and it is the only one whose replay
 // costs money. Everything else is cheap to redo and unsafe to trust: a clone
-// from a previous attempt is gone with the pod that made it, and a push
-// recorded as done may since have been force-pushed over by a human.
+// from a previous attempt is gone with the pod that made it.
 func (p RuntimePhase) Resumable() bool { return p == RuntimePhaseRun }
 
 // ContractEnv enumerates every variable this contract defines. Go cannot
@@ -403,8 +391,8 @@ var ContractEnv = []string{
 	EnvContract, EnvRunID, EnvAttempt, EnvClusterID, EnvCallbackURL, EnvGraceSeconds,
 	EnvAgent, EnvModel, EnvRole, EnvTimeoutSeconds, EnvMaxTurns, EnvPermissionMode,
 	EnvAllowedTools, EnvDeniedTools,
-	EnvRepoURL, EnvGitProvider, EnvBaseBranch, EnvTargetBranch,
-	EnvCloneDepth, EnvSubmodules, EnvLFS, EnvCreatePR, EnvExtraRepos, EnvEnvironments,
+	EnvRepoURL, EnvGitProvider, EnvBaseBranch,
+	EnvCloneDepth, EnvSubmodules, EnvLFS, EnvExtraRepos, EnvEnvironments,
 	EnvPrompt, EnvPromptSHA256, EnvCompletedPhases,
 	EnvLogChunkSeconds, EnvOTLPEndpoint, EnvTraceparent,
 	EnvArtifactMode, EnvStoragePrefix, EnvImageVersion,

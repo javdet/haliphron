@@ -19,7 +19,9 @@ It takes about thirty minutes, most of it waiting for images to pull.
 - A Kubernetes cluster we can install into, and `kubectl` pointed at it.
 - Helm 3.
 - A git repository we do not mind an agent opening a pull request on, and a
-  token that can push to it.
+  token that can push to it and open a pull request there — a fine-grained one,
+  limited to that repository and set to expire soon, because the agent itself
+  will hold it.
 - An API key for a model provider.
 - The Haliphron repository checked out, so we have the charts.
 
@@ -193,6 +195,12 @@ curl -s -X PUT localhost:8080/api/v1/secrets/git-token \
 {"name":"git-token","kind":"managed"}
 ```
 
+Notice that this token goes to the agent, not only to the clone: the agent
+pushes its branch and opens its pull request with it. That is why we made it
+narrow and short-lived. For anything lasting on GitHub, a GitHub App that mints
+a token per run is the better answer — see [how to give runs a git
+token](../how-to/provide-run-credentials.md#the-agent-holds-the-git-token).
+
 Let us confirm both are there:
 
 ```sh
@@ -339,7 +347,7 @@ curl -s -X POST localhost:8080/api/v1/runs \
   -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' \
   -d '{
-    "prompt": "Add a CONTRIBUTING.md with a short section on how to run the tests.",
+    "prompt": "Add a CONTRIBUTING.md with a short section on how to run the tests, and open a pull request with it against main.",
     "repo": "https://github.com/our-org/our-repo.git",
     "base_branch": "main"
   }'
@@ -354,7 +362,6 @@ curl -s -X POST localhost:8080/api/v1/runs \
   "model_credential": "default",
   "repo": "https://github.com/our-org/our-repo.git",
   "base_branch": "main",
-  "target_branch": "haliphron/run-01jq8f6w9y3zbc7d5efghjkmnp",
   "cluster_id": "01JQ8F5T3V8KHN4M2PQRSWXYZA",
   "epoch": 1,
   "attempt": 1,
@@ -368,6 +375,10 @@ curl -s -X POST localhost:8080/api/v1/runs \
   "created_at": "2026-09-24T09:18:02Z"
 }
 ```
+
+Notice that we asked for the pull request in the prompt. Haliphron clones the
+repository and hands it to the agent; the branch, the commit and the pull
+request are the agent's to make.
 
 We got an answer immediately, and the run is `Queued`. It has already been
 placed on our cluster — that is the `cluster_id` — but the controller has not
@@ -434,22 +445,17 @@ Job of attempt 1.
 
 ```sh
 curl -s localhost:8080/api/v1/runs/$RUN -H "Authorization: Bearer $TOKEN" \
-  | jq '{status, exit_code, pr_url, commit_sha, cost_usd, num_turns}'
+  | jq '{status, exit_code, cost_usd, num_turns}'
 ```
 
 ```json
 {
   "status": "Succeeded",
   "exit_code": 0,
-  "pr_url": "https://github.com/our-org/our-repo/pull/42",
-  "commit_sha": "3f9a1c2e5b8d4706192a3c4d5e6f7089abcdef12",
   "cost_usd": "0.184200",
   "num_turns": 7
 }
 ```
-
-There is the pull request. Let us open `pr_url` in a browser and look at the
-diff.
 
 And the agent's own account of the work:
 
@@ -460,8 +466,11 @@ curl -sL localhost:8080/api/v1/runs/$RUN/result -H "Authorization: Bearer $TOKEN
 ```
 Added CONTRIBUTING.md with a "Running the tests" section covering the
 three make targets found in the Makefile, and a note about the container
-requirement.
+requirement. Pushed it on the branch docs/contributing and opened
+https://github.com/our-org/our-repo/pull/42.
 ```
+
+There is the pull request. Let us open it in a browser and look at the diff.
 
 `Succeeded` here means the container exited 0 — nothing more. Whether the
 pull request is any good is for us to judge, which is why we opened it. See

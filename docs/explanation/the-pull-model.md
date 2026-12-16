@@ -114,12 +114,13 @@ The engine belongs in the backend, and so does the scheduler.
 It is worth stating what this protocol actually promises, because it is not
 exactly-once and nothing in this problem could be.
 
-**At-least-once execution with converging side effects.**
+**At-least-once execution.**
 
-A double execution is possible. The mitigations are that the attempt
-checkpoint, the deterministic branch name and create-or-update on the pull
-request all converge on one pull request rather than two. What does not
-converge is the token spend: a run executed twice is paid for twice.
+A double execution is possible. The attempt checkpoint keeps a retry from
+calling the model a second time once a run's result is durable, but a run whose
+agent was executed twice was paid for twice, and what each execution did in the
+repository — a branch, a push, a pull request, all the agent's own — does not
+converge by itself.
 
 The system is built to make that rare, not impossible. The acknowledgement
 rule exists precisely to close the case that would otherwise make it common —

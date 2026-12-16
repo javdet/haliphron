@@ -4,9 +4,10 @@ Run headless coding agents — claude-code, codex, opencode — as one-shot Kube
 or as containers on a single Docker host, on request from a REST API, MCP, a chat bot
 (Mattermost, Slack, Telegram), an Alertmanager alert, a schedule or a web UI.
 
-An agent starts, does the work in a repository, opens a pull request, and
-dies. Haliphron admits the request, places it on a cluster, watches it, and
-reports what happened: the result, the logs, the cost, the pull request.
+An agent starts, does the work in a repository — opening a pull request itself
+when its task calls for one — and dies. Haliphron admits the request, places it
+on a cluster, watches it, and reports what happened: the result, the logs, the
+cost.
 
 On-prem, single-tenant, delivered as two Helm charts, plus an install bundle for the
 Docker host runtime.
@@ -73,7 +74,7 @@ six test suites under `test/`.
 | [`backend/`](backend/) | the control plane: REST, MCP and Cluster API listeners and the Mattermost, Slack and Telegram adapters, over use cases over pgx |
 | [`controller/`](controller/) | the in-cluster controller: lease, materialize, reconcile, launch |
 | [`dockerhost/`](dockerhost/) | the second runtime: the same lease protocol, driving containers on one Docker host |
-| [`image/`](image/) | the agent image entrypoint: twenty-one phases |
+| [`image/`](image/) | the agent image entrypoint: eighteen phases |
 | [`db/`](db/) | migrations and the contract queries |
 | [`fake/`](fake/) | one faithful implementation of each contract side — a deliverable, not test utilities |
 | [`frontend/`](frontend/) | the web UI: React behind an nginx that proxies `/api` |

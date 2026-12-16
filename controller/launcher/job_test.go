@@ -24,7 +24,6 @@ import (
 const testRunID = runv1.ULID("01J8X4K2ZQ7YB3M9F0R5W6T8CD")
 
 func testRun() *agentrunv1alpha1.AgentRun {
-	createPR := true
 	return &agentrunv1alpha1.AgentRun{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      agentrunv1alpha1.ObjectName(testRunID),
@@ -41,7 +40,7 @@ func testRun() *agentrunv1alpha1.AgentRun {
 				Image:        "ghcr.io/automagicops/agent:1.0.0",
 				Repo: runv1.RepoSpec{
 					URL: "https://github.com/acme/widgets", Provider: runv1.GitProviderGitHub,
-					BaseBranch: "main", TargetBranch: "haliphron/run-x", CreatePR: &createPR,
+					BaseBranch: "main",
 				},
 				Runtime: runv1.RuntimeSpec{
 					TimeoutSeconds: 3600,
@@ -315,15 +314,11 @@ func TestTheImageGetsEverythingItRefusesToStartWithout(t *testing.T) {
 }
 
 // TestABooleanTheImageReadsAsFalseWhenAbsentIsAlwaysSet. The image reads an
-// unset HALIPHRON_CREATE_PR as false, so omitting it is not "use the default" —
-// it is "do not open a pull request", on a run whose spec said to open one.
+// unset boolean as false, so omitting one is never "use the default".
 func TestABooleanTheImageReadsAsFalseWhenAbsentIsAlwaysSet(t *testing.T) {
 	spec := build(t, testRun(), 1)
 	env := envMap(spec.Containers[0].Env)
 
-	if env[runv1.EnvCreatePR] != "true" {
-		t.Fatalf("%s is %q for a spec that asks for a pull request", runv1.EnvCreatePR, env[runv1.EnvCreatePR])
-	}
 	if env[runv1.EnvSubmodules] != "false" || env[runv1.EnvLFS] != "false" {
 		t.Fatal("the repository booleans are not stated explicitly")
 	}

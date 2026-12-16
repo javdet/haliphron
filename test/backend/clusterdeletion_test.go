@@ -122,7 +122,7 @@ func TestAClusterARunRanOnIsKeptUntilTheRunIsDeleted(t *testing.T) {
 	if _, problem := p.Phase(lease.RunID, lease.Epoch, 1, runv1.PhaseSucceeded); problem != nil {
 		t.Fatalf("report succeeded: %+v", problem)
 	}
-	_, problem := p.Complete(lease.RunID, lease.Epoch, 1, completionFor(lease.RunID, 1, "0.100000", ""))
+	_, problem := p.Complete(lease.RunID, lease.Epoch, 1, completionFor(lease.RunID, 1, "0.100000"))
 	fatalIfProblem(t, "completion", problem)
 	if status := h.Run(admitted.ID).Status; status != clusterv1.StatusSucceeded {
 		t.Fatalf("run status = %s, want Succeeded", status)

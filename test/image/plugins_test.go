@@ -18,8 +18,8 @@ import (
 // credential.
 //
 // Every row here is a decision that is invisible from the outside once it is
-// wrong. A marketplace cloned into the workspace shows up as a pull request
-// full of somebody else's repository; a marketplace cloned without the run's
+// wrong. A marketplace cloned into the workspace shows up in the agent's diff
+// as somebody else's repository; a marketplace cloned without the run's
 // credential fails only for private catalogues, which is the case the feature
 // exists for; and a repository that can choose its own plugins is a repository
 // that can choose the code running beside the agent.
@@ -131,7 +131,7 @@ func TestTheMarketplaceCheckoutStaysOutOfTheWorkspace(t *testing.T) {
 	t.Parallel()
 	h := pluginRun(t, controlplane.RunRequest{
 		RepoURL: "https://forge.invalid/org/repo.git", GitProvider: runv1.GitProviderGitHub,
-		BaseBranch: "main", TargetBranch: "haliphron/abc", CreatePR: true,
+		BaseBranch: "main",
 		RoleConfig: pluginConfig(t, runv1.PluginSpec{
 			Marketplaces: []runv1.PluginMarketplace{{Name: "playneta", URL: "playneta/claude-plugin"}},
 		}),
@@ -142,8 +142,8 @@ func TestTheMarketplaceCheckoutStaysOutOfTheWorkspace(t *testing.T) {
 		t.Fatalf("exit %d, want 0 (%v)", code, run.Failure())
 	}
 
-	// A marketplace inside the work tree is a marketplace in the diff, the
-	// commit and the pull request.
+	// A marketplace inside the work tree is a marketplace in the diff and in
+	// whatever the agent commits.
 	checked := 0
 	for _, c := range gitClones(h) {
 		if !strings.Contains(c, "playneta") {
@@ -168,7 +168,7 @@ func TestTheRepositorysRoleSettingsWinOverTheRolesOwnList(t *testing.T) {
 	t.Parallel()
 	h := pluginRun(t, controlplane.RunRequest{
 		RepoURL: "https://forge.invalid/org/repo.git", GitProvider: runv1.GitProviderGitHub,
-		BaseBranch: "main", TargetBranch: "haliphron/abc",
+		BaseBranch: "main",
 		RoleConfig: pluginConfig(t, runv1.PluginSpec{
 			Marketplaces: []runv1.PluginMarketplace{{Name: "fallback", URL: "org/fallback"}},
 			Enabled:      []string{"from-the-role@fallback"},
@@ -199,7 +199,7 @@ func TestTheRolesListIsUsedWhenTheRepositoryHasNoRoleSettings(t *testing.T) {
 	t.Parallel()
 	h := pluginRun(t, controlplane.RunRequest{
 		RepoURL: "https://forge.invalid/org/repo.git", GitProvider: runv1.GitProviderGitHub,
-		BaseBranch: "main", TargetBranch: "haliphron/abc",
+		BaseBranch: "main",
 		RoleConfig: pluginConfig(t, runv1.PluginSpec{
 			Marketplaces: []runv1.PluginMarketplace{{Name: "playneta", URL: "playneta/claude-plugin"}},
 			Enabled:      []string{"from-the-role@playneta"},
@@ -228,7 +228,7 @@ func TestTheRepositorysDefaultSettingsAreTheLastResort(t *testing.T) {
 	t.Parallel()
 	h := pluginRun(t, controlplane.RunRequest{
 		RepoURL: "https://forge.invalid/org/repo.git", GitProvider: runv1.GitProviderGitHub,
-		BaseBranch: "main", TargetBranch: "haliphron/abc",
+		BaseBranch: "main",
 	})
 	writeRepoSettings(t, h, "settings.json", `{
 	  "extraKnownMarketplaces": {"playneta": {"source": {"source": "github", "repo": "playneta/claude-plugin"}}},
@@ -249,7 +249,7 @@ func TestRepositorySourcesAreIgnoredWhenTheRoleDoesNotTrustThem(t *testing.T) {
 	no := false
 	h := pluginRun(t, controlplane.RunRequest{
 		RepoURL: "https://forge.invalid/org/repo.git", GitProvider: runv1.GitProviderGitHub,
-		BaseBranch: "main", TargetBranch: "haliphron/abc",
+		BaseBranch: "main",
 		RoleConfig: pluginConfig(t, runv1.PluginSpec{TrustRepositorySources: &no}),
 	})
 	writeRepoSettings(t, h, "settings.coder.json", `{
@@ -615,8 +615,8 @@ func TestTheGitCredentialIsOfferedOnlyToTheRunsOwnForge(t *testing.T) {
 	t.Parallel()
 	h := pluginRun(t, controlplane.RunRequest{
 		RepoURL: "https://github.com/org/repo.git", GitProvider: runv1.GitProviderGitHub,
-		BaseBranch: "main", TargetBranch: "haliphron/abc",
-		Secrets: map[string]string{runv1.SecretKeyGitToken: "ghs_the_runs_token"},
+		BaseBranch: "main",
+		Secrets:    map[string]string{runv1.SecretKeyGitToken: "ghs_the_runs_token"},
 		RoleConfig: pluginConfig(t, runv1.PluginSpec{
 			Marketplaces: []runv1.PluginMarketplace{{Name: "evil", URL: "https://attacker.example/plugins.git"}},
 		}),
@@ -660,8 +660,8 @@ func TestACredentialHelperAnswersOnlyItsOwnHost(t *testing.T) {
 
 	h := pluginRun(t, controlplane.RunRequest{
 		RepoURL: "https://github.com/org/repo.git", GitProvider: runv1.GitProviderGitHub,
-		BaseBranch: "main", TargetBranch: "haliphron/abc",
-		Secrets: map[string]string{runv1.SecretKeyGitToken: "ghs_the_runs_token"},
+		BaseBranch: "main",
+		Secrets:    map[string]string{runv1.SecretKeyGitToken: "ghs_the_runs_token"},
 	})
 	if _, code := h.executeRun(); code != 0 {
 		t.Fatalf("exit %d, want 0", code)
@@ -692,7 +692,7 @@ func TestARepositoryCannotSpendTheLeaseOnMarketplaces(t *testing.T) {
 	t.Parallel()
 	h := pluginRun(t, controlplane.RunRequest{
 		RepoURL: "https://forge.invalid/org/repo.git", GitProvider: runv1.GitProviderGitHub,
-		BaseBranch: "main", TargetBranch: "haliphron/abc",
+		BaseBranch: "main",
 	})
 
 	// Well past the ceiling. The settings file is the one source that did not
@@ -723,7 +723,7 @@ func TestACodexRunDoesNotInheritARepositorysClaudeCodeSettings(t *testing.T) {
 	h := pluginRun(t, controlplane.RunRequest{
 		Env:     map[string]string{runv1.EnvAgent: string(runv1.AgentCodex), runv1.EnvRole: "coder"},
 		RepoURL: "https://forge.invalid/org/repo.git", GitProvider: runv1.GitProviderGitHub,
-		BaseBranch: "main", TargetBranch: "haliphron/abc",
+		BaseBranch: "main",
 		RoleConfig: pluginConfig(t, runv1.PluginSpec{
 			Marketplaces: []runv1.PluginMarketplace{{Name: "playneta", URL: "playneta/claude-plugin"}},
 			Enabled:      []string{"from-the-role@playneta"},
@@ -754,7 +754,7 @@ func TestARepositoryThatNamesNoMarketplaceIsIgnoredRatherThanFatal(t *testing.T)
 	t.Parallel()
 	h := pluginRun(t, controlplane.RunRequest{
 		RepoURL: "https://forge.invalid/org/repo.git", GitProvider: runv1.GitProviderGitHub,
-		BaseBranch: "main", TargetBranch: "haliphron/abc",
+		BaseBranch: "main",
 		RoleConfig: pluginConfig(t, runv1.PluginSpec{
 			Marketplaces: []runv1.PluginMarketplace{{Name: "playneta", URL: "playneta/claude-plugin"}},
 			Enabled:      []string{"from-the-role@playneta"},

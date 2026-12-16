@@ -286,7 +286,6 @@ type Outcome struct {
 
 	Summary string
 	CostUSD runv1.MoneyUSD
-	PRURL   string
 
 	// SkipCompletion models the pod's callback never arriving: the controller
 	// died between the webhook and forwarding it, or the pod was killed after
@@ -500,12 +499,6 @@ func (c *Controller) reportCompletion(ctx context.Context, id runv1.ULID, out Ou
 		Usage:   &runv1.Usage{TotalCostUSD: out.CostUSD, DurationMs: 42_000, NumTurns: 5},
 		Session: out.Session,
 	}
-	if out.PRURL != "" {
-		report.Repo = &runv1.RepoResult{
-			Pushed: true, TargetBranch: r.lease.Spec.Repo.TargetBranch,
-			PRURL: out.PRURL, PRAction: runv1.PRActionCreated,
-		}
-	}
 	req := clusterv1.CompletionIngestRequest{
 		ClusterID: c.clusterID, RunID: id, Epoch: r.epoch, Attempt: r.attempt,
 		ReceivedAt: &now, Completion: report,
@@ -517,7 +510,7 @@ func (c *Controller) reportCompletion(ctx context.Context, id runv1.ULID, out Ou
 	_, problem, err := c.call(ctx, "/ingest/completion", auth, req, &resp)
 	if err != nil {
 		// The report is also in storage as completion.json, which is exactly
-		// why losing it here is not losing the cost and the PR link.
+		// why losing it here is not losing the cost.
 		c.note("completion ingest failed for run=%s: %v", id, err)
 		return nil
 	}

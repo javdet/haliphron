@@ -103,31 +103,31 @@ spent:
   [environments](../reference/role-spec.md#environments) is not mounted or is
   empty in the pod. Fix the cluster's `agents.environments` entry.
 
-A git refusal that a retry would repeat is exit 30 too, not 20: a 401, 403 or
-404 on clone or push — a token that cannot open the repository is one — a
-protected branch, no permission to open a pull request.
-When that happens in `push` or `pr`, the agent has already run and **its result
-is in storage** (see exit 20 below). Fix the token's access or the branch
-protection, then resubmit.
+A clone refusal that a retry would repeat is exit 30 too, not 20: a 401, 403 or
+404 — a token that cannot open the repository is one. Fix the token's access,
+then resubmit.
 
 ### Exit 20, class `git`
 
-Clone, push or pull request failed for a reason a retry could change: the
-network, a 5xx from the forge, a ref conflict, an exhausted rate limit. The
-cluster retries it on its own. **The result is already in storage**: the
-`persist` phase runs before the git phases, so the model was paid for once and
-the work is not lost.
+A clone failed for a reason a retry could change: the network, a 5xx from the
+forge, an exhausted rate limit. The cluster retries it on its own. Nothing has
+been paid for yet: the clone comes before the agent.
+
+### The agent could not push or open a pull request
+
+Haliphron pushes nothing and opens no pull request; the agent does both itself,
+with the run's git token. A push or a pull request the forge refused — a
+protected branch, a token without the permission — is a failure of the agent's
+command, not a phase: the run ends with whatever the agent made of it, usually
+`Succeeded` with the refusal described in its result, or exit 10 if the agent
+gave up. Read the result, and the log for the forge's answer:
 
 ```sh
 curl -sL https://haliphron.example.com/api/v1/runs/$RUN_ID/result \
   -H "Authorization: Bearer $TOKEN"
 ```
 
-For a run with [several repositories](run-across-several-repositories.md), a
-refused push in one does not stop the others: they are still pushed and get
-their pull requests, and the run fails after the last. `repos` in `GET
-/api/v1/runs/{id}` says which were pushed. The run is exit 30 only if every
-refusal was permanent; otherwise it is exit 20 and the cluster retries it.
+Then fix the token's permissions or the branch protection, and resubmit.
 
 ### Exit 11, status `TimedOut`
 

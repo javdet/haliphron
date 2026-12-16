@@ -477,10 +477,8 @@ type scheduleTemplate struct {
 	Model string `json:"model,omitempty"`
 	Role  string `json:"role,omitempty"`
 
-	Repo         string `json:"repo,omitempty"`
-	BaseBranch   string `json:"base_branch,omitempty"`
-	TargetBranch string `json:"target_branch,omitempty"`
-	CreatePR     *bool  `json:"create_pr,omitempty"`
+	Repo       string `json:"repo,omitempty"`
+	BaseBranch string `json:"base_branch,omitempty"`
 	// Repos is the request's repos list when it named more than one
 	// repository; Repo and BaseBranch are then empty, as they were in the
 	// request.
@@ -530,8 +528,6 @@ func templateOf(req run.SubmitRequest) scheduleTemplate {
 		Role:           req.Role,
 		Repo:           req.RepoURL,
 		BaseBranch:     req.BaseBranch,
-		TargetBranch:   req.TargetBranch,
-		CreatePR:       req.CreatePR,
 		TimeoutSeconds: req.TimeoutSeconds,
 		MaxCostUSD:     string(req.MaxCostUSD),
 		MaxTurns:       req.MaxTurns,
@@ -568,8 +564,6 @@ func decodeTemplate(raw json.RawMessage) (run.SubmitRequest, error) {
 		Role:           t.Role,
 		RepoURL:        t.Repo,
 		BaseBranch:     t.BaseBranch,
-		TargetBranch:   t.TargetBranch,
-		CreatePR:       t.CreatePR,
 		TimeoutSeconds: t.TimeoutSeconds,
 		MaxCostUSD:     runv1.MoneyUSD(t.MaxCostUSD),
 		MaxTurns:       t.MaxTurns,

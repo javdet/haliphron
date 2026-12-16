@@ -63,7 +63,7 @@ func aSpreadOfRuns(t *testing.T, h *harness) *probe {
 	}
 
 	done := drive(runv1.PhaseRunning, runv1.PhaseSucceeded)
-	_, problem := p.Complete(done.RunID, done.Epoch, 1, completionFor(done.RunID, 1, "0.100000", ""))
+	_, problem := p.Complete(done.RunID, done.Epoch, 1, completionFor(done.RunID, 1, "0.100000"))
 	fatalIfProblem(t, "completion", problem)
 	drive(runv1.PhaseRunning, runv1.PhaseFailed)
 	drive(runv1.PhaseRunning)

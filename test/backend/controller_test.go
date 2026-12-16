@@ -75,7 +75,6 @@ func TestARunGoesFromAdmissionToResult(t *testing.T) {
 		ExitCode: runv1.ExitSuccess,
 		Summary:  "added the endpoint",
 		CostUSD:  "1.750000",
-		PRURL:    "https://github.com/example/repo/pull/3",
 	}); err != nil {
 		t.Fatalf("finish: %v", err)
 	}
@@ -86,9 +85,6 @@ func TestARunGoesFromAdmissionToResult(t *testing.T) {
 	}
 	if final.CostUSD != "1.750000" {
 		t.Errorf("cost = %s, want 1.750000", final.CostUSD)
-	}
-	if final.PRURL != "https://github.com/example/repo/pull/3" {
-		t.Errorf("pr url = %q, want the report's", final.PRURL)
 	}
 	if final.ResultSummary != "added the endpoint" {
 		t.Errorf("summary = %q, want the report's", final.ResultSummary)

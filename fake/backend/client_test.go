@@ -356,7 +356,7 @@ func sampleSpec() runv1.RenderedRunSpec {
 		Image: "ghcr.io/automagicops/agent-runtime:v1",
 		Repo: runv1.RepoSpec{
 			URL: "https://github.com/acme/widgets.git", Provider: runv1.GitProviderGitHub,
-			BaseBranch: "main", TargetBranch: "haliphron/01j8-add-rds",
+			BaseBranch: "main",
 		},
 		Runtime: runv1.RuntimeSpec{TimeoutSeconds: 3600},
 	}

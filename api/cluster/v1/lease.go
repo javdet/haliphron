@@ -239,8 +239,8 @@ type ArtifactBundle struct {
 	//
 	// completion.json is the copy that makes the report survivable. The webhook
 	// and its forwarding live in the controller's memory; a crash between them
-	// loses the cost and the PR link, and neither result.md nor output.json
-	// carries either. One extra PUT makes the loss recoverable.
+	// loses the cost, and neither result.md nor output.json carries it. One
+	// extra PUT makes the loss recoverable.
 	// +optional
 	Put map[string]PresignedURL `json:"put,omitempty"`
 

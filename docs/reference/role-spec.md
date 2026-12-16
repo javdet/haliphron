@@ -226,8 +226,10 @@ replaces nothing. The agent sees, in order:
 
 1. the CLI's own system prompt — claude-code's tool instructions, left intact
 2. haliphron's instruction: where structured output goes, where artifacts go,
-   that the branch already exists and is not the agent's to push, and the
-   node's output schema when there is one
+   where the repositories are, and the node's output schema when there is one.
+   It says nothing about branches, commits, pushes or pull requests — those are
+   the agent's to decide, and the role's `systemPrompt` is the place to set a
+   team's rules for them
 3. the role's `systemPrompt`
 
 On claude-code, 2 and 3 are passed together through `--append-system-prompt`.
@@ -235,9 +237,9 @@ codex has no equivalent flag, so they become a prefix of the prompt in the same
 order. opencode gets them as a file named in its `instructions`, which it adds
 after its own prompt.
 
-A role cannot switch the rules in step 2 off. They are what the git phases rely
-on, and a role that could replace them would produce runs that exit 0 and push
-somewhere nobody expected.
+A role cannot switch the rules in step 2 off. They are what the rest of the
+pipeline relies on, and a role that could replace them would produce runs that
+exit 0 with their output somewhere nobody reads.
 
 It is material, not spec: the backend renders it into the per-run ConfigMap
 under the reserved key `system-prompt.md`, and a file the role ships under that

@@ -190,10 +190,6 @@ type AgentRunStatus struct {
 	// +kubebuilder:validation:MaxItems=32
 	CompletedPhases []runv1.RuntimePhase `json:"completedPhases,omitempty"`
 
-	// +optional
-	// +kubebuilder:validation:MaxLength=512
-	PRURL string `json:"prURL,omitempty"`
-
 	// Usage is what the pod declared it spent. Self-reported and therefore not
 	// authoritative; it is here for `kubectl` and for the backend's
 	// cross-check against the observed Job duration.
@@ -377,7 +373,6 @@ const FinalizerTerminateJob = GroupName + "/terminate-job"
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 // +kubebuilder:printcolumn:name="Epoch",type=integer,JSONPath=`.spec.leaseEpoch`,priority=1
 // +kubebuilder:printcolumn:name="Job",type=string,JSONPath=`.status.jobName`,priority=1
-// +kubebuilder:printcolumn:name="PR",type=string,JSONPath=`.status.prURL`,priority=1
 
 // AgentRun is one leased execution of one agent, as seen from inside the
 // cluster that runs it.

@@ -79,7 +79,7 @@ func (r *Run) openCodeInstructionsPath() string {
 
 // openCodePluginRoot is where imported plugins are copied. Under $HOME, outside
 // the work tree, for the reason marketplaces are: a plugin in the work tree is
-// a plugin in the pull request.
+// a plugin in the diff.
 func (r *Run) openCodePluginRoot() string {
 	return filepath.Join(r.layout.Home, ".local", "share", "haliphron", "plugins")
 }

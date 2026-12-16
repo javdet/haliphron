@@ -11,7 +11,7 @@ import (
 	runv1 "github.com/automagicops/haliphron/api/run/v1"
 )
 
-// The twenty-one phases, in the order the contract fixes.
+// The eighteen phases, in the order the contract fixes.
 //
 // The order is contract rather than implementation detail, for a reason that
 // only shows up on a retry: the checkpoint's resume rule is "every phase before
@@ -36,8 +36,8 @@ type step struct {
 }
 
 // errSkip is how a phase says it had nothing to do. Distinct from success,
-// because "the four git phases are skipped" and "the four git phases succeeded"
-// are different messages and the second one is a lie.
+// because "the clone was skipped" and "the clone succeeded" are different
+// messages and the second one is a lie.
 var errSkip = errors.New("phase skipped")
 
 // skipf records why a phase was skipped. The reason reaches the checkpoint and
@@ -70,9 +70,6 @@ func steps() []step {
 		{runv1.RuntimePhaseParse, phaseParse, runv1.ExitAgentError, true},
 		{runv1.RuntimePhaseOutput, phaseOutput, runv1.ExitOutputInvalid, true},
 		{runv1.RuntimePhasePersist, phasePersist, runv1.ExitStorage, true},
-		{runv1.RuntimePhaseCommit, phaseCommit, runv1.ExitGit, false},
-		{runv1.RuntimePhasePush, phasePush, runv1.ExitGit, false},
-		{runv1.RuntimePhasePR, phasePR, runv1.ExitGit, false},
 		{runv1.RuntimePhaseFinalize, phaseFinalize, runv1.ExitStorage, true},
 		{runv1.RuntimePhaseNotify, phaseNotify, runv1.ExitStorage, true},
 	}
@@ -84,14 +81,12 @@ func steps() []step {
 // straight from the contract:
 //
 //   - A failure before the agent has run abandons the work. Nothing has been
-//     produced, so there is nothing to commit and nothing to push, and
-//     attempting the git phases against a repository that was never cloned
+//     produced, and starting the agent in a workspace that was never prepared
 //     produces a second, misleading failure on top of the real one.
-//   - A failure from the run phase onwards does not. This is the whole of the
-//     persist-before-git ordering: the agent worked for forty minutes and
-//     twenty dollars, and every phase after it exists to make sure that is not
-//     thrown away. A timeout is the clearest case — SIGTERM, thirty seconds,
-//     SIGKILL, and then parse, output, persist, commit, push and pr, exiting 11
+//   - A failure from the run phase onwards does not. The agent worked for
+//     forty minutes and twenty dollars, and every phase after it exists to make
+//     sure that is not thrown away. A timeout is the clearest case — SIGTERM,
+//     thirty seconds, SIGKILL, and then parse, output and persist, exiting 11
 //     at the end of it.
 //
 // The epilogue runs either way. A run that failed at mcp-verify still owes the
@@ -154,11 +149,7 @@ func (r *Run) Execute(ctx context.Context) int32 {
 			if r.failure == nil {
 				r.failure = f
 				// Only a failure before the agent abandons the rest. From
-				// run onwards every phase still has work to save: a push
-				// refused in one repository leaves the others' pull
-				// requests to open, and with one repository the phases
-				// after a failed one skip on their own — nothing committed
-				// is nothing pushed, and nothing pushed is no pull request.
+				// run onwards every phase still has work to save.
 				if !s.epilogue && !afterTheAgent(s.phase) {
 					abandoned = true
 				}
@@ -193,10 +184,9 @@ func (r *Run) runStep(ctx context.Context, s step) (err error) {
 	return s.fn(ctx, r)
 }
 
-// record notes a phase's outcome in the three places that need it: this
-// attempt's own map, which two later phases consult; the checkpoint, which
-// reports an ok outcome onward to the controller and so to the next attempt;
-// and the timings, which the report carries.
+// record notes a phase's outcome in the two places that need it: the
+// checkpoint, which reports an ok outcome onward to the controller and so to
+// the next attempt; and the timings, which the report carries.
 //
 // The report to the controller happens here rather than at the end, and that is
 // the whole improvement over the object this replaced. A checkpoint saved at
@@ -210,7 +200,6 @@ func (r *Run) runStep(ctx context.Context, s step) (err error) {
 func (r *Run) record(ctx context.Context, phase runv1.RuntimePhase,
 	outcome runv1.PhaseOutcome, elapsed time.Duration, reason string) {
 
-	r.outcomes[phase] = outcome
 	r.checkpoint.Record(ctx, phase, outcome, elapsed, reason)
 	r.timings = append(r.timings, runv1.PhaseTiming{
 		Phase:      phase,

@@ -262,7 +262,7 @@ func (s *Service) mintAppTokens(ctx context.Context, lease leaseRef, runID runv1
 		return false, nil
 	}
 	write := spec.Repo.URL != ""
-	perms := app.Permissions(write, write && createsPR(spec))
+	perms := app.Permissions(write)
 	minted := false
 	for _, g := range groups {
 		token, err := app.Mint(ctx, g.owner, g.repos, perms)
@@ -324,11 +324,6 @@ func orPerms(got, asked map[string]string) map[string]string {
 		return got
 	}
 	return asked
-}
-
-// createsPR is the spec's createPR with its default, true.
-func createsPR(spec runv1.RenderedRunSpec) bool {
-	return spec.Repo.CreatePR == nil || *spec.Repo.CreatePR
 }
 
 // LeaseGitCredential is the controller relaying a pod's request for a fresh
@@ -470,7 +465,7 @@ func (s *Service) inspectionToken(ctx context.Context, source string, provider r
 		return "", noop
 	}
 	if g := appGroupFor(app, gitTarget{url: marketplaceURL(source), provider: provider}); g != nil {
-		token, err := app.Mint(ctx, g.owner, g.repos, app.Permissions(false, false))
+		token, err := app.Mint(ctx, g.owner, g.repos, app.Permissions(false))
 		if err != nil {
 			s.log.Warn("inspecting a marketplace without a git token", "url", source, "err", err)
 			return "", noop

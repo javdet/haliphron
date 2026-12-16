@@ -56,7 +56,6 @@ export interface Run {
 
   repo?: string
   base_branch?: string
-  target_branch?: string
 
   cluster_id?: string
   epoch: number
@@ -69,9 +68,6 @@ export interface Run {
   exit_code?: number
 
   result_summary?: string
-  pr_url?: string
-  pr_number?: number
-  commit_sha?: string
 
   /**
    * Every repository of a run that has more than one, the working repository
@@ -100,18 +96,12 @@ export interface Run {
   finished_at?: string
 }
 
-/** What became of one repository of a run with several. */
+/** One repository of a run with several, as it was asked for. */
 export interface RunRepo {
   url: string
   /** /workspace for the working repository, /repos/<name> for the others. */
   path: string
   base_branch?: string
-  target_branch?: string
-  pushed: boolean
-  commit_sha?: string
-  pr_url?: string
-  pr_number?: number
-  pr_action?: 'created' | 'updated' | 'none'
 }
 
 /**
@@ -141,15 +131,12 @@ export interface RunTemplate {
   role?: string
   repo?: string
   base_branch?: string
-  target_branch?: string
   /**
    * Several repositories, the working one first. Exclusive with repo and
    * base_branch: a template with one repository uses those instead, and the
    * backend answers a stored template that way too.
    */
   repos?: RepoRequest[]
-  /** Applies to every repository. */
-  create_pr?: boolean
   timeout_seconds?: number
   max_cost_usd?: string
   max_turns?: number

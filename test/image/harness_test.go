@@ -402,7 +402,7 @@ func claudeSummary(text string) string {
 	return string(body)
 }
 
-// gitWithChanges makes the git phases behave as though the agent edited files:
+// gitWithChanges makes a scripted git answer as though the agent edited files:
 // a dirty work tree, a commit, and a diff against the base.
 func gitWithChanges(inner func(entrypoint.Command) (entrypoint.CommandResult, error)) func(entrypoint.Command) (entrypoint.CommandResult, error) {
 	return func(c entrypoint.Command) (entrypoint.CommandResult, error) {
@@ -418,8 +418,7 @@ func gitWithChanges(inner func(entrypoint.Command) (entrypoint.CommandResult, er
 		case "rev-parse":
 			fmt.Fprintln(c.Stdout, "7c3f1a9b2d4e5f60718293a4b5c6d7e8f9012345")
 		case "diff":
-			// Non-zero from --quiet means "there are differences", which is the
-			// answer that lets the push phase run.
+			// Non-zero from --quiet means "there are differences".
 			return entrypoint.CommandResult{ExitCode: 1}, nil
 		}
 		if inner != nil {

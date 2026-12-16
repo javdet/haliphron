@@ -123,7 +123,6 @@ func stage(cp *controlplane.ControlPlane, dir, prompt, agent, repo, role, schema
 		req.RepoURL = repo
 		req.GitProvider = runv1.GitProviderGitHub
 		req.BaseBranch = "main"
-		req.TargetBranch = "haliphron/local-dev"
 	}
 	if schemaPath != "" {
 		schema, err := os.ReadFile(schemaPath)

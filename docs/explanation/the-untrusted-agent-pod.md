@@ -50,18 +50,31 @@ The pod needs a model key and, when it has a repository, a git token. Both
 arrive in a per-run Kubernetes Secret with an owner reference, so they are
 deleted with the run's objects.
 
-The git token is meant to live about an hour and open one repository, and the
-backend reaches it through a port shaped for exactly that — a minter given a
-repository and a lifetime. What is built today does not narrow anything: it
-hands the pod the token an operator stored, as wide and as long-lived as that
-token is. Until a GitHub App minter replaces it, the token's scope is the
-control, and it is the operator's to set. It is never written into
-`.git/config` — it goes through a credential helper instead — and it is never
-logged. A run with
-several repositories gets one token per host, and the helper answers only the
-hosts of the run's own repositories: a fetch from any other host gets no
-credential. Neither is
-the lease body that carried it: that message is the one place in the system
+**The git token is the one credential the agent itself holds, and that is
+deliberate.** Haliphron clones and does nothing else with git: a branch, a
+commit, a push and a pull request are the agent's to make, and none of them
+can be made without the token. So the agent's git uses the run's credential
+helper, and its `gh` and `glab` read the token at each call. Keeping the token
+from the agent was tried — the entrypoint once pushed and opened the pull
+request itself — and real tasks defeated it: an agent has to choose its branch,
+fetch and push in between, and decide whether a pull request is wanted at all.
+
+That moves the control from *who holds the token* to *what the token can do*.
+With a GitHub App the backend mints a token per run that opens the run's
+repositories only, lives an hour, is refreshed while the run lives and is
+revoked when it ends. Everywhere else — GitLab today, GitHub without an App,
+any other forge — the pod gets the token an operator stored, as wide and as
+long-lived as that token is, and the agent holds it. The operator is told so
+where the token is configured: a stored token should be fine-grained, limited to
+the repositories runs work in, and short-lived. Per-run GitLab tokens are
+planned, not built.
+
+The token is never written into `.git/config` — it goes through a credential
+helper instead — never put in an environment variable, and never logged. That
+keeps it out of accidents, not out of an agent that means to read it. A run
+with several repositories gets one token per host, and the helper answers only
+the hosts of the run's own repositories: a fetch from any other host gets no
+credential. Nor is the lease body that carried it ever logged: that message is the one place in the system
 where secret material travels in the clear, and there is no debug mode that
 prints it. A test asserts so, which is the only way a rule like that survives
 contact with someone debugging at two in the morning.
@@ -69,7 +82,8 @@ contact with someone debugging at two in the morning.
 Everything the pod uploads goes through a redactor first. The agent's own
 child process gets an environment that was **built** rather than inherited:
 the model key, the MCP headers, and the variables its role names — never the
-git token, the callback token or a presigned link, and never a role variable
+git token as a variable (it is reached through the helper), the callback token
+or a presigned link, and never a role variable
 that would choose a credential, a provider or an endpoint. A process that
 inherits its parent's environment inherits whatever happened to be in it.
 
@@ -113,12 +127,14 @@ boundary, and a coarse one. This is a known and accepted limitation, not an
 oversight.
 
 **The model provider and the forge are reachable by definition.** An agent
-that can open a pull request can open a bad pull request. The control here is
-the token's scope, not the network.
+that can open a pull request can open a bad pull request, and an agent that
+can push can push to any branch its token may write. The controls here are the
+token's scope and the forge's branch protection, not the network.
 
 **A wide-open token undoes most of this.** Everything above constrains what a
 pod can reach. None of it constrains what a git token with organisation-wide
-write access can do once the pod has it.
+write access can do once the agent has it — and with a stored token, the agent
+has it.
 
 **Resource exhaustion is bounded, not prevented.** The quota and LimitRange
 stop one run from taking a cluster down. They do not stop an agent from

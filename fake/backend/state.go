@@ -367,7 +367,7 @@ func (b *Backend) applyObservation(clusterID runv1.ULID, obs clusterv1.RunObserv
 	case rank == r.rank && r.phase.IsTerminal():
 		// Two different endings. The first stands — reversing a terminal state
 		// on a late message is how a succeeded run becomes failed in the UI
-		// while its PR sits open — and the disagreement is recorded.
+		// after its work was delivered — and the disagreement is recorded.
 		b.auditf(r.id, AuditTerminalConflict,
 			"cluster %s reported %s after %s", clusterID, obs.Phase, r.terminalPhase)
 		res.Code = clusterv1.CodeRunTerminal

@@ -33,7 +33,6 @@ func testHost() Host {
 }
 
 func testRow() *state.Run {
-	createPR := true
 	chunk := int32(15)
 	return &state.Run{
 		RunID: "01HZRUN0000000000000000000",
@@ -46,7 +45,7 @@ func testRow() *state.Run {
 			Image:        "javdet/haliphron-agent:0.6.2",
 			Repo: runv1.RepoSpec{
 				URL: "https://git.example.com/a/b.git", Provider: "gitlab",
-				BaseBranch: "main", TargetBranch: "haliphron/x", CreatePR: &createPR, CloneDepth: 5,
+				BaseBranch: "main", CloneDepth: 5,
 			},
 			Runtime: runv1.RuntimeSpec{
 				TimeoutSeconds: 1800, MaxTurns: 40, PermissionMode: "acceptEdits",
@@ -122,7 +121,7 @@ func TestEveryVariableIsInTheContractAndTheRequiredOnesArePresent(t *testing.T) 
 		runv1.EnvContract, runv1.EnvRunID, runv1.EnvAttempt, runv1.EnvClusterID, runv1.EnvCallbackURL,
 		runv1.EnvGraceSeconds, runv1.EnvAgent, runv1.EnvModel, runv1.EnvTimeoutSeconds,
 		runv1.EnvPrompt, runv1.EnvPromptSHA256, runv1.EnvArtifactMode, runv1.EnvStoragePrefix,
-		runv1.EnvCreatePR,
+		runv1.EnvSubmodules, runv1.EnvLFS,
 	} {
 		if _, ok := got[required]; !ok {
 			t.Errorf("%s is missing", required)

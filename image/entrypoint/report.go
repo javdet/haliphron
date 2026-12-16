@@ -17,9 +17,9 @@ import (
 // It leaves in two copies: as a webhook to the controller, and as the
 // runs/{runID}/completion.json object. Byte for byte identical — either may
 // turn out to be the one that survived. The durable copy costs one upload and
-// closes the one scenario in which the cost and the pull request link are lost
-// for good: the controller crashed between accepting the webhook and forwarding
-// it, and neither result.md nor output.json carries either field.
+// closes the one scenario in which the cost is lost for good: the controller
+// crashed between accepting the webhook and forwarding it, and neither
+// result.md nor output.json carries it.
 //
 // Both copies go to the controller in relay mode, on different paths and with
 // different meanings. The artifact upload is acknowledged when the bytes are
@@ -79,19 +79,6 @@ func (r *Run) buildReport() *runv1.CompletionReport {
 	// and into the run list in the UI.
 	report.Summary = truncateSummary(r.redactor.String(r.summary))
 
-	if r.cfg.HasRepo() {
-		repo := r.repo
-		report.Repo = &repo
-	}
-	// Every extra repository this attempt cloned, whatever became of it, so a
-	// pull request opened in one is in the report of a run that failed to push
-	// another. One never cloned has nothing to say.
-	for _, w := range r.extraRepos() {
-		if w.cloned {
-			report.ExtraRepos = append(report.ExtraRepos,
-				runv1.ExtraRepoResult{Path: w.Path, RepoResult: *w.Result})
-		}
-	}
 	if r.agent.Usage != nil {
 		report.Usage = r.agent.Usage
 	}
@@ -197,8 +184,8 @@ func phaseNotify(ctx context.Context, r *Run) error {
 
 		case err == nil && status == http.StatusRequestEntityTooLarge:
 			// The one answer with a remedy the pod can apply. Truncating the
-			// summary and retrying once is cheaper than losing the cost and the
-			// pull request link over a verbose agent.
+			// summary and retrying once is cheaper than losing the cost over a
+			// verbose agent.
 			if r.report.Summary == "" {
 				return fail(runv1.ExitStorage, "ReportTooLarge",
 					"the controller refused the report as too large and there is nothing left to drop")
@@ -269,4 +256,14 @@ func (r *Run) postReport(ctx context.Context) (int, error) {
 	defer func() { _ = resp.Body.Close() }()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
 	return resp.StatusCode, nil
+}
+
+func lastNonEmptyLine(s string) string {
+	lines := strings.Split(strings.TrimSpace(s), "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		if line := strings.TrimSpace(lines[i]); line != "" {
+			return line
+		}
+	}
+	return ""
 }

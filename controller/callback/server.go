@@ -757,9 +757,6 @@ func (s *Server) recordReport(ctx context.Context, cr *agentrunv1alpha1.AgentRun
 	// fact arriving twice, and a report from a pod that was killed and restarted
 	// mid-phase can be shorter than what this controller already saw.
 	cr.Status.CompletedPhases = unionPhases(cr.Status.CompletedPhases, report.CompletedPhases)
-	if report.Repo != nil && report.Repo.PRURL != "" {
-		cr.Status.PRURL = report.Repo.PRURL
-	}
 	if report.Usage != nil {
 		cr.Status.Usage = report.Usage
 	}

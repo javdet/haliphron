@@ -151,7 +151,7 @@ path, cloneDepth}` with nothing secret in it, the same values the pod receives a
 with the working one — and bounds the immutability rule's cost like every other
 list; the limit an installation enforces is lower and set in the UI. The field is
 additive: every CR created before it exists stays valid, and the status is
-unchanged (`status.prURL` is the working repository's).
+unchanged.
 
 `spec.runtime.environments` is spec, not material: a list of `{name}` —
 `listType: map` keyed by `name`, `maxItems: 8`, each name
@@ -384,7 +384,7 @@ turns into a tight create/fail loop against the API server.
 
 The repeat is idempotent thanks to `status.completedPhases`, handed to the next
 attempt's Job as `HALIPHRON_COMPLETED_PHASES`: a `run` phase already passed does
-not call the LLM a second time but finishes push/PR/upload/notify (ADR 19).
+not call the LLM a second time but finishes upload/notify (ADR 19).
 
 That list is **the one piece of run progress the controller owns locally**. It
 is written from the pod's phase reports and read back when the next Job is
@@ -439,8 +439,7 @@ Reporting is not tied to the finalizer, however. The completion webhook and its
 forwarding live in the controller's memory; if it crashes between the two, the
 report is lost. That is tolerable precisely because the pod also puts the same
 report into `runs/{id}/completion.json` (delta D17): without that copy, the cost
-and the PR link would be lost, and neither `result.md` nor `output.json` carries
-them.
+would be lost, and neither `result.md` nor `output.json` carries it.
 
 ### Cleanup order
 
@@ -585,7 +584,7 @@ else:
 - [x] a full spec is accepted and survives a round trip
 - [x] a change to `spec` is rejected by the API server
 - [x] an unknown `spec` field is silently pruned
-- [x] defaults are applied (`timeoutSeconds`, `baseBranch`, `createPR`, TTL)
+- [x] defaults are applied (`timeoutSeconds`, `baseBranch`, TTL)
 - [x] a status write does not change `spec`
 - [x] phase ranks are monotonic, an unknown phase gives 0
 - [x] the exit code → failure class table; only `infra` and `git` are retried

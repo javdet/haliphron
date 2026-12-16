@@ -13,7 +13,7 @@ import (
 	"github.com/automagicops/haliphron/image/entrypoint"
 )
 
-// The git phases against real git.
+// The clone phases against real git.
 //
 // Everywhere else git is scripted, and a scripted clone succeeds whatever the
 // directory it is pointed at looks like. The real one refuses a destination
@@ -38,7 +38,6 @@ func TestTheCloneSucceedsIntoAWorkspaceTheInitPhaseAlreadyPopulated(t *testing.T
 	h := newHarness(t, controlplane.RunRequest{
 		Prompt: "change something", RepoURL: repoURL,
 		GitProvider: runv1.GitProviderGitHub, BaseBranch: "main", CloneDepth: 1,
-		TargetBranch: "haliphron/abc-change",
 	})
 	// git's HOME is the layout's, so this is the one place a test can point the
 	// run's https URL at a local repository without the entrypoint knowing.
@@ -78,13 +77,22 @@ func TestTheCloneSucceedsIntoAWorkspaceTheInitPhaseAlreadyPopulated(t *testing.T
 		t.Errorf("a clone with depth 1 is not shallow: %q", got)
 	}
 
-	// What reached the forge is the agent's change and nothing of the run's own.
-	pushed := gitIn(t, upstream, "ls-tree", "-r", "--name-only", "haliphron/abc-change")
-	if pushed != "README.md" {
-		t.Errorf("the pushed branch holds %q, want only README.md", pushed)
+	// The work tree is on the base, and what git sees there is the agent's
+	// change and nothing of the run's own: the exchange directory is excluded,
+	// so an agent's own `git add -A` cannot commit it.
+	if got := gitIn(t, h.layout.Workspace, "rev-parse", "--abbrev-ref", "HEAD"); got != "main" {
+		t.Errorf("the workspace is on %q, want the base main", got)
 	}
-	if got := gitIn(t, upstream, "show", "haliphron/abc-change:README.md"); got != "hello, changed" {
-		t.Errorf("the pushed README is %q, want the agent's change", got)
+	if got := gitIn(t, h.layout.Workspace, "status", "--porcelain", "--untracked-files=all"); got != "M README.md" {
+		t.Errorf("git status in the workspace is %q, want only the agent's README.md", got)
+	}
+
+	// The entrypoint commits, pushes and proposes nothing: that is the agent's.
+	if got := gitIn(t, upstream, "for-each-ref", "--format=%(refname)", "refs/heads"); got != "refs/heads/main" {
+		t.Errorf("the upstream has the branches %q, want only main", got)
+	}
+	if got := gitIn(t, upstream, "show", "main:README.md"); got != "hello" {
+		t.Errorf("the upstream README is %q; the entrypoint pushed the agent's change", got)
 	}
 }
 
@@ -142,7 +150,6 @@ func TestTheCheckoutSucceedsInAWorkspaceOwnedBySomebodyElse(t *testing.T) {
 	h := newHarness(t, controlplane.RunRequest{
 		Prompt: "change something", RepoURL: repoURL,
 		GitProvider: runv1.GitProviderGitHub, BaseBranch: "main",
-		TargetBranch: "haliphron/abc-change",
 	})
 	writeFile(t, filepath.Join(h.layout.Home, ".gitconfig"),
 		"[url \"file://"+upstream+"\"]\n\tinsteadOf = "+repoURL+"\n")
@@ -216,7 +223,6 @@ func TestACloneOfAnotherBaseAlsoHasTheDefaultBranchLocally(t *testing.T) {
 	h := newHarness(t, controlplane.RunRequest{
 		Prompt: "look around", RepoURL: devAppURL,
 		GitProvider: runv1.GitProviderGitHub, BaseBranch: "dev",
-		TargetBranch: "haliphron/abc-look",
 		ExtraRepos: []runv1.ExtraRepoSpec{
 			{URL: devLibURL, Provider: runv1.GitProviderGitHub, BaseBranch: "dev", Path: "lib", CloneDepth: 1},
 		},
@@ -241,8 +247,8 @@ func TestACloneOfAnotherBaseAlsoHasTheDefaultBranchLocally(t *testing.T) {
 		devLibURL: filepath.Join(h.layout.Repos, "lib"),
 	} {
 		upstreamMain := gitIn(t, upstreams[url], "rev-parse", "main")
-		if got := gitIn(t, dir, "rev-parse", "--abbrev-ref", "HEAD"); got != "haliphron/abc-look" {
-			t.Errorf("%s is on %q, want the run's branch", url, got)
+		if got := gitIn(t, dir, "rev-parse", "--abbrev-ref", "HEAD"); got != "dev" {
+			t.Errorf("%s is on %q, want the base dev", url, got)
 		}
 		if got := gitIn(t, dir, "rev-parse", "refs/heads/main"); got != upstreamMain {
 			t.Errorf("%s: local main is %q, want the upstream's %q", url, got, upstreamMain)
@@ -253,9 +259,9 @@ func TestACloneOfAnotherBaseAlsoHasTheDefaultBranchLocally(t *testing.T) {
 		if got := gitIn(t, dir, "symbolic-ref", "refs/remotes/origin/HEAD"); got != "refs/remotes/origin/main" {
 			t.Errorf("%s: origin/HEAD is %q, want origin/main", url, got)
 		}
-		// The run's branch is still the base, not the default.
+		// What is checked out is still the base, not the default.
 		if got, want := gitIn(t, dir, "rev-parse", "HEAD"), gitIn(t, upstreams[url], "rev-parse", "dev"); got != want {
-			t.Errorf("%s: the run's branch is at %q, want dev's %q", url, got, want)
+			t.Errorf("%s: HEAD is at %q, want dev's %q", url, got, want)
 		}
 	}
 

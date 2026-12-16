@@ -58,12 +58,10 @@ type RunRequest struct {
 	// never called — and there is no other way to reach that row.
 	PromptSHA256 string
 
-	RepoURL      string
-	GitProvider  runv1.GitProvider
-	BaseBranch   string
-	TargetBranch string
-	CreatePR     bool
-	CloneDepth   int32
+	RepoURL     string
+	GitProvider runv1.GitProvider
+	BaseBranch  string
+	CloneDepth  int32
 	// ExtraRepos become HALIPHRON_EXTRA_REPOS, as the controller renders
 	// them from the spec. The tokens for their hosts are the test's to put in
 	// Secrets under SecretKeyGitTokens, as the backend would.
@@ -432,7 +430,6 @@ func (c *ControlPlane) renderEnv(req RunRequest, p *Prepared, promptDigest strin
 	setIf(runv1.EnvRepoURL, req.RepoURL)
 	setIf(runv1.EnvGitProvider, string(req.GitProvider))
 	setIf(runv1.EnvBaseBranch, req.BaseBranch)
-	setIf(runv1.EnvTargetBranch, req.TargetBranch)
 	if req.MaxTurns > 0 {
 		env[runv1.EnvMaxTurns] = strconv.Itoa(int(req.MaxTurns))
 	}
@@ -445,9 +442,6 @@ func (c *ControlPlane) renderEnv(req RunRequest, p *Prepared, promptDigest strin
 			panic("controlplane: extra repositories do not marshal: " + err.Error())
 		}
 		env[runv1.EnvExtraRepos] = string(encoded)
-	}
-	if req.CreatePR {
-		env[runv1.EnvCreatePR] = "true"
 	}
 	if req.LogChunkSeconds > 0 {
 		env[runv1.EnvLogChunkSeconds] = strconv.Itoa(int(req.LogChunkSeconds))

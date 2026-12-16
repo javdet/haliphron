@@ -480,7 +480,7 @@ function GitTokenDialog({
         {provider === 'gitlab' ? (
           <>
             A project or group access token (<span className="mono">glpat-…</span>) with{' '}
-            <span className="mono">write_repository</span>, and <span className="mono">api</span> if runs open merge
+            <span className="mono">write_repository</span>, and <span className="mono">api</span> if agents open merge
             requests.
           </>
         ) : provider === 'github' ? (
@@ -490,8 +490,8 @@ function GitTokenDialog({
           </>
         ) : (
           <>
-            Used for every repository whose forge has no token of its own. Give it the least access that pushes a
-            branch and opens a pull request on the repositories runs touch.
+            Used for every repository whose forge has no token of its own. Give it the least access the agents need on
+            the repositories runs touch.
           </>
         )}
       </div>
@@ -509,6 +509,14 @@ function GitTokenDialog({
           onChange={(e) => setValue(e.target.value)}
         />
       </Field>
+      <div className="banner warn" role="status">
+        <div className="small">
+          The agent gets this token: it runs git, <span className="mono">gh</span> and{' '}
+          <span className="mono">glab</span> with it to push and open pull requests, and it can read it. A
+          prompt-injected agent could leak it. Store the narrowest, shortest-lived token that does the job, and use a
+          GitHub App for GitHub, which gives each run its own token that expires within the hour.
+        </div>
+      </div>
     </Dialog>
   )
 }
@@ -521,7 +529,7 @@ function gitTokenStatus(token: GitToken, fallback?: GitToken): { label: string; 
 
 /**
  * The secret most runs need and nothing asks for: its absence is allowed at
- * admission and found at clone or push. Shown on its own so it is set before
+ * admission and found at clone, or by the agent at push. Shown on its own so it is set before
  * the first run rather than after the first failure.
  */
 function GitCredentialCard() {
@@ -559,7 +567,7 @@ function GitCredentialCard() {
                 <div className="banner-title">No stored token — runs on {app.host || 'github.com'} use the GitHub App</div>
                 <div className="small muted">
                   A repository on any other host has no token: a private one fails at <span className="mono">clone</span>{' '}
-                  and a pull request at <span className="mono">push</span>, both with exit code 20.
+                  with exit code 20, and the agent cannot push to it.
                 </div>
               </div>
             </div>
@@ -569,9 +577,8 @@ function GitCredentialCard() {
               <div>
                 <div className="banner-title">Not set — most runs with a repository will fail</div>
                 <div className="small muted">
-                  A private repository fails at <span className="mono">clone</span> and a pull request at{' '}
-                  <span className="mono">push</span>, both with exit code 20. Only public repositories without a pull
-                  request work without one.
+                  A private repository fails at <span className="mono">clone</span> with exit code 20, and the agent
+                  cannot push or open a pull request. Only runs that read a public repository work without one.
                 </div>
               </div>
             </div>
@@ -815,7 +822,7 @@ function GitHubAppCard() {
         <div className="small muted">
           With a GitHub App, every run on GitHub gets a token for its own repositories only, for an hour at a time,
           refreshed while the run lives and revoked when it ends. The stored tokens above keep working for GitLab and
-          other hosts.
+          other hosts, and their agents get those tokens as they are: wide and without an expiry.
         </div>
       )}
       {app?.configured && (

@@ -165,8 +165,6 @@ export function AlertReceiverDetailPage() {
                 <dd className="small">
                   <TemplateRepos template={r.run} />
                 </dd>
-                <dt>Pull request</dt>
-                <dd>{r.run.create_pr ? 'opened when it finishes' : <span className="faint">no</span>}</dd>
                 {r.run.max_cost_usd && (
                   <>
                     <dt>Max cost</dt>

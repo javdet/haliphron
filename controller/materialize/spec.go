@@ -32,7 +32,7 @@ func HashSpec(spec runv1.RenderedRunSpec) string {
 // and absent or altered in what came back.
 //
 // The comparison is deliberately one-directional. A field the API server *added*
-// is a default being applied — ttlSecondsAfterFinished, baseBranch, createPR —
+// is a default being applied — ttlSecondsAfterFinished, baseBranch —
 // and a bidirectional comparison would report every defaulted field as pruned
 // and reject every lease that omitted an optional value. Only a loss matters,
 // because only a loss means the run would execute as something other than what

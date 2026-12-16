@@ -109,14 +109,12 @@ type Config struct {
 	AllowedTools   []string
 	DeniedTools    []string
 
-	RepoURL      string
-	GitProvider  runv1.GitProvider
-	BaseBranch   string
-	TargetBranch string
-	CloneDepth   int
-	Submodules   bool
-	LFS          bool
-	CreatePR     bool
+	RepoURL     string
+	GitProvider runv1.GitProvider
+	BaseBranch  string
+	CloneDepth  int
+	Submodules  bool
+	LFS         bool
 	// ExtraRepos are the repositories beside the working one, from
 	// HALIPHRON_EXTRA_REPOS, already checked: every path is one
 	// runv1.ExtraRepoPath accepts and no two are the same.
@@ -276,10 +274,8 @@ func LoadConfig(environ []string) (*Config, error) {
 	c.DeniedTools = splitList(env(runv1.EnvDeniedTools))
 	c.RepoURL = env(runv1.EnvRepoURL)
 	c.BaseBranch = env(runv1.EnvBaseBranch)
-	c.TargetBranch = env(runv1.EnvTargetBranch)
 	c.Submodules = truthy(env(runv1.EnvSubmodules))
 	c.LFS = truthy(env(runv1.EnvLFS))
-	c.CreatePR = truthy(env(runv1.EnvCreatePR))
 	if c.ExtraRepos, err = parseExtraRepos(env(runv1.EnvExtraRepos)); err != nil {
 		return nil, err
 	}
@@ -333,20 +329,6 @@ func LoadConfig(environ []string) (*Config, error) {
 			"%s=%q: known providers are %s, %s and %s",
 			runv1.EnvGitProvider, provider,
 			runv1.GitProviderGitHub, runv1.GitProviderGitLab, runv1.GitProviderNone)
-	}
-	if c.HasRepo() && c.GitProvider == runv1.GitProviderNone {
-		return nil, fail(runv1.ExitConfig, "MissingConfiguration",
-			"%s is set but %s is not: nothing can open the pull request the change is supposed to travel in",
-			runv1.EnvRepoURL, runv1.EnvGitProvider)
-	}
-	if c.HasRepo() && c.TargetBranch == "" {
-		// The backend generates the branch name deterministically. A name
-		// invented in the pod produces a second branch and a second PR on the
-		// second attempt, which is exactly the non-idempotency the whole retry
-		// path depends on not having.
-		return nil, fail(runv1.ExitConfig, "MissingConfiguration",
-			"%s is set but %s is not: the branch name is the backend's to generate, not the pod's",
-			runv1.EnvRepoURL, runv1.EnvTargetBranch)
 	}
 	if len(c.ExtraRepos) > 0 && !c.HasRepo() {
 		return nil, fail(runv1.ExitConfig, "MalformedConfiguration",

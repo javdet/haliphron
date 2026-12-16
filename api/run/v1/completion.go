@@ -75,15 +75,6 @@ type CompletionReport struct {
 	Summary string `json:"summary,omitempty"`
 
 	// +optional
-	Repo *RepoResult `json:"repo,omitempty"`
-	// ExtraRepos is what happened to each of the spec's extraRepos that got as
-	// far as being cloned, keyed by path. Repo stays the working repository's.
-	// Reported whatever the outcome, so a pull request opened in one
-	// repository is visible even on a run that failed to push another.
-	// +optional
-	// +kubebuilder:validation:MaxItems=31
-	ExtraRepos []ExtraRepoResult `json:"extraRepos,omitempty"`
-	// +optional
 	Usage *Usage `json:"usage,omitempty"`
 
 	// PhaseTimings is a cheap substitute for tracing when OTLP is not
@@ -133,41 +124,6 @@ type RuntimeInfo struct {
 	// +optional
 	AgentVersion string `json:"agentVersion,omitempty"`
 }
-
-// RepoResult is what happened to the repository. Absent for a run without one.
-type RepoResult struct {
-	// +optional
-	Pushed bool `json:"pushed,omitempty"`
-	// +optional
-	TargetBranch string `json:"targetBranch,omitempty"`
-	// +optional
-	CommitSHA string `json:"commitSHA,omitempty"`
-	// +optional
-	PRURL string `json:"prURL,omitempty"`
-	// +optional
-	PRNumber int32 `json:"prNumber,omitempty"`
-	// PRAction distinguishes the second attempt from the first: create-or-update
-	// is one of the converging side effects that make a retry safe.
-	// +optional
-	PRAction PRAction `json:"prAction,omitempty"`
-}
-
-// ExtraRepoResult is RepoResult for one of the spec's extraRepos, named by the
-// path it was cloned into.
-type ExtraRepoResult struct {
-	// +kubebuilder:validation:MaxLength=64
-	Path       string `json:"path"`
-	RepoResult `json:",inline"`
-}
-
-// +kubebuilder:validation:Enum=created;updated;none
-type PRAction string
-
-const (
-	PRActionCreated PRAction = "created"
-	PRActionUpdated PRAction = "updated"
-	PRActionNone    PRAction = "none"
-)
 
 // PhaseTiming is one entrypoint phase, as measured.
 type PhaseTiming struct {

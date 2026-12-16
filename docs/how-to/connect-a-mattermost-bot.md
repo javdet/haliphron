@@ -339,7 +339,7 @@ acknowledgement. When a run ends:
 
 A reply never says the work was done. `Succeeded` means only that the agent
 exited with code 0, and whether a run reached it is on the run's page, with
-its cost, its pull request and its log.
+its cost, its result and its log.
 
 Every new message in a thread is a new run that reads the whole thread again,
 earlier answers included, so the agent needs no memory of its own to carry a

@@ -39,14 +39,20 @@ type runFields struct {
 	Model string `json:"model,omitempty"`
 	Role  string `json:"role,omitempty"`
 
-	Repo         string `json:"repo,omitempty"`
-	BaseBranch   string `json:"base_branch,omitempty"`
-	TargetBranch string `json:"target_branch,omitempty"`
-	CreatePR     *bool  `json:"create_pr,omitempty"`
+	Repo       string `json:"repo,omitempty"`
+	BaseBranch string `json:"base_branch,omitempty"`
 	// Repos names several repositories: repos[0] is the working one, the
-	// one repo names, and the rest are cloned beside it. target_branch and
-	// create_pr apply to all of them. Exclusive with repo and base_branch.
+	// one repo names, and the rest are cloned beside it. Exclusive with repo
+	// and base_branch.
 	Repos []repoField `json:"repos,omitempty"`
+
+	// RemovedTargetBranch and RemovedCreatePR are fields this API no longer
+	// has. They are read only to be refused: the entrypoint used to push to a
+	// branch of its own naming and open a pull request, and the agent does
+	// both itself now. A caller still sending create_pr expects a pull request
+	// nobody will open, and is told so rather than ignored.
+	RemovedTargetBranch json.RawMessage `json:"target_branch,omitempty"`
+	RemovedCreatePR     json.RawMessage `json:"create_pr,omitempty"`
 
 	TimeoutSeconds int32  `json:"timeout_seconds,omitempty"`
 	MaxCostUSD     string `json:"max_cost_usd,omitempty"`
@@ -71,6 +77,14 @@ type repoField struct {
 }
 
 func (f runFields) submitRequest() (run.SubmitRequest, error) {
+	if len(f.RemovedTargetBranch) > 0 {
+		return run.SubmitRequest{}, &run.InvalidRequestError{Field: "target_branch",
+			Detail: "removed: the agent creates and names its own branches"}
+	}
+	if len(f.RemovedCreatePR) > 0 {
+		return run.SubmitRequest{}, &run.InvalidRequestError{Field: "create_pr",
+			Detail: "removed: the agent opens a pull request itself when its task calls for one"}
+	}
 	req := run.SubmitRequest{
 		Prompt:         f.Prompt,
 		Agent:          runv1.AgentType(f.Agent),
@@ -78,8 +92,6 @@ func (f runFields) submitRequest() (run.SubmitRequest, error) {
 		Role:           f.Role,
 		RepoURL:        f.Repo,
 		BaseBranch:     f.BaseBranch,
-		TargetBranch:   f.TargetBranch,
-		CreatePR:       f.CreatePR,
 		TimeoutSeconds: f.TimeoutSeconds,
 		MaxCostUSD:     runv1.MoneyUSD(f.MaxCostUSD),
 		MaxTurns:       f.MaxTurns,
@@ -106,8 +118,6 @@ func runFieldsOf(req run.SubmitRequest) runFields {
 		Role:           req.Role,
 		Repo:           req.RepoURL,
 		BaseBranch:     req.BaseBranch,
-		TargetBranch:   req.TargetBranch,
-		CreatePR:       req.CreatePR,
 		TimeoutSeconds: req.TimeoutSeconds,
 		MaxCostUSD:     string(req.MaxCostUSD),
 		MaxTurns:       req.MaxTurns,
@@ -136,9 +146,8 @@ type runResponse struct {
 	// Never its value.
 	ModelCredential string `json:"model_credential,omitempty"`
 
-	Repo         string `json:"repo,omitempty"`
-	BaseBranch   string `json:"base_branch,omitempty"`
-	TargetBranch string `json:"target_branch,omitempty"`
+	Repo       string `json:"repo,omitempty"`
+	BaseBranch string `json:"base_branch,omitempty"`
 
 	ClusterID string `json:"cluster_id,omitempty"`
 	Epoch     int64  `json:"epoch"`
@@ -151,14 +160,10 @@ type runResponse struct {
 	ExitCode      *int32 `json:"exit_code,omitempty"`
 
 	ResultSummary string `json:"result_summary,omitempty"`
-	PRURL         string `json:"pr_url,omitempty"`
-	PRNumber      *int32 `json:"pr_number,omitempty"`
-	CommitSHA     string `json:"commit_sha,omitempty"`
 
 	// Repos is every repository of a run that has more than one, the working
-	// one first: what it was asked to work in, and what became of each. Absent
-	// for a run with one repository or none, which the fields above describe
-	// completely.
+	// one first: what it was asked to work in. Absent for a run with one
+	// repository or none, which the fields above describe completely.
 	Repos []repoView `json:"repos,omitempty"`
 
 	CostUSD      string `json:"cost_usd"`
@@ -187,19 +192,12 @@ type repoView struct {
 	URL string `json:"url"`
 	// Path is where the agent found it: /workspace for the working
 	// repository, /repos/<name> for the others.
-	Path         string `json:"path"`
-	BaseBranch   string `json:"base_branch,omitempty"`
-	TargetBranch string `json:"target_branch,omitempty"`
-	Pushed       bool   `json:"pushed"`
-	CommitSHA    string `json:"commit_sha,omitempty"`
-	PRURL        string `json:"pr_url,omitempty"`
-	PRNumber     *int32 `json:"pr_number,omitempty"`
-	PRAction     string `json:"pr_action,omitempty"`
+	Path       string `json:"path"`
+	BaseBranch string `json:"base_branch,omitempty"`
 }
 
 // reposView lists a run's repositories when it has more than one: the working
-// one from its columns, the others from the frozen spec joined with what the
-// reports said about them.
+// one from its columns, the others from the frozen spec.
 func reposView(r store.Run) []repoView {
 	if len(r.Spec) == 0 {
 		return nil
@@ -211,29 +209,11 @@ func reposView(r store.Run) []repoView {
 		return nil
 	}
 	out := make([]repoView, 0, len(spec.ExtraRepos)+1)
-	out = append(out, repoView{
-		URL: r.RepoURL, Path: runv1.MountWorkspace, BaseBranch: r.BaseBranch, TargetBranch: r.TargetBranch,
-		Pushed: r.Pushed, CommitSHA: r.CommitSHA, PRURL: r.PRURL, PRNumber: r.PRNumber,
-		PRAction: string(r.PRAction),
-	})
-	results := make(map[string]runv1.ExtraRepoResult, len(r.ExtraRepoResults))
-	for _, res := range r.ExtraRepoResults {
-		results[res.Path] = res
-	}
+	out = append(out, repoView{URL: r.RepoURL, Path: runv1.MountWorkspace, BaseBranch: r.BaseBranch})
 	for _, extra := range spec.ExtraRepos {
-		view := repoView{
-			URL: extra.URL, Path: runv1.MountRepos + "/" + extra.Path,
-			BaseBranch: extra.BaseBranch, TargetBranch: r.TargetBranch,
-		}
-		if res, ok := results[extra.Path]; ok {
-			view.Pushed, view.CommitSHA = res.Pushed, res.CommitSHA
-			view.PRURL, view.PRAction = res.PRURL, string(res.PRAction)
-			if res.PRNumber != 0 {
-				number := res.PRNumber
-				view.PRNumber = &number
-			}
-		}
-		out = append(out, view)
+		out = append(out, repoView{
+			URL: extra.URL, Path: runv1.MountRepos + "/" + extra.Path, BaseBranch: extra.BaseBranch,
+		})
 	}
 	return out
 }
@@ -254,7 +234,6 @@ func RunView(r store.Run) runResponse {
 		ModelCredential: r.ModelCredential,
 		Repo:            r.RepoURL,
 		BaseBranch:      r.BaseBranch,
-		TargetBranch:    r.TargetBranch,
 		ClusterID:       string(r.ClusterID),
 		Epoch:           r.Epoch,
 		Attempt:         r.Attempt,
@@ -264,9 +243,6 @@ func RunView(r store.Run) runResponse {
 		StatusMessage:   r.StatusMessage,
 		ExitCode:        r.ExitCode,
 		ResultSummary:   r.ResultSummary,
-		PRURL:           r.PRURL,
-		PRNumber:        r.PRNumber,
-		CommitSHA:       r.CommitSHA,
 		Repos:           reposView(r),
 		CostUSD:         string(r.CostUSD),
 		InputTokens:     r.InputTokens,

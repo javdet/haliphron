@@ -566,7 +566,7 @@ func TestTheAgentsAnswerAloneIsPostedInTheThreadOfTheMessageThatAskedForIt(t *te
 		t.Fatalf("a reply was posted for a run that has not ended")
 	}
 	h.finish(t, c, id, controller.Outcome{ExitCode: runv1.ExitSuccess,
-		Summary: "The lint step fails on main.go:12.", PRURL: "https://github.com/example/infra/pull/9"})
+		Summary: "The lint step fails on main.go:12."})
 
 	if n := bot.Deliver(t); n != 1 {
 		t.Fatalf("delivered %d replies, want 1", n)

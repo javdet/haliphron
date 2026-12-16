@@ -95,7 +95,7 @@ func TestARunIsLeasedAcknowledgedStartedAndReportedEndToEnd(t *testing.T) {
 func reconcileSettled(row state.Run) bool {
 	st := row.Status
 	return st.Reported.Phase == runv1.PhaseSucceeded && st.Reported.CompletionDelivered &&
-		st.ArtifactsRelayed != nil && *st.ArtifactsRelayed && st.PRURL != ""
+		st.ArtifactsRelayed != nil && *st.ArtifactsRelayed && st.Result != nil
 }
 
 func TestNothingStartsBeforeTheAcknowledgement(t *testing.T) {

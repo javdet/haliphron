@@ -63,9 +63,9 @@ one side accepts and the other refuses is an object lost.
 In relay mode the controller does not acknowledge an artifact until the bytes
 are on its volume.
 
-That single rule is what makes relay mode safe to use with the "persist before
-git" ordering — see [what "Succeeded"
-means](what-succeeded-means.md#persist-before-git). "Durable" in that rule
+That single rule is what makes relay mode safe to use with the "persist first"
+ordering — see [what "Succeeded"
+means](what-succeeded-means.md#persist-first). "Durable" in that rule
 means whatever the mode makes it, and in relay mode it means acknowledged by
 the controller. Without the rule, a pod could consider its result persisted
 while the bytes were still in flight to a controller about to restart.

@@ -275,11 +275,13 @@ reserved list are in [`env`](../reference/role-spec.md#env) and
 ## Add to the agent's system prompt
 
 ```sh
--d '{"systemPrompt": "Answer in English. Never push to a branch other than the one you are on."}'
+-d '{"systemPrompt": "Answer in English. Work on a new branch named agent/<short-topic>, and open a pull request against the base branch when you are done."}'
 ```
 
 It is appended after the CLI's own prompt and Haliphron's instructions, never
-instead of them, and is at most 32 KiB. See
+instead of them, and is at most 32 KiB. Haliphron itself creates no branch and
+opens no pull request, so a role whose runs should end in one says so here, or
+the run's prompt does. See
 [`systemPrompt`](../reference/role-spec.md#systemprompt).
 
 ## Keep a role's runs on particular clusters

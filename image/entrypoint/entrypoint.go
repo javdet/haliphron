@@ -41,13 +41,8 @@ func Main() int {
 //
 // A SIGTERM from outside — cancellation, eviction, drain — arrives with a
 // budget of HALIPHRON_GRACE_SECONDS, and within that budget the entrypoint
-// stops the agent, persists the result, pushes if there is time, and notifies.
-// The order is a priority by value: the durable result first, then the code,
-// then the message about it.
-//
-// The push is capped at half the remaining budget, because a push interrupted
-// by SIGKILL halfway leaves the branch in a state the next attempt would spend
-// longer untangling than a clean repeat would have cost.
+// stops the agent, persists the result, and notifies. The order is a priority
+// by value: the durable result first, then the code, then the message about it.
 func RunWithSignals(parent context.Context, r *Run) int32 {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
@@ -69,7 +64,7 @@ func RunWithSignals(parent context.Context, r *Run) int32 {
 
 		// The agent's own context is cancelled, which sends it SIGTERM and
 		// gives it the thirty seconds the run phase budgets. The pipeline then
-		// carries on through persist, the git phases and notify on its own.
+		// carries on through persist and notify on its own.
 		cancel()
 
 		select {

@@ -12,14 +12,13 @@ of `VERSION`, and it is the tag of the published images.
   or `HALIPHRON_GITHUB_APP_*` / the chart's `githubApp.*` to keep its key out of
   the database), a run on its host no longer gets the stored token: the backend
   mints one per owner, for the run's repositories of that owner only, with
-  `contents`, `pull_requests` and `metadata` (and `workflows` only when
-  `allow_workflows` is set), for an hour. The pod asks its controller for the
+  `contents: write`, `pull_requests: write` and `metadata` (and `workflows`
+  only when `allow_workflows` is set), for an hour. The pod asks its controller for the
   next token fifteen minutes before each expires, for as long as the run lives —
   a session's idle hours included — and the backend revokes every token when the
-  run ends or its lease moves to another epoch. Because such a token is narrow
-  and short-lived, the agent gets it too, through the run's credential helper
-  and `gh`/`glab` wrappers that read the token of the hour; a stored token
-  still never reaches the agent. A working repository whose owner has not
+  run ends or its lease moves to another epoch. The agent gets it through the
+  run's credential helper and `gh`/`glab` wrappers that read the token of the
+  hour. A working repository whose owner has not
   installed the App fails its run at lease with `GitCredentialUnavailable`,
   naming the owner; there is no fallback to the stored token. GitLab and hosts
   without an App keep working with stored tokens as before. Migration `0032`
@@ -32,8 +31,61 @@ of `VERSION`, and it is the tag of the published images.
   image older than this release keeps working, with the hour the lease's token
   gives it.
 
+### Removed
+
+- **The entrypoint no longer commits, pushes or opens a pull request.** A run
+  clones its repositories on their base branches and hands them to the agent;
+  a branch, its name, a commit, a push and a pull request or merge request are
+  the agent's own decisions, made with the run's git credential. Ask for them
+  in the prompt or in the role's `systemPrompt`. Gone with it: the `commit`,
+  `push` and `pr` phases (the entrypoint has eighteen), the backend-generated
+  run branch, `spec.repo.targetBranch` and `spec.repo.createPR`,
+  `HALIPHRON_TARGET_BRANCH` and `HALIPHRON_CREATE_PR`, the completion report's
+  `repo` and `extraRepos` (`RepoResult`, `ExtraRepoResult`, `prAction`), the
+  AgentRun's `status.prURL` and its `PR` print column, and the system prompt's
+  instruction about the branch. REST and MCP refuse `target_branch` and
+  `create_pr` in a run request or a schedule's or alert receiver's template
+  (`422 invalid_request` naming the field); a run object no longer has
+  `target_branch`, `pr_url`, `pr_number` or `commit_sha`, and an entry of
+  `repos` is `{url, path, base_branch}`; `run_agent` no longer takes
+  `target_branch`, and `get_run_result` no longer prints pull request lines. The
+  UI loses the pull request checkbox, the target branch field and the PR
+  columns. Migration `0033` drops `runs.target_branch`, `pr_url`, `pr_number`,
+  `pr_action`, `commit_sha`, `pushed` and `extra_repo_results`,
+  `run_analytics.pr_url` and `pushed`, and the `pr_action` domain; removes
+  `commit`, `push` and `pr` from `runtime_phase` and from every stored
+  checkpoint; and strips `target_branch` and `create_pr` from stored schedule,
+  deferred-run and alert-receiver templates. The pull request links recorded so
+  far are not kept.
+
+  **Upgrade the agent image together with the controllers.** The runtime
+  contract stays at major 1, but an image older than this release refuses a
+  run with a repository from a controller of this release
+  (`MissingConfiguration`: `HALIPHRON_TARGET_BRANCH` is no longer set), and an
+  image of this release run by an older controller ignores the variables it no
+  longer reads and opens no pull request.
+
 ### Changed
 
+- **The agent holds the run's git token, whichever kind it is.** Every run with
+  a repository and a token gives the agent its git credential, through the
+  credential helper and the `gh`/`glab` wrappers — never as a variable and never
+  in `.git/config`. With a GitHub App that is a token for the run's repositories
+  for an hour; otherwise it is **the token the operator stored, as wide and as
+  long-lived as it was made**. The agent runs commands the model decides on, in
+  a repository that may carry a prompt injection, so a stored token is a token
+  it can be talked into leaking: store a fine-grained token limited to the
+  repositories runs work in, with the least permissions and an expiry, and on
+  GitHub prefer an App ([how to give runs a git
+  token](docs/how-to/provide-run-credentials.md#the-agent-holds-the-git-token)).
+  Per-run GitLab tokens are planned. With an App, a run with a repository is
+  always minted `pull_requests: write`, since opening one is the agent's call.
+- **A repository on a forge Haliphron does not recognise now runs.** Its
+  provider is `none`; it is cloned with the token stored for its host, and the
+  image no longer refuses it for having nothing to open a pull request with.
+- **Exit 20 (`git`) now means a clone failed.** A push or a pull request the
+  forge refuses is the agent's command failing, seen in its result or its exit
+  code, not a phase of the run.
 - **A lease whose git token cannot be minted no longer fails the whole batch.**
   A forge outage leaves that run to its ack deadline and leases the rest; a
   refusal no repeat changes fails the run with its reason (`run.lease_failed`

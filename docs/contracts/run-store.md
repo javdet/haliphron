@@ -91,8 +91,10 @@ and the ordering an enum brings with it is a trap here — the only significant
 ordering in this schema (the phase rank) is not alphabetical and is set
 explicitly.
 
-A domain is widened by dropping its `CHECK` and adding it back, `NOT VALID`,
-with the whole list written out: `runtime_phase` in 0006, 0020 and 0023,
+A domain is widened — or narrowed — by dropping its `CHECK` and adding it back,
+`NOT VALID`, with the whole list written out: `runtime_phase` in 0006, 0020,
+0023 and 0033 (which removes `commit`, `push` and `pr`, after removing them from
+every checkpoint),
 `created_via` in 0007, 0019 and 0029, and `agent_type`, which gains `opencode`
 in 0022. The down migration of 0022 removes `opencode` from `clusters.runtimes`
 before narrowing back, and leaves an opencode run's `agent` alone.
@@ -132,7 +134,7 @@ takes it into its head to order by it would look wrong.
 |---|---|---|---|
 | admission | `spec`, `prompt`, `prompt_sha256`, `agent`, `model`, `timeout_seconds`, `repo_*`, `model_credential`, `lineage`, `allowed_roles` | backend | once, at `INSERT` |
 | ownership | `cluster_id`, `lease_epoch`, `attempt`, `ack_deadline`, `lease_deadline`, `ack_expiries` | backend | lease, ack, heartbeat, expiry; `ack_expiries` is reset only by an operator's retry |
-| observation | `status`, `observed_phase`, the result, the cost, `extra_repo_results` | backend, from the controller's reports | ingest |
+| observation | `status`, `observed_phase`, the result, the cost | backend, from the controller's reports | ingest |
 
 **Admission is immutable, and a trigger checks it.** `spec` is rendered once and
 handed out byte-for-byte on every lease — including a lease after reassignment.
@@ -149,16 +151,19 @@ selects by, are duplicated outward; the trigger freezes them together with `spec
 so they cannot diverge.
 
 **Extra repositories** (0023) are in `spec.extraRepos` only; the `repo_*` columns
-and the result columns (`pr_url`, `pr_number`, `pr_action`, `commit_sha`,
-`pushed`) describe the working repository, as they always did. What became of the
-others is `extra_repo_results`, a JSON array of `{path, pushed, targetBranch,
-commitSHA, prURL, prNumber, prAction}`, written by `promoteAttempt` in the
-report's transaction under the run's row lock. It is **merged, never replaced**:
-by `path`, field by field, a value the report carries replaces the stored one and
-a value it does not carry leaves it — the `COALESCE` rule the working
-repository's columns follow — so a later attempt that opened no pull request
-keeps the one an earlier attempt opened. A path seen for the first time is
-appended. `runtime_phase` gains `clone-extra`, between `clone` and `inputs`.
+describe the working repository. `runtime_phase` gains `clone-extra`, between
+`clone` and `inputs`.
+
+**Nothing records what became of a repository** (0033). The entrypoint pushes
+nothing and opens no pull request — the agent does either, itself, when its
+task calls for it — so there is no result of the entrypoint's to store: 0033
+drops `target_branch`, `pr_url`, `pr_number`, `pr_action`, `commit_sha`,
+`pushed` and `extra_repo_results` from `runs`, `pr_url` and `pushed` from
+`run_analytics`, and the `pr_action` domain; it narrows `runtime_phase`, and
+removes `target_branch` and `create_pr` from every stored run template
+(`schedules.run`, `deferred_runs.template`, `alert_receivers.run`). `runs.spec`
+keeps whatever it was admitted with: `runs_guard` freezes it, and it is read
+into a `RenderedRunSpec` that has neither field.
 
 The lease statement issues a run with `spec ? 'extraRepos'` only to a poll that
 declared the `extraRepos` feature (`lease.sql`, `$6`); the run otherwise stays
@@ -337,8 +342,8 @@ section 11.
 The last rule is a precise retelling of two rows of the report application table:
 "attempt greater than current → accept, reset phaseRank" and "attempt equal,
 rank 40, a different terminal phase → the first one won". Without it a defect in
-the ordering produces a run whose cost belongs to somebody else and whose PR link
-points at somebody else's branch — and it gets noticed a week later.
+the ordering produces a run whose cost and result belong to somebody else — and it gets
+noticed a week later.
 
 **The decision table in section 5 stays in Go.** It is domain logic: it decides
 what a run means, and it is what the ingest path and the heartbeat path are

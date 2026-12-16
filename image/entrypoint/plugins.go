@@ -29,8 +29,8 @@ import (
 // environment is built rather than inherited.
 //
 // The checkout goes under DirRunPrivate and not into the workspace. A
-// marketplace in the work tree is a marketplace in the diff, the commit and the
-// pull request.
+// marketplace in the work tree is a marketplace in the diff and in whatever the
+// agent commits.
 
 // pluginSources is the resolution chain's answer: where the plugins came from
 // and what they are.

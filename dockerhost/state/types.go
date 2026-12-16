@@ -108,7 +108,6 @@ type Status struct {
 
 	Result         *ResultRefs  `json:"result,omitempty"`
 	ResultReported bool         `json:"resultReported,omitempty"`
-	PRURL          string       `json:"prURL,omitempty"`
 	Usage          *runv1.Usage `json:"usage,omitempty"`
 	// ArtifactsRelayed is nil while nothing was spooled for the run, false
 	// from the first spooled object, true once the spool is empty again. The

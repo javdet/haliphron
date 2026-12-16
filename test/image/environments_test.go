@@ -19,9 +19,8 @@ func environmentRun(t *testing.T, names string) *harness {
 	return newHarness(t, controlplane.RunRequest{
 		Prompt: "build it", RepoURL: "https://forge.invalid/org/repo.git",
 		GitProvider: runv1.GitProviderGitHub, BaseBranch: "main",
-		TargetBranch: "haliphron/abc-change",
-		Agent:        runv1.AgentClaudeCode,
-		Env:          map[string]string{runv1.EnvEnvironments: names},
+		Agent: runv1.AgentClaudeCode,
+		Env:   map[string]string{runv1.EnvEnvironments: names},
 	})
 }
 

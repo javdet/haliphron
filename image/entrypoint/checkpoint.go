@@ -26,10 +26,9 @@ import (
 //
 // Exactly one phase is worth resuming — run. It is the only one whose
 // repetition costs money, and the only one whose product is already durable by
-// the time the checkpoint is read, because persist runs before the git phases
-// rather than after them. Everything else is cheaper to replay than to trust a
-// record of: a clone from a previous attempt went with its pod, and a branch
-// marked pushed may since have been force-pushed over by a human.
+// the time the checkpoint is read, because persist runs right after it.
+// Everything else is cheaper to replay than to trust a record of: a clone from
+// a previous attempt went with its pod.
 
 // Checkpoint is what this attempt knows about what came before, and what it has
 // reported about itself.

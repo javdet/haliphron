@@ -51,7 +51,7 @@ func sampleSpec() runv1.RenderedRunSpec {
 		Image:        "ghcr.io/automagicops/agent-runtime@sha256:" + strings.Repeat("b", 64),
 		Repo: runv1.RepoSpec{
 			URL: "https://github.com/acme/widgets.git", Provider: runv1.GitProviderGitHub,
-			BaseBranch: "main", TargetBranch: "haliphron/01j8-add-rds",
+			BaseBranch: "main",
 		},
 		Runtime: runv1.RuntimeSpec{
 			TimeoutSeconds: 3600,
@@ -304,7 +304,7 @@ func TestASuccessfulRunEndToEnd(t *testing.T) {
 
 	if err := c.Finish(ctx, id, controller.Outcome{
 		ExitCode: runv1.ExitSuccess, Summary: "added the rds module",
-		CostUSD: "0.4231", PRURL: "https://github.com/acme/widgets/pull/42",
+		CostUSD: "0.4231",
 	}); err != nil {
 		t.Fatalf("finish: %v", err)
 	}
@@ -313,8 +313,8 @@ func TestASuccessfulRunEndToEnd(t *testing.T) {
 	if st.Status != clusterv1.StatusSucceeded {
 		t.Fatalf("want Succeeded, got %s", st.Status)
 	}
-	if st.Completion == nil || st.Completion.Repo == nil || st.Completion.Repo.PRURL == "" {
-		t.Fatal("the PR link did not reach the backend")
+	if st.Completion == nil || st.Completion.Summary != "added the rds module" {
+		t.Fatal("the report did not reach the backend")
 	}
 	if len(st.Charges) != 1 {
 		t.Fatalf("charged %d times", len(st.Charges))

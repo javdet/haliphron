@@ -139,7 +139,7 @@ func Apply(state State, obs clusterv1.RunObservation, clusterID runv1.ULID) Deci
 	case rank == state.Rank && state.Terminal():
 		// Two different endings for one attempt. The first stands — reversing
 		// a terminal state on a late message is how a succeeded run becomes
-		// failed in the UI while its PR sits open — and the disagreement goes
+		// failed in the UI after its work was delivered — and the disagreement goes
 		// to the audit log rather than nowhere.
 		return Decision{
 			Verdict: Reject, Code: clusterv1.CodeRunTerminal,

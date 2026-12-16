@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -96,28 +97,20 @@ func TestAdmissionRefusesAPromptOverTheCeiling(t *testing.T) {
 	}
 }
 
-// The branch name is generated from the run identifier and never invented by
-// the agent. A name the agent chooses is a different name on the second
-// attempt, so the retry pushes a second branch and opens a second pull request
-// instead of updating the first.
-func TestTheTargetBranchIsDerivedFromTheRunIdentifier(t *testing.T) {
+// A retry is a replay of what was admitted: the same spec, a new epoch, the
+// first attempt of it.
+func TestARetryIsAReplayOfWhatWasAdmitted(t *testing.T) {
 	h := newHarness(t)
 	admitted := h.Submit()
 
-	want := "haliphron/run-" + strings.ToLower(string(admitted.ID))
-	if admitted.TargetBranch != want {
-		t.Errorf("target branch = %q, want %q", admitted.TargetBranch, want)
-	}
-
-	// A retry is a replay of what was admitted: same branch, same prompt, same
-	// prefix. That, plus create-or-update on the pull request, is what makes a
-	// retry converge instead of forking.
 	retried, err := h.App.Retry(context.Background(), admitted.ID, "operator", app.Unlimited)
 	if err != nil {
 		t.Fatalf("retry: %v", err)
 	}
-	if retried.TargetBranch != want {
-		t.Errorf("after a retry the branch is %q, want %q unchanged", retried.TargetBranch, want)
+	var before, after any
+	if json.Unmarshal(admitted.Spec, &before) != nil || json.Unmarshal(retried.Spec, &after) != nil ||
+		!reflect.DeepEqual(before, after) {
+		t.Errorf("a retry changed the spec:\n%s\nwant\n%s", retried.Spec, admitted.Spec)
 	}
 	if retried.Epoch != admitted.Epoch+1 {
 		t.Errorf("epoch = %d, want %d: a retry revokes ownership", retried.Epoch, admitted.Epoch+1)
@@ -292,9 +285,6 @@ func TestARunWithoutARepositoryCarriesNoGitToken(t *testing.T) {
 	lease := p.LeaseOne()
 	if lease.Spec.Repo.Provider != runv1.GitProviderNone {
 		t.Errorf("provider = %s, want none", lease.Spec.Repo.Provider)
-	}
-	if lease.Spec.Repo.TargetBranch != "" {
-		t.Errorf("target branch = %q, want none for a run with no repository", lease.Spec.Repo.TargetBranch)
 	}
 	if token := lease.Secrets[runv1.SecretKeyGitToken]; token != "" {
 		t.Errorf("a run with no repository was given a git token")

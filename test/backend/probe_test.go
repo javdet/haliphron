@@ -267,16 +267,12 @@ func observation(runID runv1.ULID, epoch int64, attempt int32, phase runv1.Phase
 }
 
 // completionFor builds a pod's report with the fields the backend promotes.
-func completionFor(runID runv1.ULID, attempt int32, cost runv1.MoneyUSD, prURL string) runv1.CompletionReport {
+func completionFor(runID runv1.ULID, attempt int32, cost runv1.MoneyUSD) runv1.CompletionReport {
 	return runv1.CompletionReport{
 		RunID: runID, Attempt: attempt,
 		Status: runv1.CompletionSuccess, ExitCode: runv1.ExitSuccess,
 		Agent: runv1.AgentClaudeCode, Model: "anthropic/claude-opus-5",
 		Summary: "added the endpoint",
-		Repo: &runv1.RepoResult{
-			Pushed: true, TargetBranch: "haliphron/run-" + string(runID),
-			PRURL: prURL, PRAction: runv1.PRActionCreated,
-		},
 		Usage: &runv1.Usage{
 			TotalCostUSD: cost, DurationMs: 42_000, NumTurns: 5,
 			InputTokens: 1200, OutputTokens: 800,

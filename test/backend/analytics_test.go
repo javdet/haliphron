@@ -29,7 +29,7 @@ func aReportedRun(t *testing.T, p *probe, h *harness) runv1.ULID {
 		_, problem := p.Phase(lease.RunID, lease.Epoch, 1, phase)
 		fatalIfProblem(t, string(phase), problem)
 	}
-	_, problem = p.Complete(lease.RunID, lease.Epoch, 1, completionFor(lease.RunID, 1, "0.250000", ""))
+	_, problem = p.Complete(lease.RunID, lease.Epoch, 1, completionFor(lease.RunID, 1, "0.250000"))
 	fatalIfProblem(t, "completion", problem)
 	return lease.RunID
 }
@@ -103,7 +103,7 @@ func TestAReportThatArrivesLaterUpdatesTheAnalyticsRow(t *testing.T) {
 	if got := status(); got != "CompletedWithoutResult" {
 		t.Fatalf("status before the report = %s", got)
 	}
-	_, problem = p.Complete(lease.RunID, lease.Epoch, 1, completionFor(lease.RunID, 1, "0.250000", ""))
+	_, problem = p.Complete(lease.RunID, lease.Epoch, 1, completionFor(lease.RunID, 1, "0.250000"))
 	fatalIfProblem(t, "completion", problem)
 	h.collectAnalytics()
 	if got := status(); got != "Succeeded" {
@@ -181,7 +181,7 @@ func TestTurnsAreSummedOverARunsAttemptsLikeTokens(t *testing.T) {
 		_, problem = p.Phase(lease.RunID, lease.Epoch, attempt, runv1.PhaseRunning)
 		fatalIfProblem(t, "running", problem)
 		_, problem = p.Complete(lease.RunID, lease.Epoch, attempt,
-			completionFor(lease.RunID, attempt, "0.100000", ""))
+			completionFor(lease.RunID, attempt, "0.100000"))
 		fatalIfProblem(t, "completion", problem)
 	}
 	if n := h.count(`SELECT num_turns FROM runs WHERE id = $1`, lease.RunID); n != 10 {

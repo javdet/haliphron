@@ -56,7 +56,8 @@ info:
   contact:
     name: Haliphron
   license:
-    name: Proprietary
+    name: Apache 2.0
+    url: https://www.apache.org/licenses/LICENSE-2.0
 
 servers:
   - url: http://{controllerService}/runtime/v1
@@ -484,7 +485,7 @@ paths:
       operationId: postTurn
       summary: Report one finished turn of the session
       description: |
-        Posted after the turn's result is persisted and its commits pushed, and
+        Posted after the turn's result is persisted, and
         before the next turn starts. The controller answers 200 once the report
         is on its volume; it forwards it to the backend on its own. Idempotent
         on `(runID, attempt, turn)`.
@@ -589,8 +590,8 @@ components:
     RuntimePhase:
       type: string
       enum: [init, validate, fetch, checkpoint, auth, clone, clone-extra, inputs, role, plugins,
-             mcp-prepare, mcp-verify, run, parse, output, persist, commit, push,
-             pr, finalize, notify]
+             mcp-prepare, mcp-verify, run, parse, output, persist, finalize,
+             notify]
       description: An entrypoint phase. The names are contract, not logging.
 
     PhaseOutcome:
@@ -681,7 +682,7 @@ components:
           description: |
             A short CamelCase reason in the Kubernetes idiom —
             `MCPServersUnavailable`, `PromptDigestMismatch`,
-            `PushRejected`. It ends up in the CR's `status.reason` and in the UI.
+            `CloneFailed`. It ends up in the CR's `status.reason` and in the UI.
           example: MCPServersUnavailable
         message:
           type: string
@@ -712,14 +713,6 @@ components:
           type: string
           maxLength: 65536
           description: The first 64 KiB of `result.md` — the only content in this contract
-        repo: {$ref: '#/components/schemas/RepoResult'}
-        extraRepos:
-          type: array
-          maxItems: 31
-          description: |
-            `repo` for each repository of `HALIPHRON_EXTRA_REPOS` that was
-            cloned, named by its path, whatever the outcome of the git phases
-          items: {$ref: '#/components/schemas/ExtraRepoResult'}
         usage: {$ref: '#/components/schemas/Usage'}
         phaseTimings:
           type: array
@@ -746,28 +739,6 @@ components:
         imageVersion: {type: string, maxLength: 128}
         contractVersion: {type: string, maxLength: 16}
         agentVersion: {type: string, maxLength: 64}
-
-    ExtraRepoResult:
-      allOf:
-        - $ref: '#/components/schemas/RepoResult'
-        - type: object
-          required: [path]
-          properties:
-            path: {type: string, maxLength: 64}
-
-    RepoResult:
-      type: object
-      description: Absent for a run without a repository — which is a legal case
-      properties:
-        pushed: {type: boolean}
-        targetBranch: {type: string, maxLength: 255}
-        commitSHA: {type: string, maxLength: 64}
-        prURL: {type: string, maxLength: 512}
-        prNumber: {type: integer, format: int32}
-        prAction:
-          type: string
-          enum: [created, updated, none]
-          description: create-or-update — one of the converging side effects that make a retry safe
 
     PhaseTiming:
       type: object

@@ -19,7 +19,6 @@ var mirroredEnums = map[string][]string{
 	"run_phase":         {"components", "schemas", "Phase", "enum"},
 	"failure_class":     {"components", "schemas", "FailureClass", "enum"},
 	"completion_status": {"components", "schemas", "CompletionReport", "properties", "status", "enum"},
-	"pr_action":         {"components", "schemas", "RepoResult", "properties", "prAction", "enum"},
 	"rejection_code": {"components", "schemas", "AckRequest", "properties", "rejection",
 		"properties", "code", "enum"},
 }

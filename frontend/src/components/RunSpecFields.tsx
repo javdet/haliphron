@@ -127,17 +127,11 @@ export function RunSpecFields<T extends RunTemplate>({
         >
           <input value={working.url} onChange={(e) => setWorking({ ...working, url: e.target.value })} />
         </Field>
-        <Field label="Base branch">
+        <Field label="Base branch" hint="Checked out before the agent starts.">
           <input
             value={working.base_branch ?? ''}
             onChange={(e) => setWorking({ ...working, base_branch: e.target.value })}
           />
-        </Field>
-        <Field
-          label="Target branch"
-          hint={extras.length > 0 ? 'Where the work is pushed, in every repository.' : 'Where the work is pushed.'}
-        >
-          <input value={form.target_branch ?? ''} onChange={(e) => set('target_branch', e.target.value)} />
         </Field>
       </div>
 
@@ -220,23 +214,13 @@ export function RunSpecFields<T extends RunTemplate>({
               {urls.length > 1 ? ` for ${tokenless.length === 1 ? tokenless[0] : `${tokenless.length} of its repositories`}` : ''}
             </div>
             <div className="small muted">
-              {form.create_pr
-                ? 'It cannot push its branch or open the pull request, and a private repository fails at clone.'
-                : 'A public repository still works; a private one fails at clone.'}{' '}
+              A public repository can still be read; a private one fails at clone, and the agent cannot
+              push or open a pull request.{' '}
               <Link to="/secrets">Set a git token</Link>
             </div>
           </div>
         </div>
       )}
-
-      <label className={form.create_pr ? 'check on' : 'check'} style={{ alignSelf: 'flex-start' }}>
-        <input
-          type="checkbox"
-          checked={form.create_pr ?? false}
-          onChange={(e) => set('create_pr', e.target.checked)}
-        />
-        Open a pull request when it finishes
-      </label>
 
       <div className="grid-3">
         <Field label="Timeout (s)">
@@ -274,6 +258,12 @@ export function RunSpecFields<T extends RunTemplate>({
  */
 export function compact<T extends RunTemplate>(form: T): T {
   const body: T = { ...form, prompt: form.prompt.trim() }
+  // Fields the API no longer has and refuses: the agent names its own branch
+  // and opens its own pull request. A form filled from an older template may
+  // still carry them.
+  const legacy = body as Record<string, unknown>
+  delete legacy.target_branch
+  delete legacy.create_pr
   if (body.repos) {
     const [working, ...rest] = body.repos.map(compactRepo)
     // An extra row left blank is not a repository; dropped, it does not cost a 422.

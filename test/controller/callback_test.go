@@ -80,9 +80,6 @@ func TestTheReportIsRecordedAndForwardedUnchanged(t *testing.T) {
 	if !meta.IsStatusConditionTrue(cr.Status.Conditions, agentrunv1alpha1.ConditionResultReported) {
 		t.Fatal("the callback was not recorded on the AgentRun")
 	}
-	if cr.Status.PRURL != report.Repo.PRURL {
-		t.Fatalf("the pull request link was lost: %q", cr.Status.PRURL)
-	}
 	if cr.Status.Usage == nil || cr.Status.Usage.TotalCostUSD != report.Usage.TotalCostUSD {
 		t.Fatalf("what the run cost was lost: %+v", cr.Status.Usage)
 	}
@@ -151,10 +148,6 @@ func sampleReport(id runv1.ULID) runv1.CompletionReport {
 		Model:     "anthropic/claude-opus-5",
 		Summary:   "renamed the widget, opened a pull request",
 		ResultRef: &runv1.ObjectRef{Key: "runs/" + string(id) + "/result.md"},
-		Repo: &runv1.RepoResult{
-			Pushed: true, TargetBranch: "haliphron/run-x",
-			PRURL: "https://github.com/acme/widgets/pull/42", PRAction: runv1.PRActionCreated,
-		},
 		Usage: &runv1.Usage{
 			DurationMs: 120000, NumTurns: 7, TotalCostUSD: runv1.MoneyUSD("0.4231"),
 		},

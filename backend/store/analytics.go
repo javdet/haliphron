@@ -118,7 +118,7 @@ func (s *Store) RecordAnalytics(ctx context.Context, retention time.Duration, li
 		INSERT INTO run_analytics (
 			run_id, created_at, source_updated_at, parent_run_id, created_via, role, agent, model,
 			model_credential, agent_version, image_version, mcp_servers, repo_url, cluster,
-			status, status_reason, failure_class, failed_phase, exit_code, pr_url, pushed,
+			status, status_reason, failure_class, failed_phase, exit_code,
 			attempts, lease_epoch, cost_usd, input_tokens, output_tokens, cache_read_tokens,
 			cache_write_tokens, num_turns, queue_wait_seconds, duration_seconds, started_at, finished_at)
 		SELECT r.id, r.created_at, r.updated_at, r.parent_run_id, r.created_via::text,
@@ -130,7 +130,7 @@ func (s *Store) RecordAnalytics(ctx context.Context, retention time.Duration, li
 		             WHERE m->>'name' IS NOT NULL),
 		       r.repo_url, COALESCE(c.name, ''),
 		       `+reportedStatusSQL+`, r.status_reason, r.failure_class::text,
-		       left(last.completion->>'failedPhase', 64), r.exit_code, r.pr_url, r.pushed,
+		       left(last.completion->>'failedPhase', 64), r.exit_code,
 		       (SELECT count(*) FROM run_attempts t WHERE t.run_id = r.id), r.lease_epoch,
 		       r.cost_usd, r.input_tokens, r.output_tokens, r.cache_read_tokens,
 		       r.cache_write_tokens, r.num_turns,
@@ -147,7 +147,7 @@ func (s *Store) RecordAnalytics(ctx context.Context, retention time.Duration, li
 			cluster = EXCLUDED.cluster, status = EXCLUDED.status,
 			status_reason = EXCLUDED.status_reason, failure_class = EXCLUDED.failure_class,
 			failed_phase = EXCLUDED.failed_phase, exit_code = EXCLUDED.exit_code,
-			pr_url = EXCLUDED.pr_url, pushed = EXCLUDED.pushed, attempts = EXCLUDED.attempts,
+			attempts = EXCLUDED.attempts,
 			lease_epoch = EXCLUDED.lease_epoch, cost_usd = EXCLUDED.cost_usd,
 			input_tokens = EXCLUDED.input_tokens, output_tokens = EXCLUDED.output_tokens,
 			cache_read_tokens = EXCLUDED.cache_read_tokens,

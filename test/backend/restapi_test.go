@@ -415,7 +415,7 @@ func TestTheAttemptLedgerIsReadableOverTheAPI(t *testing.T) {
 		t.Fatalf("terminal status: %+v", problem)
 	}
 	if _, problem := p.Complete(lease.RunID, lease.Epoch, 1,
-		completionFor(lease.RunID, 1, "1.500000", "")); problem != nil {
+		completionFor(lease.RunID, 1, "1.500000")); problem != nil {
 		t.Fatalf("completion: %+v", problem)
 	}
 
@@ -436,5 +436,29 @@ func TestTheAttemptLedgerIsReadableOverTheAPI(t *testing.T) {
 	}
 	if row["cost_usd"] != "1.500000" {
 		t.Errorf("cost = %v, want 1.500000", row["cost_usd"])
+	}
+}
+
+// target_branch and create_pr were removed with the entrypoint's own pull
+// requests: the agent names its branches and opens pull requests itself. A
+// caller still sending either is refused by name rather than ignored, because
+// a caller asking for a pull request expects one nobody will open.
+func TestARunRequestNamingARemovedGitFieldIsRefusedByName(t *testing.T) {
+	h := newHarness(t)
+	token := h.Token(store.ScopeRunsWrite, store.ScopeRunsRead)
+
+	for field, value := range map[string]any{"create_pr": true, "target_branch": "fix"} {
+		var refused map[string]any
+		status := h.call(t, token, http.MethodPost, "/api/v1/runs", map[string]any{
+			"prompt": "add a health endpoint", "repo": "https://github.com/example/repo",
+			field: value,
+		}, &refused)
+		detail, _ := refused["error"].(map[string]any)
+		if status != http.StatusUnprocessableEntity || detail["field"] != field {
+			t.Errorf("%s: status %d, field %v, want 422 naming it (%v)", field, status, detail["field"], detail["message"])
+		}
+	}
+	if runs := h.runs(t); len(runs) != 0 {
+		t.Errorf("%d runs admitted, want none", len(runs))
 	}
 }

@@ -235,7 +235,7 @@ function Summary({ run }: { run: Run }) {
         </dl>
       </Card>
 
-      {!run.repos && (run.repo || run.pr_url || run.commit_sha) && (
+      {!run.repos && run.repo && (
         <Card title="Source">
           <dl className="kv">
             {run.repo && (
@@ -250,28 +250,6 @@ function Summary({ run }: { run: Run }) {
                 <dd className="mono small">{run.base_branch}</dd>
               </>
             )}
-            {run.target_branch && (
-              <>
-                <dt>Target</dt>
-                <dd className="mono small">{run.target_branch}</dd>
-              </>
-            )}
-            {run.commit_sha && (
-              <>
-                <dt>Commit</dt>
-                <dd className="mono small">{run.commit_sha}</dd>
-              </>
-            )}
-            {run.pr_url && (
-              <>
-                <dt>Pull request</dt>
-                <dd>
-                  <a href={run.pr_url} target="_blank" rel="noreferrer noopener">
-                    {run.pr_number ? `#${run.pr_number}` : run.pr_url}
-                  </a>
-                </dd>
-              </>
-            )}
           </dl>
         </Card>
       )}
@@ -279,18 +257,11 @@ function Summary({ run }: { run: Run }) {
   )
 }
 
-/** What the run did to the pull request; 'none' says nothing worth a word. */
-const PR_ACTION: Partial<Record<NonNullable<RunRepo['pr_action']>, string>> = {
-  created: 'opened',
-  updated: 'updated',
-}
-
 /**
- * Each repository of a run with several: where the agent found it and what was
- * pushed from it. Pushed says a commit reached the branch, nothing about whether
- * the change in it is right.
+ * Each repository of a run with several: where the agent found it. What the
+ * agent pushed from it, if anything, is the agent's to say in its result.
  */
-function ReposCard({ run, repos }: { run: Run; repos: RunRepo[] }) {
+function ReposCard({ repos }: { repos: RunRepo[] }) {
   return (
     <Card title={`Repositories (${repos.length})`} tight>
       <div className="table-wrap">
@@ -300,10 +271,6 @@ function ReposCard({ run, repos }: { run: Run; repos: RunRepo[] }) {
               <th>Repository</th>
               <th>Path</th>
               <th>Base</th>
-              <th>Branch</th>
-              <th>Pushed</th>
-              <th>Commit</th>
-              <th>Pull request</th>
             </tr>
           </thead>
           <tbody>
@@ -314,23 +281,6 @@ function ReposCard({ run, repos }: { run: Run; repos: RunRepo[] }) {
                 </td>
                 <td className="mono small muted nowrap">{r.path}</td>
                 <td className="mono small nowrap">{r.base_branch || <span className="faint">default</span>}</td>
-                <td className="mono small nowrap">
-                  {r.target_branch || run.target_branch || <span className="faint">—</span>}
-                </td>
-                <td className="small nowrap">{r.pushed ? 'yes' : <span className="faint">no</span>}</td>
-                <td className="mono small nowrap" title={r.commit_sha}>
-                  {r.commit_sha ? r.commit_sha.slice(0, 12) : <span className="faint">—</span>}
-                </td>
-                <td className="small nowrap">
-                  {r.pr_url ? (
-                    <a href={r.pr_url} target="_blank" rel="noreferrer noopener">
-                      {r.pr_number ? `#${r.pr_number}` : 'open'}
-                    </a>
-                  ) : (
-                    <span className="faint">—</span>
-                  )}
-                  {r.pr_action && PR_ACTION[r.pr_action] && <span className="faint"> {PR_ACTION[r.pr_action]}</span>}
-                </td>
               </tr>
             ))}
           </tbody>
@@ -632,7 +582,7 @@ export function RunDetailPage() {
         <ErrorBanner error={retry.error} what="retry the run" />
         <Summary run={data} />
         <LocksAndDeferrals id={id} live={live} />
-        {data.repos && data.repos.length > 0 && <ReposCard run={data} repos={data.repos} />}
+        {data.repos && data.repos.length > 0 && <ReposCard repos={data.repos} />}
         <InputsCard id={id} />
         <RunTokensCard runId={id} live={live} />
 

@@ -111,17 +111,18 @@ Scope: `runs:write`.
 | `wait_seconds` | integer | no | 300 | how long to wait when `async` is false |
 | `session` | boolean or object | no | the role's | for a role that keeps a [session](#sessions): `false` for a one-shot run, or `{idle_timeout_seconds, max_lifetime_seconds, max_turns}`, each at most the role's |
 
-Three more arguments are accepted, though the input schema does not list them:
+Two more arguments are accepted, though the input schema does not list them:
 
 | Argument | Type | Default | Notes |
 |---|---|---|---|
-| `target_branch` | string | derived from the run ID | the branch the run pushes to; refused on a run without a repository |
 | `priority` | integer | `0` | -1000 to 1000 |
 | `idempotency_key` | string | none | a retry with the same key and the same arguments answers with the first run instead of admitting a second; the same key with other arguments is refused |
 
-There is no `create_pr` or `max_turns` argument: a run started here gets their
-defaults, as [`POST /runs`](rest-api.md#post-apiv1runs) does when they are
-left out.
+There is no `max_turns` argument: a run started here gets the role's, as
+[`POST /runs`](rest-api.md#post-apiv1runs) does when it is left out. There is
+no `target_branch` or `create_pr` either: the run clones on the base branch and
+pushes nothing itself, and the agent it starts branches, pushes and opens a pull
+request on its own when its task calls for one.
 
 Returns a run object, the same shape the [REST API](rest-api.md#the-run-object)
 returns. A token without `runs:write` is refused with `this token cannot start
@@ -142,8 +143,9 @@ A per-run token reaches only its own run and the runs it started; any other
 is refused with `this token does not reach that run`. Any other token needs
 `runs:read`.
 
-The text names the run's pull request, and for a run with several repositories
-the pull request of every repository that has one. A deferred run started with
+The text is the run's status and its result summary. A pull request the agent
+opened is in the summary, in the agent's own words; the platform records none.
+A deferred run started with
 `schedule_agent` works in the same repositories as the run that deferred it.
 
 ## `cancel_run`

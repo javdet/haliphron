@@ -224,7 +224,7 @@ func (s *Server) createAlertReceiver(w http.ResponseWriter, r *http.Request, c c
 	if req.Enabled != nil {
 		enabled = *req.Enabled
 	}
-	template, err := req.Run.submitRequest()
+	template, err := req.Run.templateRequest()
 	if err != nil {
 		s.failFor(w, r, err)
 		return
@@ -257,7 +257,7 @@ func (s *Server) patchAlertReceiver(w http.ResponseWriter, r *http.Request, c ca
 		ThrottleSeconds: req.ThrottleSeconds,
 	}
 	if req.Run != nil {
-		template, err := req.Run.submitRequest()
+		template, err := req.Run.templateRequest()
 		if err != nil {
 			s.failFor(w, r, err)
 			return

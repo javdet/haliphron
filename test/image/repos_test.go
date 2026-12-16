@@ -5,12 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 
 	runv1 "github.com/automagicops/haliphron/api/run/v1"
@@ -19,14 +17,14 @@ import (
 )
 
 // Several repositories on one run, against real git: the working repository in
-// the workspace, the others beside it under /repos, and every one with changes
-// committed, pushed and proposed for review.
+// the workspace, the others beside it under /repos, each on its base. What
+// becomes of a change in any of them is the agent's: the entrypoint commits,
+// pushes and proposes nothing.
 
 const (
 	appURL  = "https://github.com/acme/app.git"
 	libURL  = "https://github.com/acme/lib.git"
 	docsURL = "https://github.com/acme/docs.git"
-	branch  = "haliphron/run-multi"
 )
 
 // multiRepo is a run over three upstreams, each a local repository the run's
@@ -34,11 +32,9 @@ const (
 type multiRepo struct {
 	h         *harness
 	upstreams map[string]string // URL → directory
-	mu        sync.Mutex
-	prCreates []entrypoint.Command
 }
 
-func newMultiRepo(t *testing.T, createPR bool) *multiRepo {
+func newMultiRepo(t *testing.T) *multiRepo {
 	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Fatalf("this test needs a real git on PATH: %v", err)
@@ -59,8 +55,7 @@ func newMultiRepo(t *testing.T, createPR bool) *multiRepo {
 
 	m.h = newHarness(t, controlplane.RunRequest{
 		Prompt: "change the API and its client", RepoURL: appURL,
-		GitProvider: runv1.GitProviderGitHub, BaseBranch: "main", TargetBranch: branch,
-		CreatePR: createPR,
+		GitProvider: runv1.GitProviderGitHub, BaseBranch: "main",
 		ExtraRepos: []runv1.ExtraRepoSpec{
 			{URL: libURL, Provider: runv1.GitProviderGitHub, Path: "lib", CloneDepth: 1},
 			{URL: docsURL, Provider: runv1.GitProviderGitHub, BaseBranch: "main", Path: "docs"},
@@ -70,23 +65,16 @@ func newMultiRepo(t *testing.T, createPR bool) *multiRepo {
 	return m
 }
 
-// script runs real git, a scripted gh that has no pull requests yet, and an
-// agent that edits the working repository and lib and leaves docs alone.
+// script runs real git and an agent that edits the working repository and lib
+// and leaves docs alone.
 func (m *multiRepo) script(edit func()) {
 	agent := agentScript(m.h, "done", `{"ok":true}`)
 	m.h.commander.handle = func(c entrypoint.Command) (entrypoint.CommandResult, error) {
 		switch {
 		case c.Path == "git":
 			return entrypoint.ExecCommander{}.Run(context.Background(), c)
-		case c.Path == "gh" && len(c.Args) > 1 && c.Args[1] == "list":
-			fmt.Fprintln(c.Stdout, "[]")
-			return entrypoint.CommandResult{}, nil
-		case c.Path == "gh" && len(c.Args) > 1 && c.Args[1] == "create":
-			m.mu.Lock()
-			m.prCreates = append(m.prCreates, c)
-			m.mu.Unlock()
-			fmt.Fprintf(c.Stdout, "https://github.com/acme/%s/pull/1\n", filepath.Base(c.Dir))
-			return entrypoint.CommandResult{}, nil
+		case c.Path == "gh" || c.Path == "glab":
+			m.h.t.Errorf("the entrypoint ran %s %v; the forge CLIs are the agent's", c.Path, c.Args)
 		case c.Path == "claude" && len(c.Args) > 0 && c.Args[0] == "-p":
 			edit()
 		}
@@ -99,27 +87,9 @@ func (m *multiRepo) editAppAndLib() {
 	writeFile(m.h.t, filepath.Join(m.h.layout.Repos, "lib", "README.md"), "lib, changed\n")
 }
 
-func (m *multiRepo) hasBranch(url string) bool {
-	m.h.t.Helper()
-	cmd := exec.Command("git", "rev-parse", "--verify", "--quiet", "refs/heads/"+branch)
-	cmd.Dir = m.upstreams[url]
-	return cmd.Run() == nil
-}
-
-func extraResult(t *testing.T, report *runv1.CompletionReport, path string) runv1.ExtraRepoResult {
-	t.Helper()
-	for _, r := range report.ExtraRepos {
-		if r.Path == path {
-			return r
-		}
-	}
-	t.Fatalf("the report has no result for %s: %+v", path, report.ExtraRepos)
-	return runv1.ExtraRepoResult{}
-}
-
-func TestExtraRepositoriesAreClonedBesideTheWorkspaceOnTheRunsBranch(t *testing.T) {
+func TestExtraRepositoriesAreClonedBesideTheWorkspaceOnTheirBase(t *testing.T) {
 	t.Parallel()
-	m := newMultiRepo(t, false)
+	m := newMultiRepo(t)
 	m.script(func() {})
 
 	run, code := m.h.executeRun()
@@ -131,8 +101,8 @@ func TestExtraRepositoriesAreClonedBesideTheWorkspaceOnTheRunsBranch(t *testing.
 	}
 	for _, path := range []string{"lib", "docs"} {
 		dir := filepath.Join(m.h.layout.Repos, path)
-		if got := gitIn(t, dir, "rev-parse", "--abbrev-ref", "HEAD"); got != branch {
-			t.Errorf("%s is on %q, want the run's branch", path, got)
+		if got := gitIn(t, dir, "rev-parse", "--abbrev-ref", "HEAD"); got != "main" {
+			t.Errorf("%s is on %q, want its base main", path, got)
 		}
 		if strings.HasPrefix(dir, m.h.layout.Workspace) {
 			t.Errorf("%s is inside the workspace", dir)
@@ -144,151 +114,38 @@ func TestExtraRepositoriesAreClonedBesideTheWorkspaceOnTheRunsBranch(t *testing.
 	if got := gitIn(t, filepath.Join(m.h.layout.Repos, "docs"), "rev-parse", "--is-shallow-repository"); got != "false" {
 		t.Errorf("docs, with depth 0, is shallow: %q", got)
 	}
-	// Nothing changed, so nothing is pushed anywhere.
+}
+
+// The agent changed two repositories and said nothing about git. The changes
+// stay in the work trees, uncommitted, and no upstream gets a branch, a commit
+// or a pull request from the entrypoint.
+func TestTheEntrypointLeavesTheAgentsChangesWhereTheAgentLeftThem(t *testing.T) {
+	t.Parallel()
+	m := newMultiRepo(t)
+	m.script(m.editAppAndLib)
+
+	run, code := m.h.executeRun()
+	if code != runv1.ExitSuccess {
+		t.Fatalf("exit %d (%v)", code, run.Failure())
+	}
+	for url, dir := range map[string]string{
+		appURL: m.h.layout.Workspace,
+		libURL: filepath.Join(m.h.layout.Repos, "lib"),
+	} {
+		if got := gitIn(t, dir, "status", "--porcelain"); got != "M README.md" {
+			t.Errorf("%s: git status is %q, want the agent's uncommitted README.md", url, got)
+		}
+	}
 	for _, u := range []string{appURL, libURL, docsURL} {
-		if m.hasBranch(u) {
-			t.Errorf("%s got a branch from a run that changed nothing", u)
+		if got := gitIn(t, m.upstreams[u], "for-each-ref", "--format=%(refname)", "refs/heads"); got != "refs/heads/main" {
+			t.Errorf("%s has the branches %q, want only main", u, got)
 		}
 	}
-}
-
-func TestEveryRepositoryWithChangesIsCommittedPushedAndProposed(t *testing.T) {
-	t.Parallel()
-	m := newMultiRepo(t, true)
-	m.script(m.editAppAndLib)
-
-	run, code := m.h.executeRun()
-	if code != runv1.ExitSuccess {
-		t.Fatalf("exit %d (%v)", code, run.Failure())
-	}
-	if !m.hasBranch(appURL) || !m.hasBranch(libURL) {
-		t.Fatalf("pushed: app %v, lib %v; want both", m.hasBranch(appURL), m.hasBranch(libURL))
-	}
-	if got := gitIn(t, m.upstreams[libURL], "show", branch+":README.md"); got != "lib, changed" {
-		t.Errorf("lib's branch holds %q, want the agent's change", got)
-	}
-
-	report := run.Report()
-	if report.Repo == nil || !report.Repo.Pushed || report.Repo.PRURL != "https://github.com/acme/workspace/pull/1" {
-		t.Errorf("the working repository's result: %+v", report.Repo)
-	}
-	lib := extraResult(t, report, "lib")
-	if !lib.Pushed || lib.PRURL != "https://github.com/acme/lib/pull/1" || lib.PRAction != runv1.PRActionCreated ||
-		lib.CommitSHA == "" || lib.TargetBranch != branch {
-		t.Errorf("lib's result: %+v", lib)
-	}
-
-	// The extra repository's pull request first, so the working one can list it.
-	if len(m.prCreates) != 2 {
-		t.Fatalf("%d pull requests opened, want two", len(m.prCreates))
-	}
-	if filepath.Base(m.prCreates[0].Dir) != "lib" || m.prCreates[1].Dir != m.h.layout.Workspace {
-		t.Errorf("pull requests opened in %s then %s; the extras go first",
-			m.prCreates[0].Dir, m.prCreates[1].Dir)
-	}
-	body := func(c entrypoint.Command) string {
-		i := slices.Index(c.Args, "--body")
-		return c.Args[i+1]
-	}
-	if !strings.Contains(body(m.prCreates[0]), appURL) {
-		t.Errorf("lib's pull request does not say which change it is part of: %s", body(m.prCreates[0]))
-	}
-	if !strings.Contains(body(m.prCreates[1]), "https://github.com/acme/lib/pull/1") {
-		t.Errorf("the working repository's pull request does not list lib's: %s", body(m.prCreates[1]))
-	}
-}
-
-func TestARepositoryWithoutChangesIsNotPushed(t *testing.T) {
-	t.Parallel()
-	m := newMultiRepo(t, true)
-	m.script(m.editAppAndLib)
-
-	run, code := m.h.executeRun()
-	if code != runv1.ExitSuccess {
-		t.Fatalf("exit %d (%v)", code, run.Failure())
-	}
-	if m.hasBranch(docsURL) {
-		t.Error("docs, which the agent did not touch, was pushed")
-	}
-	docs := extraResult(t, run.Report(), "docs")
-	if docs.Pushed || docs.PRURL != "" {
-		t.Errorf("docs' result: %+v", docs)
-	}
-	for _, c := range m.prCreates {
-		if filepath.Base(c.Dir) == "docs" {
-			t.Error("a pull request was opened for a repository with nothing pushed")
+	for _, p := range run.Report().CompletedPhases {
+		if strings.Contains(string(p), "push") || p == "commit" || p == "pr" {
+			t.Errorf("the report names a phase %q the image no longer has", p)
 		}
 	}
-}
-
-// declinePushes makes an upstream refuse every push, the way a protected
-// branch rule does.
-func declinePushes(t *testing.T, dir string) {
-	t.Helper()
-	hook := filepath.Join(dir, ".git", "hooks", "pre-receive")
-	if err := os.WriteFile(hook, []byte("#!/bin/sh\necho refused by policy >&2\nexit 1\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func TestARefusedPushInOneRepositoryDoesNotStopTheOthers(t *testing.T) {
-	t.Parallel()
-	m := newMultiRepo(t, true)
-	declinePushes(t, m.upstreams[libURL])
-	m.script(m.editAppAndLib)
-
-	run, code := m.h.executeRun()
-	if code != runv1.ExitConfig {
-		t.Fatalf("exit %d, want %d: a declined push is permanent (%v)", code, runv1.ExitConfig, run.Failure())
-	}
-	if f := run.Failure(); f == nil || f.Phase != runv1.RuntimePhasePush || !strings.Contains(f.Message(), "lib") {
-		t.Errorf("failure %+v, want the push phase naming lib", f)
-	}
-	if !m.hasBranch(appURL) {
-		t.Error("the working repository was not pushed because lib refused")
-	}
-	report := run.Report()
-	if report.Repo == nil || report.Repo.PRURL == "" {
-		t.Errorf("the working repository's pull request was not opened: %+v", report.Repo)
-	}
-	if lib := extraResult(t, report, "lib"); lib.Pushed {
-		t.Errorf("lib reported as pushed: %+v", lib)
-	}
-}
-
-func TestOnlyPermanentRefusalsInEveryRepositoryAreAConfigFailure(t *testing.T) {
-	t.Parallel()
-
-	t.Run("every refusal permanent", func(t *testing.T) {
-		m := newMultiRepo(t, false)
-		declinePushes(t, m.upstreams[appURL])
-		declinePushes(t, m.upstreams[libURL])
-		m.script(m.editAppAndLib)
-		run, code := m.h.executeRun()
-		if code != runv1.ExitConfig {
-			t.Fatalf("exit %d, want %d (%v)", code, runv1.ExitConfig, run.Failure())
-		}
-		if f := run.Failure(); f == nil || !strings.Contains(f.Message(), "2 repositories failed") {
-			t.Errorf("the failure does not say both failed: %v", f)
-		}
-	})
-
-	t.Run("one refusal a retry could fix", func(t *testing.T) {
-		m := newMultiRepo(t, false)
-		declinePushes(t, m.upstreams[appURL])
-		// lib's remote disappears while the agent works: a network failure,
-		// as far as git can tell, and worth a retry.
-		m.script(func() {
-			m.editAppAndLib()
-			if err := os.RemoveAll(m.upstreams[libURL]); err != nil {
-				t.Error(err)
-			}
-		})
-		run, code := m.h.executeRun()
-		if code != runv1.ExitGit {
-			t.Fatalf("exit %d, want %d: one of the failures is not permanent (%v)", code, runv1.ExitGit, run.Failure())
-		}
-	})
 }
 
 func TestTheCredentialHelperAnswersEveryHostOfTheRunAndNoOther(t *testing.T) {
@@ -299,7 +156,7 @@ func TestTheCredentialHelperAnswersEveryHostOfTheRunAndNoOther(t *testing.T) {
 		"evil.example":       {Provider: runv1.GitProviderGitHub, Token: "ghs_not_a_host_of_this_run"},
 	})
 	h := newHarness(t, controlplane.RunRequest{
-		Prompt: "x", RepoURL: appURL, GitProvider: runv1.GitProviderGitHub, TargetBranch: branch,
+		Prompt: "x", RepoURL: appURL, GitProvider: runv1.GitProviderGitHub,
 		ExtraRepos: []runv1.ExtraRepoSpec{{URL: "https://gitlab.example.com/ops/infra", Provider: runv1.GitProviderGitLab, Path: "infra"}},
 		Secrets:    map[string]string{runv1.SecretKeyGitTokens: string(tokens)},
 	})
@@ -330,15 +187,16 @@ func TestTheCredentialHelperAnswersEveryHostOfTheRunAndNoOther(t *testing.T) {
 		}
 	}
 
-	// git in each repository gets its own host's token.
+	// git for each repository gets its own host's token.
 	gotToken := false
 	for _, c := range h.commander.invocations("git") {
-		if c.Dir == filepath.Join(h.layout.Repos, "infra") && slices.Contains(c.Env, "GL_TOKEN=glpat-extra-repository") {
+		if gitSubcommand(c.Args) == "clone" && slices.Contains(c.Args, "https://gitlab.example.com/ops/infra") &&
+			slices.Contains(c.Env, "GL_TOKEN=glpat-extra-repository") {
 			gotToken = true
 		}
 	}
 	if !gotToken {
-		t.Error("git in the gitlab repository did not get the gitlab token")
+		t.Error("the clone of the gitlab repository did not get the gitlab token")
 	}
 	if log := h.mustObject(runv1.StorageKeyAgentLog); bytes.Contains(log, []byte("glpat-extra-repository")) {
 		t.Error("a per-host token reached the uploaded log")
@@ -351,8 +209,8 @@ func TestEveryRuntimeIsGivenTheExtraRepositoriesAsWritableDirectories(t *testing
 		t.Run(string(agent), func(t *testing.T) {
 			h := newHarness(t, controlplane.RunRequest{
 				Prompt: "x", Agent: agent, RepoURL: appURL, GitProvider: runv1.GitProviderGitHub,
-				TargetBranch: branch, PermissionMode: "acceptEdits",
-				ExtraRepos: []runv1.ExtraRepoSpec{{URL: libURL, Provider: runv1.GitProviderGitHub, Path: "lib"}},
+				PermissionMode: "acceptEdits",
+				ExtraRepos:     []runv1.ExtraRepoSpec{{URL: libURL, Provider: runv1.GitProviderGitHub, Path: "lib"}},
 			})
 			h.commander.handle = agentScript(h, "done", `{"ok":true}`)
 			h.executeRun()

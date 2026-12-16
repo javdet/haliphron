@@ -296,7 +296,7 @@ func TestRunAgentAsATaskIsTheSameRunCollectedAtTheEnd(t *testing.T) {
 	}
 
 	if _, problem := p.Complete(lease.RunID, lease.Epoch, 1,
-		completionFor(lease.RunID, 1, "1.500000", "https://github.com/example/repo/pull/7")); problem != nil {
+		completionFor(lease.RunID, 1, "1.500000")); problem != nil {
 		t.Fatalf("completion: %+v", problem)
 	}
 
@@ -322,7 +322,7 @@ func TestRunAgentAsATaskIsTheSameRunCollectedAtTheEnd(t *testing.T) {
 	if relatedTask(result.Meta) != created.TaskID {
 		t.Errorf("tasks/result does not name its task in _meta: %+v", result.Meta)
 	}
-	if len(result.Content) == 0 || !strings.Contains(result.Content[0].Text, "pull request") {
+	if len(result.Content) == 0 || !strings.Contains(result.Content[0].Text, "added the endpoint") {
 		t.Errorf("the text block does not carry the result: %+v", result.Content)
 	}
 
@@ -416,7 +416,7 @@ func TestACancelledTaskStaysCancelledWhateverItsRunDoesNext(t *testing.T) {
 		t.Fatalf("terminal status: %+v", problem)
 	}
 	if _, problem := p.Complete(lease.RunID, lease.Epoch, 1,
-		completionFor(lease.RunID, 1, "0.100000", "")); problem != nil {
+		completionFor(lease.RunID, 1, "0.100000")); problem != nil {
 		t.Fatalf("completion: %+v", problem)
 	}
 	if got := h.getTask(t, token, created.TaskID); got.Status != "cancelled" {

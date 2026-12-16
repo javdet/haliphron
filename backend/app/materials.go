@@ -62,8 +62,8 @@ func (g StoredGitToken) MintToken(ctx context.Context, _ string, provider runv1.
 			return "", fmt.Errorf("resolve git credential %s: %w", name, err)
 		}
 	}
-	// No credential is not a failure: a run against a public repository with
-	// createPR false needs none, and refusing here would make the absence of a
+	// No credential is not a failure: a run that only reads a public
+	// repository needs none, and refusing here would make the absence of a
 	// secret a class of run that cannot start.
 	return "", nil
 }

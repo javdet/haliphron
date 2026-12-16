@@ -194,9 +194,9 @@ func (r *Reconciler) handleTerminal(ctx context.Context, cr *agentrunv1alpha1.Ag
 }
 
 // shouldRetry applies the one rule that decides whether the cluster repairs a
-// failure itself: only infra and git are retried. Replaying an agent that
-// already pushed a branch and opened a pull request spends the budget twice and
-// can produce conflicting commits, and no amount of retrying fixes a prompt.
+// failure itself: only infra and git are retried. Replaying an agent that may
+// already have pushed a branch and opened a pull request spends the budget twice
+// and can produce conflicting commits, and no amount of retrying fixes a prompt.
 func (r *Reconciler) shouldRetry(cr *agentrunv1alpha1.AgentRun) bool {
 	if cr.Status.Retry.NextAttemptAt != nil {
 		return false

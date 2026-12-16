@@ -45,13 +45,6 @@ type Run struct {
 	checkpoint *Checkpoint
 	resumed    bool
 
-	// outcomes is how each phase of *this* attempt ended, for the two phases
-	// that ask about an earlier one — push asks whether commit was skipped. It
-	// is separate from the checkpoint because the checkpoint answers "did any
-	// attempt do this" and this answers "did this attempt do this", and
-	// conflating them is how a resumed attempt decides it has nothing to push.
-	outcomes map[runv1.RuntimePhase]runv1.PhaseOutcome
-
 	prompt     []byte
 	nodeSchema []byte
 	// rolePrompt is the role's own system prompt, trimmed; empty when the role
@@ -71,8 +64,9 @@ type Run struct {
 	// rather than inherited. It carries the model key under the name that CLI
 	// expects, the MCP header values and what the role adds: the callback
 	// token and the presigned links are the entrypoint's business before and
-	// after the run, and the agent needs none of them. A git token minted for
-	// the run reaches it through the helper, never as a variable.
+	// after the run, and the agent needs none of them. The run's git token
+	// reaches it through the helper and the gh/glab wrappers, never as a
+	// variable.
 	agentEnv []string
 
 	// gitCreds are the scopes the credential helper answers, and the tokens
@@ -91,9 +85,8 @@ type Run struct {
 	outputRef *runv1.ObjectRef
 	logRef    *runv1.ObjectRef
 
-	repo runv1.RepoResult
-	// primary and extras are the repositories the git phases act on, built on
-	// first use from cfg and layout; primary's Result is &repo.
+	// primary and extras are the repositories the clone phases act on, built
+	// on first use from cfg and layout.
 	primary *repoWork
 	extras  []*repoWork
 
@@ -138,7 +131,6 @@ func New(cfg *Config, secrets *Secrets, opts ...Option) (*Run, error) {
 		commander: ExecCommander{},
 		stderr:    os.Stderr,
 		http:      &http.Client{Timeout: 30 * time.Second},
-		outcomes:  map[runv1.RuntimePhase]runv1.PhaseOutcome{},
 	}
 	for _, opt := range opts {
 		opt(r)
@@ -159,9 +151,6 @@ func New(cfg *Config, secrets *Secrets, opts ...Option) (*Run, error) {
 	r.checkpoint = NewCheckpoint(cfg, r.callback, r.clock)
 	return r, nil
 }
-
-// outcome is how a phase of this attempt ended.
-func (r *Run) outcome(phase runv1.RuntimePhase) runv1.PhaseOutcome { return r.outcomes[phase] }
 
 // Uploader is the artifact path this run took, for a test that wants to assert
 // on which one it was.

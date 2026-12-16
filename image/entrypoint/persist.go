@@ -11,11 +11,11 @@ import (
 
 // Output, persistence, and the ordering decision the whole retry path rests on.
 //
-// In the architecture the upload stood fifteenth, between pr and notify. That
+// In the architecture the upload stood near the end, just before notify. That
 // ordering — upload before notification — is correct and is kept, and it is not
 // enough. One scenario shows why: the agent worked for forty minutes and twenty
-// dollars, the push failed on a protected branch, and the second attempt read
-// the checkpoint, saw run: ok, skipped the model, and found the result nowhere,
+// dollars, something after it failed, and the second attempt read the
+// checkpoint, saw run: ok, skipped the model, and found the result nowhere,
 // because result.md and output.json had existed only in the filesystem of a pod
 // that was already deleted.
 //
@@ -158,9 +158,8 @@ func contentTypeFor(name string) string {
 // phaseFinalize uploads the final log, the report and the last checkpoint.
 //
 // By the time it runs, everything that was paid for is already stored. What it
-// adds is the log of the git phases, the report in its durable copy, and a
-// checkpoint that reflects what actually happened rather than what was true
-// before the push.
+// adds is the rest of the log, the report in its durable copy, and a
+// checkpoint that reflects what actually happened.
 func phaseFinalize(ctx context.Context, r *Run) error {
 	r.log.Stop()
 

@@ -67,7 +67,6 @@ func newClient(t *testing.T) client.Client {
 // is priced against the largest object the schema allows, not against a
 // minimal one.
 func sampleRun(name string) *agentrunv1alpha1.AgentRun {
-	createPR := true
 	retries := int32(3)
 	ttl := int32(86400)
 	return &agentrunv1alpha1.AgentRun{
@@ -91,11 +90,9 @@ func sampleRun(name string) *agentrunv1alpha1.AgentRun {
 				Role:         "coder",
 				Image:        "ghcr.io/automagicops/agent-runtime@sha256:abc",
 				Repo: runv1.RepoSpec{
-					URL:          "https://github.com/org/repo.git",
-					Provider:     runv1.GitProviderGitHub,
-					BaseBranch:   "main",
-					TargetBranch: "haliphron/01j8x4k2-add-rds",
-					CreatePR:     &createPR,
+					URL:        "https://github.com/org/repo.git",
+					Provider:   runv1.GitProviderGitHub,
+					BaseBranch: "main",
 				},
 				Runtime: runv1.RuntimeSpec{
 					TimeoutSeconds: 3600,
@@ -257,9 +254,6 @@ func TestDefaultsApply(t *testing.T) {
 	}
 	if got.Spec.Repo.BaseBranch != "main" {
 		t.Errorf("baseBranch default = %q, want main", got.Spec.Repo.BaseBranch)
-	}
-	if got.Spec.Repo.CreatePR == nil || !*got.Spec.Repo.CreatePR {
-		t.Errorf("createPR default = %v, want true", got.Spec.Repo.CreatePR)
 	}
 	if got.Spec.TTLSecondsAfterFinished == nil || *got.Spec.TTLSecondsAfterFinished != 86400 {
 		t.Errorf("ttlSecondsAfterFinished default = %v, want 86400", got.Spec.TTLSecondsAfterFinished)

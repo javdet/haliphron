@@ -7,8 +7,10 @@ and handed to a pod for the life of one run.
 A credential reaches the pod only through the per-run Secret, which is
 deleted with the run's other objects. Nothing here puts a secret into a role, a
 prompt, or a Kubernetes Secret you manage. A git token you store is handed over
-as you stored it, so [scope it](#scope-the-git-token) — or, for GitHub, [let a
-GitHub App mint one per run](#mint-a-token-per-run-with-a-github-app) instead.
+as you stored it — **to the agent itself**, not only to the platform (see [the
+agent holds the git token](#the-agent-holds-the-git-token)) — so [scope
+it](#scope-the-git-token), or, for GitHub, [let a GitHub App mint one per
+run](#mint-a-token-per-run-with-a-github-app) instead.
 
 ## Set the model credential
 
@@ -160,9 +162,10 @@ for every agent and the default of each, and nothing changes for your runs.
 
 ## Store the git token
 
-Most runs need one: a private repository cannot be cloned without it, and no
-pull request can be pushed. Until one is stored, every page of the UI asks for
-it, and the New run dialog warns when the repository it names would get none.
+Most runs need one: a private repository cannot be cloned without it, and the
+agent cannot push a branch or open a pull request without it. Until one is
+stored, every page of the UI asks for it, and the New run dialog warns when the
+repository it names would get none.
 Set it under **Secrets → Git token**, or through its own endpoint:
 
 ```sh
@@ -280,27 +283,64 @@ helm upgrade haliphron deploy/charts/haliphron -n haliphron --reuse-values \
 
 Store the secrets under the new names before you roll the Deployment.
 
+## The agent holds the git token
+
+Haliphron clones the run's repositories and does nothing else with git. It
+creates no branch, commits nothing, pushes nothing and opens no pull request:
+the agent does each of those itself, when its task calls for it, and names its
+branch and its pull request. To do that the agent is given the run's git
+credential — whichever kind it is:
+
+- **A token minted for the run** by a [GitHub
+  App](#mint-a-token-per-run-with-a-github-app): the run's repositories only,
+  an hour at a time, revoked when the run ends.
+- **A token you stored**, for GitLab, for GitHub without an App, and for any
+  other forge: handed to the agent exactly as you stored it, as wide as the
+  account that made it and for as long as it lives.
+
+The agent gets it through the run's git credential helper and through `gh`
+and `glab` wrappers that read it at each call — never as an environment
+variable, never in `.git/config`, never in a log. That keeps it out of
+accidents, not out of the agent's reach: the agent has a shell, and can read
+the file the helper reads.
+
+> **Warning — a stored token is given to the agent.** The agent runs commands
+> the model decides on, in a repository that may contain a prompt injection: a
+> README, an issue or a comment written to make it do something else. A token
+> the agent holds is a token it can be talked into using elsewhere or sending
+> out. Store only a token you would accept losing: a fine-grained one, limited
+> to the repositories your runs work in, with the least permissions below and a
+> short expiry. On GitHub, prefer a GitHub App, whose tokens open one run's
+> repositories for an hour. Per-run tokens for GitLab are planned, not built.
+
+What protects your default branch is the forge, not Haliphron: branch
+protection and required reviews, and a token that cannot bypass them.
+
 ## Scope the git token
 
 This is about a token you store. A [GitHub App](#mint-a-token-per-run-with-a-github-app)
 scopes its tokens per run on its own.
 
-The pod gets the stored token unchanged, through the per-run Secret. Nothing
-narrows it: its scope and its lifetime are exactly what you gave it, and an
-agent that misbehaves holds it for as long as its run does. It is never written
-into `.git/config`, and it is never logged.
+The pod gets the stored token unchanged, through the per-run Secret, and the
+agent uses it (see [above](#the-agent-holds-the-git-token)). Nothing narrows
+it: its scope and its lifetime are exactly what you gave it, and an agent that
+misbehaves holds it for as long as its run does.
 
 So scope it yourself. Give it the least that clones, pushes and opens a pull
-request on the repositories you intend runs to touch, and no more. See [the
-untrusted agent pod](../explanation/the-untrusted-agent-pod.md).
+request on the repositories you intend runs to touch, no more, and an expiry
+you will rotate before. See [the untrusted agent
+pod](../explanation/the-untrusted-agent-pod.md).
 
 | Token | Permission |
 |---|---|
-| GitHub, fine-grained | **Contents: Read and write** and **Pull requests: Read and write**, on the chosen repositories |
-| GitHub, classic | `repo` |
-| GitLab | `write_repository`, and `api` when runs open merge requests |
+| GitHub, fine-grained | **Contents: Read and write** and **Pull requests: Read and write**, on the chosen repositories only, with an expiry |
+| GitHub, classic | `repo` — every repository the account can reach; avoid it |
+| GitLab | a project or group access token with `write_repository`, and `api` when agents open merge requests, with an expiry |
+| Another forge | the narrowest token that clones and pushes the run's repositories |
 
-Haliphron does not read a pull request's state after opening it.
+A run whose repository is on a forge Haliphron does not recognise is cloned
+with the token stored for that host like any other; its agent has git, and no
+forge CLI configured for it.
 
 A role whose plugins come from a private marketplace repository needs the
 token to read that repository too: the role form reads the marketplace with
@@ -316,12 +356,14 @@ session that waits hours for the next message included — and the token is
 revoked when the run ends. A token that leaks from an agent opens a handful of
 repositories for at most an hour.
 
-Because such a token is narrow and short-lived, the agent gets it too: git in
-the agent's shell uses it through the run's credential helper, and `gh` is a
-wrapper that reads the current token at each call. The agent can push and open
-pull requests itself. A token you stored never reaches the agent this way.
+The agent gets it like any run's git token: git in the agent's shell uses it
+through the run's credential helper, and `gh` is a wrapper that reads the
+current token at each call, so a push three hours into a session goes out with
+the token of the hour.
 
-GitLab, and GitHub without an App, keep working with stored tokens as before.
+GitLab, GitHub without an App, and other forges keep working with stored
+tokens, which the agent then holds — see [the warning
+above](#the-agent-holds-the-git-token).
 
 ### Create the App
 
@@ -333,8 +375,8 @@ On GitHub: **Settings → Developer settings → GitHub Apps → New GitHub App*
 
    | Permission | Access | Why |
    |---|---|---|
-   | Contents | Read and write | clone, push the run's branch |
-   | Pull requests | Read and write | open or update the run's pull request |
+   | Contents | Read and write | clone, and the agent's pushes |
+   | Pull requests | Read and write | the agent's pull requests |
    | Metadata | Read-only | required by GitHub for any repository access |
    | Workflows | Read and write | only if runs may change `.github/workflows/` — see below |
 
@@ -383,13 +425,13 @@ sealed, until it is revoked.
 
 - **Contents**: write when the run has a repository, read when it only installs
   plugins from a marketplace.
-- **Pull requests**: write when the run opens one (`create_pr`, true by
-  default).
+- **Pull requests**: write when the run has a repository: opening one is the
+  agent's decision.
 - **Metadata**: read.
 - **Workflows**: only with `allow_workflows`. Without it GitHub refuses any
-  push that adds or changes a file under `.github/workflows/`, and the run fails
-  at `push`. That is deliberate: a workflow runs with the repository's secrets,
-  and an agent that can change one can reach them. Turn it on only for
+  push that adds or changes a file under `.github/workflows/`, and the agent's
+  push is refused. That is deliberate: a workflow runs with the repository's
+  secrets, and an agent that can change one can reach them. Turn it on only for
   repositories whose CI you would let the agent rewrite.
 
 A token is minted per owner, for that owner's repositories of the run. A
@@ -404,7 +446,7 @@ install the App on. The run never falls back to a stored token.
 The pod asks for the next token fifteen minutes before the current one
 expires, and again every thirty seconds if that fails. If the backend or the
 controller stays unreachable past the expiry, git commands after it fail with a
-401 and the run is retried as any git failure is. A controller older than this
+401: the agent's own, which it sees as any refused command. A controller older than this
 release cannot relay the request at all: its runs get the hour of the token
 their lease carried.
 
@@ -413,9 +455,10 @@ repositories each token opened, with which permissions, and when it ended.
 
 ## Run without a repository
 
-A run that names no `repo` skips the git phases and gets no git token, unless
-its role installs plugins from a marketplace: then the token is minted for the
-first marketplace, and the pod offers it to that host only. Use a run without a
+A run that names no `repo` skips the clone and its agent gets no git token.
+When its role installs plugins from a marketplace, a token is minted (or the
+stored one used) for the first marketplace, and the entrypoint offers it to
+that host only, for the plugins phase; the agent does not get it. Use a run without a
 repository for work that produces a result rather than a branch:
 
 ```sh
@@ -445,7 +488,9 @@ A missing **git** credential is not refused at admission either. The backend
 hands over no token, and the pod of any run that names a `repo` — public
 repository or not — stops the same way, before its first phase, with exit code
 30, `CompletedWithoutResult` and `MissingSecret` naming `git-token` in the pod's
-log. A token that is stored but not good enough fails later, at `clone` or
-`push`, also with exit code 30, since git's "could not read Username" or
-"Authentication failed" is a refusal a retry would only repeat. See [how to
+log. A token that is stored but cannot clone fails at `clone`, also with exit
+code 30, since git's "could not read Username" or "Authentication failed" is a
+refusal a retry would only repeat. A token that clones but cannot push fails
+nothing of Haliphron's: the agent's push is refused, and the agent says so in
+its result — or exits non-zero, exit code 10, if it treats that as fatal. See [how to
 diagnose a failed run](diagnose-a-failed-run.md).

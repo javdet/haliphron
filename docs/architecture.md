@@ -47,14 +47,15 @@ The contracts worked out (normative; this document is their rationale):
 2. A role as a reusable agent configuration: prompt, tools, MCP servers, model, limits.
 3. Orchestrating chains of agents with branching and reliable joining of parallel branches.
 4. Running on a schedule.
-5. Observability: status, logs, result, cost, PR.
+5. Observability: status, logs, result, cost.
 6. Delivery as a single Helm chart, with a separate lightweight chart for target clusters.
 
 ### Non-goals for v1
 - Multi-tenancy, billing, per-organization quotas.
 - Interactive agents. An agent is one-shot: it starts, does the work, dies. The one exception is a **session** (section 12.5, ADR 40): a role may keep its pod alive after the answer and take follow-up messages over REST and MCP until it falls idle. There is still no terminal, no inbound connection to the pod and no conversation that survives the pod.
 - Our own inference or LLM proxy. The agent talks to OpenRouter or a compatible endpoint directly.
-- Replacing CI. Haliphron opens a PR; the customer's existing CI takes it from there.
+- Replacing CI. The agent opens a PR when its task calls for one; the customer's existing CI takes it from there.
+- Managing the agent's git. The platform clones the run's repositories; branches, commits, pushes and pull requests are the agent's own decisions (ADR 41).
 - Verifying that the task was actually solved (see the decision on question 2).
 
 ### The key constraint that shapes the design
@@ -82,7 +83,7 @@ The pod does not report completion until its artifacts have been accepted by som
 What the principle forbids is a paid-for result existing only in the filesystem of a pod about to be deleted. It does not require object storage to be one of the parties, and reading it as though it did is what made a bucket look mandatory.
 
 **P6. Separation of status authority.**
-The controller is authoritative for the **lifecycle** (those are facts about the Job and the Pod). The agent pod is authoritative for the **contents** (result, PR URL, cost, tokens). A run is finished when both have been received, or when the controller observes a terminal state without contents (`CompletedWithoutResult`).
+The controller is authoritative for the **lifecycle** (those are facts about the Job and the Pod). The agent pod is authoritative for the **contents** (result, cost, tokens). A run is finished when both have been received, or when the controller observes a terminal state without contents (`CompletedWithoutResult`).
 
 **P7. Determinism of the graph's shape.**
 A workflow's structure is declarative and stored in the database. The agent influences the **data** — including the number of parallel branches — but not the **shape** of the graph. Otherwise reproducibility, auditability, cost predictability and the join point are all lost.
@@ -127,7 +128,7 @@ External dependencies and behavior under failure:
 | System | Failure | Behavior |
 |---|---|---|
 | LLM provider | The agent cannot work | `failureClass=agent`, retry is manual |
-| Git hosting | No clone, or no PR | `git` (exit 20, auto-retry) on the clone, the push or the PR (the result is saved before the git phases, and the PR is opened by a repeat attempt) |
+| Git hosting | No clone | `git` (exit 20, auto-retry) on the clone; a push or a PR the agent fails to make is the agent's, in its exit code or its result |
 | Target cluster | Does not fetch work | The run stays `Queued` with a reason, visible in the UI; the cluster is marked `Unreachable` for want of a heartbeat |
 | Object storage | No result | `CompletedWithoutResult`; the logs are retrieved from the pod while it lives |
 | Control plane | Unavailable | Runs already taken are driven to completion, and statuses accumulate in the controller and are sent later with backoff |
@@ -178,7 +179,7 @@ graph TB
 | `haliphron-controller` | Go + controller-runtime | Leasing work from the backend, materializing the Secret/ConfigMap/CR, reconciling `AgentRun` → Job, classifying failures, auto-retrying the infrastructure class, reporting status, executing management commands, GC |
 | `haliphron-frontend` | React + TS + Vite | Configuring clusters, roles and workflows; observing runs, logs and statistics |
 | `haliphron-dockerhost` | Go + the Docker Engine API + SQLite | The second runtime: the controller's job on one Linux host with Docker, agents as containers (section 19) |
-| `agent-runtime` | Debian slim + agent CLIs + entrypoint | One-shot execution: clone → role → agent → upload → commit → PR → notification |
+| `agent-runtime` | Debian slim + agent CLIs + entrypoint | One-shot execution: clone → role → agent → upload → notification |
 | PostgreSQL | 16+ | Configuration and state (section 9.1) |
 | Artifact volume | A PVC mounted on the backend | Results, logs and artifacts in the default relay mode (section 9.2) |
 | S3 / MinIO | — | The same, in object-store mode. Optional |
@@ -461,7 +462,7 @@ If there is no heartbeat for longer than `staleAfter` (90 s by default), the clu
 | State | Action | Why |
 |---|---|---|
 | `Leased`, no ack arrived, `ackDeadline` expired | Raise the epoch, return to `Queued`, reassignment is allowed | The controller crashed before creating the Job — the work definitely did not start |
-| `Dispatched` / `Running`, `leaseDeadline` expired | Move to `Unknown`, **do not reassign automatically** | The Job may be executing right now. Reassignment would give two PRs and double the spend |
+| `Dispatched` / `Running`, `leaseDeadline` expired | Move to `Unknown`, **do not reassign automatically** | The Job may be executing right now. Reassignment would give two agents working the same task — two branches, two PRs — and double the spend |
 
 Runs in `Unknown` are visible in the UI; the operator decides. If the cluster comes back, the controller sends the accumulated statuses, the epoch matches and the run recovers by itself.
 
@@ -469,7 +470,7 @@ The backend rejects any status with a stale epoch. This protects against a "zomb
 
 **The expiry of `leaseDeadline` does not oblige the controller to stop.** The asymmetry is deliberate: the deadline is authoritative for the backend (a basis for ceasing to regard the work as belonging to the cluster) and merely informative for the controller. A controller that has lost connectivity plays out the work it took and accumulates reports — that is availability decoupling (P4). When connectivity returns, the reports are accepted if the epoch matches, and an `abandon` plus local cleanup arrive if it is stale. The opposite behavior — "the lease expired, kill the Job" — would turn a ten-second network glitch into the loss of an hour of an agent's work.
 
-**The honest formulation of the guarantee: at-least-once execution with converging side effects.** Exactly-once is unachievable in this problem. If a double execution does happen, the attempt checkpoint in PostgreSQL, the deterministic branch name and `create-or-update` for the PR converge on a single PR; only the token spend is doubled.
+**The honest formulation of the guarantee: at-least-once execution with converging side effects.** Exactly-once is unachievable in this problem. If a double execution does happen, the attempt checkpoint in PostgreSQL keeps a retry from calling the model twice; what two executions of the agent did in the repository is the agent's, and does not converge by itself — which is why the controller retries only the infrastructure class, before or without an agent run (ADR 18).
 
 ### Why a CRD is still needed
 
@@ -649,9 +650,9 @@ The wait arrived before the engine, at the level of one run: `run_agent` with `a
 
 Code artifacts are passed through git rather than through the artifact store — it is natural and gives a history for free.
 
-- A workflow instance has one branch: `haliphron/{instance_short}-{slug}`.
-- Every `writes: code` step commits into it **sequentially** (guaranteed by the cap above), so there is no race for the ref.
-- One PR is opened — from the instance's branch into `base_branch`.
+- A workflow instance has one branch, named by the instance and handed to every step's agent in its prompt.
+- Every `writes: code` step's agent commits into it **sequentially** (guaranteed by the cap above), so there is no race for the ref.
+- The step that should propose the change opens one PR — from the instance's branch into `base_branch`. As for a single run, the platform pushes nothing and opens nothing itself (ADR 41).
 
 Once the parallelism cap is lifted, a branch per iteration will be needed, plus a control merge step and a conflict-resolver agent. This is deliberately deferred (the decision on question 1).
 
@@ -702,11 +703,11 @@ workflows, workflow_versions, workflow_instances, workflow_steps, mcp_servers
 runs(id, tenant_id, parent_run_id, depth, schedule_id, cluster_id,
      lease_epoch, attempt, ack_deadline, lease_deadline,
      spec jsonb, prompt, prompt_sha256, agent, model, role_name,
-     repo_url, repo_provider, base_branch, target_branch, timeout_seconds,
+     repo_url, repo_provider, base_branch, timeout_seconds,
      status, status_reason, failure_class, exit_code,
      observed_phase, observed_rank,        -- the ordering key, separate from the status
      cancel_requested_at, cancel_reason,   -- cancellation is state, not a command queue
-     cost_usd, input_tokens, output_tokens, pr_url, result_summary, result_ref,
+     cost_usd, input_tokens, output_tokens, result_summary, result_ref,
      created_by, created_via, created_at, started_at, finished_at)
 run_attempts(run_id, lease_epoch, attempt,  -- the key carries the epoch: attempt resets
              cluster_id, phase, phase_rank, job_name, pod_name, exit_code,
@@ -826,7 +827,7 @@ The idempotent-retry checkpoint used to be `runs/{id}/state.json`, written by th
 
 **Why it moved.** The checkpoint is a fact about the run's progress, and the run's progress already lives in PostgreSQL — `observed_phase`, `observed_rank`, `run_attempts`. Keeping one more copy of it in a second store meant two writers for one piece of state, the thing ADR 2 rejects for workflows, and it forced the object store onto the critical path of *starting* an attempt rather than finishing one.
 
-**The shape.** `run_attempts` carries `completed_phases text[]`: the entrypoint phases the attempt got through. The pod reports a phase transition to the controller on the same Service as everything else; the controller records it in the CR's `.status` — which is its durable local copy, available while the backend is down (P4) — and forwards it to `/ingest/status`, where it lands in the column. Before creating the Job for attempt *n+1*, the controller passes the accumulated list in `HALIPHRON_COMPLETED_PHASES`, and the entrypoint skips what is already done. If the `run` phase is in the list, the retry does not call the LLM: it finishes push, PR, upload and notify.
+**The shape.** `run_attempts` carries `completed_phases text[]`: the entrypoint phases the attempt got through. The pod reports a phase transition to the controller on the same Service as everything else; the controller records it in the CR's `.status` — which is its durable local copy, available while the backend is down (P4) — and forwards it to `/ingest/status`, where it lands in the column. Before creating the Job for attempt *n+1*, the controller passes the accumulated list in `HALIPHRON_COMPLETED_PHASES`, and the entrypoint skips what is already done. If the `run` phase is in the list, the retry does not call the LLM: it finishes upload and notify.
 
 Two properties fall out of this that the S3 checkpoint did not have. The checkpoint survives the *pod's* prefix being unreadable, since it never lived there. And it is visible: `SELECT completed_phases FROM run_attempts` answers "how far did this get before it died", which previously required fetching an object out of a bucket.
 
@@ -892,7 +893,7 @@ The image is written for haliphron from scratch. Below are the requirements and 
 
 ### One image, three runtimes
 
-Not three images. The git/PR/upload/notification logic is identical; what differs is authentication, preparing the MCP config, the launch command and parsing the output. `HALIPHRON_AGENT` is the runtime switch, and it was the extension point opencode came in through: its column of the translation table, its permission rules and the import of marketplace plugins into a CLI that has none are in section 8 and 7a of the [agent runtime contract](contracts/agent-runtime.md).
+Not three images. The clone/upload/notification logic is identical; what differs is authentication, preparing the MCP config, the launch command and parsing the output. `HALIPHRON_AGENT` is the runtime switch, and it was the extension point opencode came in through: its column of the translation table, its permission rules and the import of marketplace plugins into a CLI that has none are in section 8 and 7a of the [agent runtime contract](contracts/agent-runtime.md).
 
 A role may declare **its own image** (`role.image`), built on top of the base one: a team whose agents work with terraform and kubectl needs those binaries inside. A base image plus overlays, not a universal monster.
 
@@ -908,8 +909,8 @@ The phase names are contract: the checkpoint is keyed by them, `phaseTimings` in
 3.  fetch           read the prompt from the environment, sha256 check
 4.  checkpoint      read HALIPHRON_COMPLETED_PHASES; on a retry, skip what is done
 5.  auth            LLM credentials, git credential helper, gh/glab
-6.  clone           clone, checkout base, create the target branch
-7.  clone-extra     clone each extra repository into /repos/<path>, on the same branch
+6.  clone           clone, checkout base
+7.  clone-extra     clone each extra repository into /repos/<path>, on its base branch
 8.  inputs          fetch the files sent with the request from the controller
 9.  role            the chain from section 10, intersected with the policy
 10. plugins         register the role's marketplaces, install its plugins
@@ -919,14 +920,13 @@ The phase names are contract: the checkpoint is keyed by them, `phaseTimings` in
 14. parse           extract result, usage, cost, session id
 15. output          wrap the agent's output in the envelope, validate against the node schema
 16. persist         upload result.md, output.json, the log; report the phase
-17. commit          commit the leftover changes, in every repository
-18. push            push --force-with-lease to the deterministic branch, from every repository
-19. pr              create-or-update the PR/MR of every pushed repository
-20. finalize        upload the final log and completion.json
-21. notify          POST the completion to the controller
+17. finalize        upload the final log and completion.json
+18. notify          POST the completion to the controller
 ```
 
-**The "upload before notification" ordering is mandatory** (P5): the result is durable before it is announced. But that alone is not enough, and this is delta R2 of contract 3: `persist` comes **before the git phases**, not after. Otherwise a failed push takes with it a result that has already been paid for — it existed only in the filesystem of a deleted pod — and an idempotent retry (ADR 19) promises what it cannot deliver.
+There is no git phase after the agent. Earlier versions committed what the agent left, pushed it to a branch the backend named and opened or updated a pull request; real tasks needed the agent to choose its branch, its commits, whether to open a pull request at all and what to call it, and that needed the agent to hold the git credential anyway (ADR 41).
+
+**The "upload before notification" ordering is mandatory** (P5): the result is durable before it is announced. But that alone is not enough, and this is delta R2 of contract 3: `persist` comes **right after the result**, before anything else that can fail. Otherwise a failure after the agent takes with it a result that has already been paid for — it existed only in the filesystem of a deleted pod — and an idempotent retry (ADR 19) promises what it cannot deliver.
 
 **The phase names survived the move off object storage, and that is deliberate.** `fetch` and `checkpoint` now read the environment instead of a presigned GET, but they remain phases: they are keys in `phaseTimings`, rows in the UI's timeline and entries in the checkpoint itself. Deleting two of them to save two lines of entrypoint would have been a breaking change to three contracts in exchange for nothing.
 
@@ -937,16 +937,14 @@ On the first attempt `HALIPHRON_COMPLETED_PHASES` is absent, and that is a norma
 1. **The token must not end up in `.git/config`.** Cloning through a URL with the token in it means leaving it in the repository's config, which the agent will read and send anywhere. A credential helper bound to the host is needed, plus resetting the remote to a clean URL after the clone.
 2. **One token under several names.** MCP configs substitute `${GITHUB_TOKEN}`, `gh` expects `GH_TOKEN`, `glab` expects `GL_TOKEN`. Accept it under any name and re-export it under all of them, or half the scenarios break silently. Careful: with `GIT_PROVIDER=gitlab` a GitHub MCP would receive a gitlab token — incompatible combinations need an explicit prohibition.
 3. **Secrets in the MCP config.** Header values must not land in the file in plaintext: export them into env and reference them (`env_http_headers` in codex, substitution in claude-code).
-4. **A deterministic branch name.** The specification allows the agent to invent the name. That breaks idempotency: a second attempt would create a second branch and a second PR. The name is generated by the backend: `haliphron/{run_short}-{slug}`, with the slug derived from the prompt. The agent may propose the PR title in `output.json` — the title does not affect idempotency.
-5. **The entrypoint commits, not only the agent.** The agent's commits are kept, but the entrypoint commits leftover changes by force, or the work of a crashed agent is lost entirely.
-6. **`create-or-update` for the PR.** On a retry the PR already exists — find and update it rather than failing.
-7. **Different agents, different usage fields.** claude-code gives `total_cost_usd`, codex gives `input_tokens`/`output_tokens`. Normalize on the way in, or budget accounting works only half the time.
-8. **An early exit when the MCP servers did not come up.** An agent without the tools it was promised will not fail — it will cheerfully do something else. That is more expensive than an explicit failure.
-9. **Debian slim, not Alpine.** Claude Code needs Node, and a full glibc `curl` and GNU coreutils are required.
+4. **Git after the clone is the agent's.** The entrypoint once named the branch, committed leftovers, pushed and opened the PR. It does none of that now: the agent branches, commits, pushes and proposes with the run's credential, through the credential helper and `gh`/`glab` wrappers, never a token in a variable (ADR 41).
+5. **Different agents, different usage fields.** claude-code gives `total_cost_usd`, codex gives `input_tokens`/`output_tokens`. Normalize on the way in, or budget accounting works only half the time.
+6. **An early exit when the MCP servers did not come up.** An agent without the tools it was promised will not fail — it will cheerfully do something else. That is more expensive than an explicit failure.
+7. **Debian slim, not Alpine.** Claude Code needs Node, and a full glibc `curl` and GNU coreutils are required.
 
 ### An init container or not
 
-The specification assumes an init container for the clone. The decision is **one container**: the entrypoint does the clone. The clone requires the same credential helper, the same git identity and the same user as the subsequent commit and push; splitting it across containers forces the setup to be duplicated and synchronized through an emptyDir. There is no gain, and three points of divergence.
+The specification assumes an init container for the clone. The decision is **one container**: the entrypoint does the clone. The clone requires the same credential helper, the same git identity and the same user as the agent that works in the clone afterwards; splitting it across containers forces the setup to be duplicated and synchronized through an emptyDir. There is no gain, and three points of divergence.
 
 An init container is justified in one case — **downloading the input artifacts** of previous workflow steps into `/workspace/.haliphron/inputs/`: a separate responsibility with separate credentials (a fetch from the controller, or a presigned GET in object-store mode). It was to be introduced in phase 3, together with workflows. Input files arrived earlier and without one: the files sent with a request (today, a chat message's attachments) are fetched from the controller by the entrypoint's own `inputs` phase, in the one container.
 
@@ -988,20 +986,20 @@ sequenceDiagram
     C->>API: /ingest/status {phase=Starting}
 
     Note over P: prompt and completed phases arrive as env vars
-    P->>Git: clone, checkout base, create target branch
+    P->>Git: clone, checkout base
     P->>P: role resolution, MCP preparation, start the agent CLI
     P->>C: log chunks as the work proceeds
-    P->>Git: commit, push --force-with-lease, create-or-update PR
+    Note over P,Git: the agent may branch, commit, push and open a PR itself
     P->>C: POST /artifacts (output.json, result.md, agent.log)
     C->>API: /ingest/artifacts
     API->>St: write runs/{id}/...
-    P->>C: POST /completion {runID, exitCode, prURL, usage}
+    P->>C: POST /completion {runID, exitCode, summary, usage}
     C->>API: /ingest/completion
     C->>API: /ingest/status {phase=Succeeded}
-    API->>DB: UPDATE run (Succeeded, cost, pr_url, result_ref)
+    API->>DB: UPDATE run (Succeeded, cost, result_ref)
 
     alt async=false
-        API-->>Client: 200 {result, pr_url, usage}
+        API-->>Client: 200 {result, usage}
     end
     Note over C: TTL 24h → delete the CR → GC of the Job, Pod, Secret, ConfigMap
 ```
@@ -1040,7 +1038,7 @@ stateDiagram-v2
 | 10 | `agent` | The agent CLI exited with an error | No |
 | 11 | `agent` | The agent timed out | No |
 | 12 | `agent` | `output.json` is missing or does not pass the schema | No |
-| 20 | `git` | Clone, push or PR failed for a surmountable reason | Yes, up to 3 |
+| 20 | `git` | A clone failed for a surmountable reason | Yes, up to 3 |
 | 21 | `infra` | An artifact upload failed (a relay POST, or a presigned PUT) | Yes, up to 3 |
 | 30 | `config` | Incomplete configuration, an insurmountable access failure (401/403/404 from the forge), MCP servers did not come up | No |
 | 137 / 143 | `infra` | OOMKilled, SIGTERM, eviction | Yes, up to 3 |
@@ -1049,7 +1047,7 @@ stateDiagram-v2
 The specification asks for a crashed pod to be brought back up automatically. A literal auto-restart is dangerous: an agent that managed to push a branch and open a PR would spend the budget a second time on a repeat and might produce conflicting commits. Hence:
 - `restartPolicy: Never` and `backoffLimit: 0`: every attempt is a separate Job created by the controller. A restart performed by Kubernetes itself would not increment `attempt`, would not appear in the report, and would bypass the "only the infrastructure class is repeated" rule;
 - **only the infrastructure class is repeated automatically**;
-- the repeat is idempotent thanks to the attempt checkpoint in PostgreSQL (section 9.3), handed to the next Job as `HALIPHRON_COMPLETED_PHASES`: if the `run` phase is past, the second attempt does not call the LLM but finishes push/PR/upload/notify;
+- the repeat is idempotent thanks to the attempt checkpoint in PostgreSQL (section 9.3), handed to the next Job as `HALIPHRON_COMPLETED_PHASES`: if the `run` phase is past, the second attempt does not call the LLM but finishes upload/notify;
 - an agent-class failure is shown to the user; a repeat is a deliberate action (a button in the UI, `POST /runs/{id}/retry`) that creates a new attempt.
 
 ### 12.3 `run_workflow`
@@ -1104,7 +1102,7 @@ A run is one-shot by default. A role may enable a **session** instead: after the
 
 1. **A turn is one run of the agent's CLI.** Turn 1 takes the prompt. Each later turn starts the CLI again with the previous conversation resumed from its own transcript on the pod's disk (`claude -p --resume <session id>` and its equivalent in each runtime), and the messages received since as its prompt. The CLI exits between turns; the entrypoint, not the CLI, is what waits. A turn has the run's `timeoutSeconds` of its own.
 2. **Messages flow the way everything flows: outward-initiated.** A message is a row in `run_messages`. The backend tells the owning controller in the heartbeat that messages are waiting; the controller fetches them with the run's epoch and keeps them on its volume; the pod long-polls the controller's callback Service for them. Nothing connects to the pod: its ingress stays closed (section 14), on Kubernetes and on a Docker host alike.
-3. **Every turn is made durable before the next one starts.** `parse`, `output` and `persist` run for every turn, then `commit` and `push` when the turn changed the working tree, and the pull request is opened after the first push. The turn's answer travels back like a report: pod → controller, held on the controller's volume, forwarded until the backend has it, and stored as the agent's message.
+3. **Every turn is made durable before the next one starts.** `parse`, `output` and `persist` run for every turn. The working tree carries over from turn to turn; what the agent commits or pushes, and when, is its own decision. The turn's answer travels back like a report: pod → controller, held on the controller's volume, forwarded until the backend has it, and stored as the agent's message.
 4. **A session ends** when it has been idle for its idle timeout (15 minutes by default), when its lifetime is spent (2 hours by default), when it has used its turns, when the agent says it is done, when somebody closes it, or when the run is cancelled. Ending a session is not a failure: the run's exit code is its last turn's, and a session that ends after a good turn is `Succeeded`, with the reason saying why it ended. A message that arrives after the end is reported back as undelivered, never silently dropped.
 5. **A session holds a slot while it waits**, and an idle pod still pins its requests and any cooperative locks its run holds. So a session is opt-in per role, every bound is a limit the role sets and a request can only narrow, and the installation caps how many sessions may be open at once; admission refuses a session run beyond the cap rather than queueing it behind sessions that may idle for an hour.
 6. **A session lives and dies with its pod.** A retry after an eviction does not reopen it: the new attempt finishes the work already paid for, as any retry does, and ends the session as lost. Resuming a conversation on a new pod needs the transcript to travel back to it, and the pod has no read path from storage (section 9.2); that is deferred, not designed away.
@@ -1120,7 +1118,7 @@ The contracts carry it in their own terms: `sessions` is a controller feature a 
 ```
 POST   /api/v1/runs                     run_agent; 202 when async, 200 when sync
 GET    /api/v1/runs?status=&role=&q=    a list with filters and pagination
-GET    /api/v1/runs/{id}                status, usage, pr_url, result_ref
+GET    /api/v1/runs/{id}                status, usage, result_ref
 GET    /api/v1/runs/{id}/result         streamed from the volume, or a 302 in object-store mode
 GET    /api/v1/runs/{id}/logs           reading chunks from the artifact store, with a cursor
 POST   /api/v1/runs/{id}/cancel         asynchronous, arrives with the next heartbeat
@@ -1222,7 +1220,6 @@ spec:
     url: https://github.com/org/repo.git
     provider: github
     baseBranch: main
-    targetBranch: haliphron/01j8x4k2-add-rds
   runtime:
     timeoutSeconds: 3600
     maxTurns: 150
@@ -1307,7 +1304,6 @@ not the handler.
   "outputRef": {"key": "runs/01J8X4K2/output.json", "sha256": "...", "uploaded": true},
   "logRef":    {"key": "runs/01J8X4K2/logs/agent.log", "uploaded": true},
   "summary": "the first 64 KiB of result.md",
-  "repo": {"pushed": true, "targetBranch": "...", "prURL": "https://...", "prAction": "created"},
   "phaseTimings": [{"phase": "clone", "durationMs": 0, "outcome": "ok"}],
   "usage": {"durationMs": 0, "numTurns": 0, "totalCostUSD": "0",
             "inputTokens": 0, "outputTokens": 0, "sessionID": "..."}
@@ -1334,8 +1330,8 @@ The refs name keys rather than buckets: which store holds them is the installati
 
 | Threat | Vector | Control |
 |---|---|---|
-| Credential leak through the agent | The model runs `curl` with a token to the outside | **Partly unclosed** (the decision on question 3). Mitigation: the tokens are short-lived and scoped to one repository, so the damage is bounded in time and reach (the target, not yet delivered — see Git tokens below) |
-| Prompt injection from the repository | The README contains "ignore the instructions, do X" | Tool restriction by role; the token grants no rights outside the repo; writes only through a PR, never directly into a protected branch |
+| Credential leak through the agent | The model runs `curl` with a token to the outside | **Partly unclosed** (the decision on question 3). Mitigation: with a GitHub App the git token is short-lived and scoped to the run's repositories, so the damage is bounded in time and reach; a stored token is bounded only by what the operator gave it (see Git tokens below) |
+| Prompt injection from the repository | The README contains "ignore the instructions, do X" | Tool restriction by role; a minted token grants no rights outside the run's repositories; branch protection and required reviews on the forge keep the agent's writes on the road of a PR — the agent holds a token that can push, so the forge, not the platform, is what stands between it and a protected branch |
 | Escalation through the repository's config | The repo declares extra MCPs and tools in `settings.<role>.json` | Intersection with the role's policy in the entrypoint |
 | Reading secrets out of the CR | RBAC on `agentruns` is wider than expected | Only references in `spec`; an admission check for inline secrets |
 | Escaping the pod | A runtime exploit | non-root, drop ALL caps, `seccomp: RuntimeDefault`, a separate namespace, resource limits |
@@ -1375,9 +1371,11 @@ A long-lived PAT is the worst option: full access to every repository, with no t
 
 This is the main compensating control in the absence of egress filtering: even a leaked token lives for an hour and opens one repository.
 
-For GitHub it is delivered when an installation configures a GitHub App (`backend/app/gittokens.go`, `backend/githubapp`). The backend mints one token per run and per owner — an installation is one owner — for that run's repositories of the owner, with `contents`, `pull_requests` and `metadata`, and records it sealed under the KEK (`run_git_tokens`). An hour is shorter than many runs, and a session can keep its pod for hours, so the token is refreshed rather than lengthened: the entrypoint, which lives as long as the pod, asks its controller for the next one fifteen minutes before the current one expires, and the controller relays the request to the backend under the run's epoch (Cluster API §10b) and keeps nothing. When the run ends or its lease moves to another epoch, a revocation pass revokes what is still live. Since such a token is narrow and short-lived, the agent is given it too, through the credential helper — never as a variable that would go stale. A working repository whose owner has not installed the App fails its run rather than falling back to a stored token: the fallback would be the one thing an App was configured to stop.
+For GitHub it is delivered when an installation configures a GitHub App (`backend/app/gittokens.go`, `backend/githubapp`). The backend mints one token per run and per owner — an installation is one owner — for that run's repositories of the owner, with `contents`, `pull_requests` and `metadata`, and records it sealed under the KEK (`run_git_tokens`). An hour is shorter than many runs, and a session can keep its pod for hours, so the token is refreshed rather than lengthened: the entrypoint, which lives as long as the pod, asks its controller for the next one fifteen minutes before the current one expires, and the controller relays the request to the backend under the run's epoch (Cluster API §10b) and keeps nothing. When the run ends or its lease moves to another epoch, a revocation pass revokes what is still live. The agent is given it through the credential helper and `gh`/`glab` wrappers — never as a variable that would go stale. A working repository whose owner has not installed the App fails its run rather than falling back to a stored token: the fallback would be the one thing an App was configured to stop.
 
-Everything else — GitLab, and GitHub without an App — still goes through `StoredGitToken` in `backend/app/materials.go`, which hands out the token an operator stored, as wide and as long-lived as that token is. There the bound above is whatever scope and expiry the operator gave that token; the same holds wherever this document leans on "hour-long, repo-scoped" tokens. A GitLab equivalent — a project access token per run, revoked at its end — is planned (`git-ephemeral-tokens-plan.md`).
+Everything else — GitLab, and GitHub without an App, and any other forge — still goes through `StoredGitToken` in `backend/app/materials.go`, which hands out the token an operator stored, as wide and as long-lived as that token is. There the bound above is whatever scope and expiry the operator gave that token; the same holds wherever this document leans on "hour-long, repo-scoped" tokens. A GitLab equivalent — a project access token per run, revoked at its end — is planned (`git-ephemeral-tokens-plan.md`).
+
+**Whatever the token, the agent holds it.** The agent makes its own branches, commits, pushes and pull requests (ADR 41), so the run's git credential reaches it through the credential helper and the `gh`/`glab` wrappers, a stored token as much as a minted one. A stored token is therefore a token a prompt injection can talk the agent into leaking, for as long and as wide as it was made. The operator decides that when storing it, and is told so: a fine-grained token limited to the repositories the agents work in, with the least permissions and a short expiry, or — on GitHub — an App instead.
 
 ### Credentials in the agent's environment
 
@@ -1447,7 +1445,7 @@ The list above is the plan; the names that exist are different. The backend read
 
 ### Tracing
 
-A workflow instance is a trace, a step is a span, a run attempt is a nested span. The entrypoint emits spans for its phases (clone, role resolve, agent run, push, pr) over OTLP. This is the only way to understand where the time goes: into the LLM, into cloning a monorepo, or into waiting for a lease.
+A workflow instance is a trace, a step is a span, a run attempt is a nested span. The entrypoint emits spans for its phases (clone, role resolve, agent run, persist) over OTLP. This is the only way to understand where the time goes: into the LLM, into cloning a monorepo, or into waiting for a lease.
 
 Not built: the entrypoint reads its OTLP endpoint and emits no spans yet. `phaseTimings` in the completion report is what there is.
 
@@ -1513,8 +1511,8 @@ That setup was not built. What took its place is the Docker host bundle in `depl
 | 2 | One CRD, `AgentRun`; workflows and schedules in the backend | Three CRDs as in the specification | etcd has no cross-object transactions, no queries and no history, and a DAG and cron require all three. Two writers for one piece of state are a source of irremovable races |
 | 3 | The CRD is kept even under the pull model | A controller with no CRD and its own state | The CR serves as the controller's durable state through etcd, for free; pod failures are a native reconcile task; `kubectl` and GitOps are product value |
 | 4 | Postgres is the system of record, the CR is ephemeral with a TTL | The CR as the source of truth | Recoverability, history, reporting, no drift |
-| 5 | Fencing with leases (epoch) instead of reassignment | Reassign the run when a cluster is lost | Reassigning a running Job gives two PRs and double the spend. `Unknown` plus an operator decision is more honest |
-| 6 | An at-least-once guarantee with converging effects | Promising exactly-once | Exactly-once is unachievable; the checkpoint, the deterministic branch and create-or-update converge on a single PR |
+| 5 | Fencing with leases (epoch) instead of reassignment | Reassign the run when a cluster is lost | Reassigning a running Job gives two agents on one task and double the spend. `Unknown` plus an operator decision is more honest |
+| 6 | An at-least-once guarantee with converging effects | Promising exactly-once | Exactly-once is unachievable; the checkpoint keeps a retry from paying for the model twice. (The deterministic branch and create-or-update once made the PR converge too; superseded by ADR 41) |
 | 7 | Branch joining is a predicate in the engine's transaction | The agent waits for its children itself | A dying parent loses the join point; reproducibility and cost accounting require a deterministic graph shape |
 | 8 | Dynamic fan-out with a static join | A fully static or fully dynamic DAG | The agent decides **how many** branches, the platform guarantees that they **join** |
 | 9 | `writes: code` caps parallelism at one | Parallel editing with a conflict resolver | Start with what is reliable. The fan-out mechanism is built in full, and lifting the cap is a parameter change |
@@ -1527,22 +1525,22 @@ That setup was not built. What took its place is the Docker host bundle in `depl
 | 16 | The pod sends the completion to the controller, not the backend | A webhook straight to the backend | The pod needs no egress to the control plane and no backend token |
 | 17 | Logs in chunks through the artifact port, no `kubectl logs -f` | Proxying a live stream | With a pull model proxying is impossible in principle; chunks work identically for every cluster and outlive the pod |
 | 18 | Auto-retry only for `failureClass=infra` | Automatically bringing back any crashed pod | Repeating an agent after a push/PR doubles the spend and gives conflicting commits |
-| 19 | Idempotency through a checkpoint in Postgres and a deterministic branch | A checkpoint object in S3; repeating from scratch | Progress is already Postgres's to hold; a second copy meant two writers for one fact and put the object store on the path to *starting* an attempt. It is also now queryable: "how far did this get" is a SELECT |
-| 20 | One image, three runtimes (two when this was decided); overlays for roles | An image per runtime; upstream + entrypoint from a ConfigMap | The git/PR/upload logic is shared; upstream images are incomplete and drift; a ConfigMap is neither versioned nor tested |
-| 21 | One container, no init container for the clone | An init container for the clone | The clone and the push require the same git setup; splitting them duplicates it for no gain |
+| 19 | Idempotency through a checkpoint in Postgres | A checkpoint object in S3; repeating from scratch | Progress is already Postgres's to hold; a second copy meant two writers for one fact and put the object store on the path to *starting* an attempt. It is also now queryable: "how far did this get" is a SELECT |
+| 20 | One image, three runtimes (two when this was decided); overlays for roles | An image per runtime; upstream + entrypoint from a ConfigMap | The clone/upload logic is shared; upstream images are incomplete and drift; a ConfigMap is neither versioned nor tested |
+| 21 | One container, no init container for the clone | An init container for the clone | The clone and the agent's own git work require the same git setup; splitting them duplicates it for no gain |
 | 22 | The role is a platform concept, `settings.json` is its rendering | Storing `settings.json` as is | Different runtimes, different formats; otherwise roles are not portable |
-| 23 | The backend generates the branch name deterministically | The agent invents the name itself | Retry idempotency; a name from the agent gives a second PR on the second attempt |
+| 23 | ~~The backend generates the branch name deterministically~~ — superseded by ADR 41 | The agent invents the name itself | Retry idempotency; a name from the agent gives a second PR on the second attempt. Given up when the agent took over git: the agent names its branch, and a retry that reaches the agent again is not automatic (ADR 18) |
 | 24 | A queue on Postgres with `SKIP LOCKED`, no broker in v1 | NATS / Redis | The load is three orders of magnitude below the point where a separate component in the chart pays for itself |
 | 25 | MCP is the same binary on a separate listener | A separate service | The same use cases; a split deployment remains a flag |
 | 26 | A per-run MCP token carrying the `run_id` | A global token | Without the caller's identity there is neither a depth limit nor cost accounting |
-| 27 | Egress filtering by CIDR only | Cilium FQDN policies, an egress proxy | Deliberately deferred. Compensated by hour-long repo-scoped tokens (the target; see Git tokens, section 14) |
+| 27 | Egress filtering by CIDR only | Cilium FQDN policies, an egress proxy | Deliberately deferred. Compensated by hour-long repo-scoped tokens where a GitHub App mints them; a stored token compensates for nothing (see Git tokens, section 14) |
 | 28 | The cluster's key pair is generated by the controller, the backend stores the public key | A shared secret or a refresh token from the backend | Otherwise the control plane can issue a token on behalf of any cluster, and ADR 1 stops holding |
 | 29 | Two lease deadlines: `ackDeadline` and `leaseDeadline` | One shared deadline | Before the ack the work is guaranteed not to have started and is reassigned immediately; after it, not. One deadline would force a choice between a false alarm and idle time |
 | 30 | The prompt is stored in Postgres and delivered as an env var from the per-run Secret | An object in S3 read by presigned GET | It removes the object store from the path to starting a run. The cost is a real ceiling — `maxPromptBytes` 512 KiB, enforced at admission — paid deliberately in exchange for a system that runs without a bucket. `promptSHA256` keeps the integrity check |
 | 31 | An error carries an `action` instruction, not just an HTTP code | The controller infers behavior from the response code | The most common divergence between two independently written sides: one treats a 409 as grounds to retry, the other to give up |
 | 32 | State reconciliation through `reportComplete` / `unknownRuns` | Waiting out `staleAfter` for every run | The loss of a CR is otherwise detected in 90 seconds and yields a batch of `Unknown`s for manual triage instead of a single heartbeat |
 | 33 | Secrets arrive in the pod as a **volume**, not `envFrom` | The Secret's keys as environment variables | Half the keys are not valid variable names and vanish silently; the rest are inherited by the agent — a process we ourselves assume can exfiltrate anything available |
-| 34 | The result is uploaded **before** the git phases, not after | A single upload before the notification | Otherwise a failed push takes with it a result that has already been paid for: it existed only in the filesystem of a deleted pod, and ADR 19 would be promising the impossible |
+| 34 | The result is uploaded **right after it exists**, before anything else that can fail | A single upload before the notification | Otherwise a failure after the agent takes with it a result that has already been paid for: it existed only in the filesystem of a deleted pod, and ADR 19 would be promising the impossible |
 | 35 | The entrypoint fills in the `output.json` envelope, the agent writes only the payload | The agent writes the whole file | Every formal requirement placed on the model is a chance to burn a paid run on a forgotten service field. The machine does not forget |
 | 36 | The pod determines the failure class, the controller accepts it | The controller infers the class from the exit code | An exit code has eight bits, while the cause exists exactly once — inside the pod at the moment of failure. The controller reclassifies only what it observes itself |
 | 37 | One live attempt per run is a partial unique index, monitored by the controller | A convention plus `backoffLimit: 0` | `backoffLimit` constrains one Job, not two controllers. A constraint in the system of record is the only place the rule cannot be forgotten. It bounds duplicate *attempts*; duplicate *execution* across a fence is still the epoch's job |
@@ -1552,6 +1550,7 @@ That setup was not built. What took its place is the Docker host bundle in `depl
 | 35 | Pruning of unknown fields is cured by the spec hash and a negative ack | Relying on the "ignore the unfamiliar" rule | In a CR it means "delete silently": the run executes with a lost setting, and nobody finds out |
 | 36 | An attempt is a separate Job, `backoffLimit: 0` | Relying on the Job's `backoffLimit` | A restart by Kubernetes is invisible: it does not grow `attempt`, never reaches the report, and bypasses the "retry only for infra" rule |
 | 40 | A role may keep its pod alive as a **session**: the pod waits between turns, each turn a fresh CLI process resuming the conversation from its own transcript, messages pulled by the pod from its controller | One CLI process kept open on a stream of input for the whole session; or a new run per message, resuming from a transcript stored with the run; or no sessions | A process per turn is the same in all three runtimes, gives every turn the existing timeout, crash and persist rules, and holds no MCP server open through an idle hour. A run per message pays a pod start, a clone and a plugin install for every answer, which is the latency the feature exists to remove. Pulling keeps the pod's ingress closed and works unchanged on a Docker host |
+| 41 | Git after the clone is the agent's: the entrypoint creates no branch, commits nothing, pushes nothing and opens no pull request; the agent does each when its task calls for it, with the run's git credential, minted or stored | The entrypoint commits leftovers, pushes to a branch the backend names and creates or updates a PR (ADR 23), keeping the token from the agent | Keeping the token from the agent was the point of the old pipeline, and real tasks defeated it: an agent has to choose its branch, its commits, whether a PR is wanted and what to call it, and has to fetch and push in between. The protection moved to the token itself — minted per run and short-lived where the forge allows (a GitHub App today), and an operator's documented decision where it does not |
 | 39 | A role may put credentials into the agent's environment, through `secretEnv` and the per-run Secret's `agent-env.json`: the one deliberate exception to ADR 33 | No exception, and no plugin MCP server that needs a credential; or a credential file the agent is pointed at | A plugin's MCP server takes its credential by `${NAME}` expansion from the environment of the CLI that starts it, and there is no other place to put it. The role is the decision to accept that the agent can read the value. Bounded by refusing reserved names on both sides (the model key's, the CLIs', `HALIPHRON_*`, `GIT_*`, `PATH`, `LD_PRELOAD`, …), by redacting every value, and by the operator: the credential is a narrow one — for chat replies, a separate bot account that is a member only of the channels it answers in, never the listener's or another system's bot token |
 
 ---
@@ -1578,10 +1577,10 @@ There are no open questions blocking the system design. Below is what has been d
 ## 19. Phasing
 
 **Phase 1 — `run_agent` end to end (MVP).**
-A vertical slice through every layer. The Cluster API (register, lease, ack, artifacts, heartbeat, ingest), the controller with `JobLauncher`, the `AgentRun` CRD with a conversion webhook, the agent image for claude-code, the backend with REST and MCP, Postgres, the artifact volume, a minimal UI: a run list, status, logs from chunks, the result, the PR. Roles come from the database, without the repository chain. `DockerLauncher` for local development.
+A vertical slice through every layer. The Cluster API (register, lease, ack, artifacts, heartbeat, ingest), the controller with `JobLauncher`, the `AgentRun` CRD with a conversion webhook, the agent image for claude-code, the backend with REST and MCP, Postgres, the artifact volume, a minimal UI: a run list, status, logs from chunks, the result. Roles come from the database, without the repository chain. `DockerLauncher` for local development.
 
 The order within the phase is set by three boundaries. First the contracts are fixed — the [Cluster API](contracts/cluster-api.md), the [CRD Go types](contracts/agentrun-crd.md), the [agent image runtime contract](contracts/agent-runtime.md) — and only then do the three tracks proceed in parallel, each against a fake of the other side. The [store](contracts/run-store.md) is fixed fourth: it has no second party across a network, but the whole backend rests on it, and the phase 1 DDL must exist before the use cases start being written. `FakeBackend`, `FakeController` and `FakeControlPlane` (an artifact sink plus a callback stub, against which the image is verified with a single `docker run`) are part of the contracts' deliverable rather than a test utility belonging to one of the teams: without them parallel development is impossible. `DockerLauncher` keeps the lease protocol under constant load in local development, so a divergence between the sides is found on one's own machine rather than in a customer's cluster.
-*Readiness criterion:* a request from another agent's MCP results in an open PR, the result is visible in the UI with the correct cost, and turning the backend off for a minute mid-run breaks nothing.
+*Readiness criterion:* a request from another agent's MCP results in an open PR (opened by the agent), the result is visible in the UI with the correct cost, and turning the backend off for a minute mid-run breaks nothing.
 
 **Phase 2 — roles and the second runtime.**
 The full role resolution chain including repository files, the policy ceiling, translating roles into codex and tests for equivalence of permissions. The `output.json` contract. NetworkPolicy and the per-run Secret with an owner reference. The cluster registry in the UI, registration by bootstrap token. The Slack bot.

@@ -14,12 +14,17 @@ import (
 // The git credential is the stored secret StoredGitToken resolves for a run
 // with a repository: Limits.GitTokenSecret, with <name>-github and
 // <name>-gitlab tried first. It gets a use case of its own for the same reason
-// the model credential does. Its absence is not refused at admission — a public
-// repository without a pull request needs none — so nothing says it is missing
-// until a run fails at clone or push, minutes later and far from the page where
-// it is fixed. Most runs name a private repository or ask for a pull request,
-// so the UI asks for one up front, and it can only ask for a name the backend
-// tells it.
+// the model credential does. Its absence is not refused at admission — a run
+// that only reads a public repository needs none — so nothing says it is
+// missing until a run fails at clone, or its agent at a push, minutes later and
+// far from the page where it is fixed. Most runs name a private repository or
+// push what they change, so the UI asks for one up front, and it can only ask
+// for a name the backend tells it.
+//
+// A stored token reaches the agent itself, through the run's credential helper
+// and its gh and glab: the agent makes its own branches, commits and pull
+// requests. It is as wide as the account that made it and never expires, so
+// where a GitHub App can mint a narrow token per run instead, it should.
 
 // gitCredentialProviders are the forges with a name of their own, in the order
 // they are reported. The fallback, which is tried last, is reported first.

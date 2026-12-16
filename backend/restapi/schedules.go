@@ -2,6 +2,7 @@ package restapi
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"time"
 
@@ -101,6 +102,18 @@ func ScheduleView(sch app.Schedule) scheduleResponse {
 	}
 }
 
+// templateRequest is submitRequest for a template nested under "run" — a
+// schedule's or an alert receiver's — with a refused field named by its path in
+// the request, as the rules app applies to the template name it.
+func (f runFields) templateRequest() (run.SubmitRequest, error) {
+	req, err := f.submitRequest()
+	var invalid *run.InvalidRequestError
+	if errors.As(err, &invalid) {
+		return run.SubmitRequest{}, &run.InvalidRequestError{Field: "run." + invalid.Field, Detail: invalid.Detail}
+	}
+	return req, err
+}
+
 // RunTemplate reads a schedule's run template in the public API's shape — the
 // fields of POST /runs except async and wait_seconds — into a request. It is
 // the MCP listener's way to take the same template REST takes, by the same
@@ -145,7 +158,7 @@ func (s *Server) createSchedule(w http.ResponseWriter, r *http.Request, c caller
 	if req.Enabled != nil {
 		enabled = *req.Enabled
 	}
-	template, err := req.Run.submitRequest()
+	template, err := req.Run.templateRequest()
 	if err != nil {
 		s.failFor(w, r, err)
 		return
@@ -182,7 +195,7 @@ func (s *Server) patchSchedule(w http.ResponseWriter, r *http.Request, c caller)
 		StartingDeadlineSeconds: req.StartingDeadlineSeconds,
 	}
 	if req.Run != nil {
-		template, err := req.Run.submitRequest()
+		template, err := req.Run.templateRequest()
 		if err != nil {
 			s.failFor(w, r, err)
 			return

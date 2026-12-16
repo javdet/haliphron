@@ -441,9 +441,9 @@ func TestAScheduleIsRefusedAtSaveTimeByTheSameRulesAsARun(t *testing.T) {
 	}{
 		{"an unknown role", func(b map[string]any) { b["run"].(map[string]any)["role"] = "nobody" }, "run.role"},
 		{"no prompt", func(b map[string]any) { b["run"].(map[string]any)["prompt"] = " " }, "run.prompt"},
-		{"a branch without a repository", func(b map[string]any) {
-			b["run"] = map[string]any{"prompt": "x", "target_branch": "fix"}
-		}, "run.target_branch"},
+		// Removed with the entrypoint's own pull requests: refused, not ignored.
+		{"a target branch", func(b map[string]any) { b["run"].(map[string]any)["target_branch"] = "fix" }, "run.target_branch"},
+		{"create_pr", func(b map[string]any) { b["run"].(map[string]any)["create_pr"] = true }, "run.create_pr"},
 		{"a timeout out of range", func(b map[string]any) { b["run"].(map[string]any)["timeout_seconds"] = 5 }, "run.timeout_seconds"},
 		{"a bad cron", func(b map[string]any) { b["cron"] = "every night" }, "cron"},
 		{"a timezone inside the cron", func(b map[string]any) { b["cron"] = "CRON_TZ=Europe/Berlin 0 3 * * *" }, "cron"},
@@ -482,7 +482,7 @@ func TestTheScheduleEndpointsSpeakSnakeCase(t *testing.T) {
 		"concurrency_policy": "Replace", "starting_deadline_seconds": 600,
 		"run": map[string]any{
 			"prompt": "review open PRs", "repo": "https://github.com/example/repo",
-			"base_branch": "main", "create_pr": false, "max_cost_usd": "5",
+			"base_branch": "main", "max_cost_usd": "5",
 		},
 	}, &created)
 	if status != http.StatusCreated {
@@ -495,7 +495,7 @@ func TestTheScheduleEndpointsSpeakSnakeCase(t *testing.T) {
 		}
 	}
 	tmpl := created["run"].(map[string]any)
-	if tmpl["base_branch"] != "main" || tmpl["max_cost_usd"] != "5" || tmpl["create_pr"] != false {
+	if tmpl["base_branch"] != "main" || tmpl["max_cost_usd"] != "5" {
 		t.Errorf("the template did not round-trip: %v", tmpl)
 	}
 	if created["enabled"] != true {

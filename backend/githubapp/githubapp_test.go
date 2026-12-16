@@ -144,7 +144,7 @@ func newTestApp(t *testing.T, allowWorkflows bool) (*App, *fakeGitHub) {
 
 func TestATokenIsMintedForTheNamedRepositoriesAndPermissionsOnly(t *testing.T) {
 	app, gh := newTestApp(t, false)
-	tok, err := app.Mint(context.Background(), "acme", []string{"api", "web"}, app.Permissions(true, true))
+	tok, err := app.Mint(context.Background(), "acme", []string{"api", "web"}, app.Permissions(true))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,17 +168,17 @@ func TestATokenIsMintedForTheNamedRepositoriesAndPermissionsOnly(t *testing.T) {
 
 func TestWorkflowsAreGrantedOnlyWhenTheAppIsConfiguredToAndTheRunWrites(t *testing.T) {
 	app, _ := newTestApp(t, true)
-	if app.Permissions(true, false)["workflows"] != "write" {
+	if app.Permissions(true)["workflows"] != "write" {
 		t.Error("a writing run of a workflows App was not given workflows")
 	}
-	if _, ok := app.Permissions(false, false)["workflows"]; ok {
+	if _, ok := app.Permissions(false)["workflows"]; ok {
 		t.Error("a read-only token was given workflows")
 	}
 	plain, _ := newTestApp(t, false)
-	if _, ok := plain.Permissions(true, true)["workflows"]; ok {
+	if _, ok := plain.Permissions(true)["workflows"]; ok {
 		t.Error("workflows granted without being configured")
 	}
-	if plain.Permissions(false, false)["contents"] != "read" {
+	if plain.Permissions(false)["contents"] != "read" {
 		t.Error("a read-only token can write contents")
 	}
 }
@@ -187,7 +187,7 @@ func TestAnInstallationIsLookedUpOncePerOwnerAndAgainWhenItIsGone(t *testing.T) 
 	app, gh := newTestApp(t, false)
 	ctx := context.Background()
 	for range 3 {
-		if _, err := app.Mint(ctx, "acme", []string{"api"}, app.Permissions(false, false)); err != nil {
+		if _, err := app.Mint(ctx, "acme", []string{"api"}, app.Permissions(false)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -201,7 +201,7 @@ func TestAnInstallationIsLookedUpOncePerOwnerAndAgainWhenItIsGone(t *testing.T) 
 	gh.installations["acme"] = 8
 	gh.mintStatus = http.StatusNotFound
 	gh.mu.Unlock()
-	_, err := app.Mint(ctx, "acme", []string{"api"}, app.Permissions(false, false))
+	_, err := app.Mint(ctx, "acme", []string{"api"}, app.Permissions(false))
 	if err == nil || gh.lookups != 2 {
 		t.Fatalf("err = %v lookups = %d", err, gh.lookups)
 	}
@@ -209,7 +209,7 @@ func TestAnInstallationIsLookedUpOncePerOwnerAndAgainWhenItIsGone(t *testing.T) 
 
 func TestAnOwnerWithoutTheAppIsAPermanentRefusal(t *testing.T) {
 	app, _ := newTestApp(t, false)
-	_, err := app.Mint(context.Background(), "stranger", []string{"x"}, app.Permissions(true, false))
+	_, err := app.Mint(context.Background(), "stranger", []string{"x"}, app.Permissions(true))
 	if !errors.Is(err, ErrNotInstalled) || !IsPermanent(err) {
 		t.Fatalf("err = %v, want a permanent ErrNotInstalled", err)
 	}
@@ -218,12 +218,12 @@ func TestAnOwnerWithoutTheAppIsAPermanentRefusal(t *testing.T) {
 func TestARefusedRepositoryIsPermanentAndAnOutageIsNot(t *testing.T) {
 	app, gh := newTestApp(t, false)
 	gh.mintStatus = http.StatusUnprocessableEntity
-	_, err := app.Mint(context.Background(), "acme", []string{"x"}, app.Permissions(true, false))
+	_, err := app.Mint(context.Background(), "acme", []string{"x"}, app.Permissions(true))
 	if !IsPermanent(err) {
 		t.Fatalf("422: %v, want permanent", err)
 	}
 	gh.mintStatus = http.StatusBadGateway
-	_, err = app.Mint(context.Background(), "acme", []string{"x"}, app.Permissions(true, false))
+	_, err = app.Mint(context.Background(), "acme", []string{"x"}, app.Permissions(true))
 	if err == nil || IsPermanent(err) {
 		t.Fatalf("502: %v, want a transient error", err)
 	}
@@ -231,7 +231,7 @@ func TestARefusedRepositoryIsPermanentAndAnOutageIsNot(t *testing.T) {
 
 func TestATokenIsMintedNeverWithoutARepositoryList(t *testing.T) {
 	app, gh := newTestApp(t, false)
-	if _, err := app.Mint(context.Background(), "acme", nil, app.Permissions(true, false)); err == nil {
+	if _, err := app.Mint(context.Background(), "acme", nil, app.Permissions(true)); err == nil {
 		t.Fatal("a mint without repositories was accepted")
 	}
 	if len(gh.mints) != 0 {

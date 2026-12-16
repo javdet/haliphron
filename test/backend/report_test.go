@@ -242,7 +242,7 @@ func TestARepeatedCompletionIsChargedOnce(t *testing.T) {
 		t.Fatalf("report succeeded: %+v", problem)
 	}
 
-	report := completionFor(lease.RunID, 1, "1.250000", "https://github.com/example/repo/pull/7")
+	report := completionFor(lease.RunID, 1, "1.250000")
 	first, problem := p.Complete(lease.RunID, lease.Epoch, 1, report)
 	fatalIfProblem(t, "first completion", problem)
 	if !first.Accepted || first.Duplicate {
@@ -262,9 +262,6 @@ func TestARepeatedCompletionIsChargedOnce(t *testing.T) {
 	}
 	if final.Status != clusterv1.StatusSucceeded {
 		t.Errorf("status = %s, want Succeeded", final.Status)
-	}
-	if final.PRURL != "https://github.com/example/repo/pull/7" {
-		t.Errorf("pr url = %q, want the one in the report", final.PRURL)
 	}
 	if final.ResultSummary == "" {
 		t.Error("the summary was not promoted, so the run list would hit storage per row")
@@ -290,7 +287,7 @@ func TestACompletionBeforeTheTerminalStatusIsResolvedWhenItArrives(t *testing.T)
 		t.Fatalf("report running: %+v", problem)
 	}
 
-	report := completionFor(lease.RunID, 1, "0.400000", "https://github.com/example/repo/pull/9")
+	report := completionFor(lease.RunID, 1, "0.400000")
 	if _, problem := p.Complete(lease.RunID, lease.Epoch, 1, report); problem != nil {
 		t.Fatalf("completion: %+v", problem)
 	}
@@ -308,8 +305,8 @@ func TestACompletionBeforeTheTerminalStatusIsResolvedWhenItArrives(t *testing.T)
 	}
 
 	final := h.Run(admitted.ID)
-	if final.CostUSD != "0.400000" || final.PRURL == "" {
-		t.Errorf("the report's contents were not promoted: cost=%s pr=%q", final.CostUSD, final.PRURL)
+	if final.CostUSD != "0.400000" || final.ResultSummary == "" {
+		t.Errorf("the report's contents were not promoted: cost=%s summary=%q", final.CostUSD, final.ResultSummary)
 	}
 }
 
@@ -328,7 +325,7 @@ func TestATerminalStatusWithoutACompletionRecoversItFromStorage(t *testing.T) {
 
 	// The pod uploaded completion.json and then the controller died between
 	// the webhook and forwarding it. Both copies exist for this reason.
-	report := completionFor(lease.RunID, 1, "2.500000", "https://github.com/example/repo/pull/11")
+	report := completionFor(lease.RunID, 1, "2.500000")
 	raw, err := json.Marshal(report)
 	if err != nil {
 		t.Fatalf("encode report: %v", err)
@@ -346,8 +343,8 @@ func TestATerminalStatusWithoutACompletionRecoversItFromStorage(t *testing.T) {
 	if final.CostUSD != "2.500000" {
 		t.Errorf("cost = %s, want the value lifted from storage", final.CostUSD)
 	}
-	if final.PRURL != "https://github.com/example/repo/pull/11" {
-		t.Errorf("pr url = %q, want the one lifted from storage", final.PRURL)
+	if final.ResultSummary != "added the endpoint" {
+		t.Errorf("summary = %q, want the one lifted from storage", final.ResultSummary)
 	}
 	if final.ReportedStatus() != clusterv1.StatusSucceeded {
 		t.Errorf("reported status = %s, want Succeeded once the contents are here",
@@ -385,7 +382,7 @@ func TestATerminalStatusWithNoResultAnywhereIsReportedAsSuch(t *testing.T) {
 	}
 
 	// The sweeper is the second chance: the pod may still be uploading.
-	report := completionFor(lease.RunID, 1, "0.750000", "")
+	report := completionFor(lease.RunID, 1, "0.750000")
 	raw, _ := json.Marshal(report)
 	if err := h.Artifacts.Put(context.Background(),
 		artifacts.Key(admitted.ID, runv1.StorageKeyCompletion), raw, "application/json"); err != nil {
@@ -415,7 +412,7 @@ func TestAnImpossibleSelfDeclaredDurationIsAudited(t *testing.T) {
 		t.Fatalf("terminal status: %+v", problem)
 	}
 
-	report := completionFor(lease.RunID, 1, "9.000000", "")
+	report := completionFor(lease.RunID, 1, "9.000000")
 	report.Usage.DurationMs = int64(4 * time.Hour / time.Millisecond)
 	if _, problem := p.Complete(lease.RunID, lease.Epoch, 1, report); problem != nil {
 		t.Fatalf("completion: %+v", problem)
@@ -447,7 +444,7 @@ func TestACompletionUnderAStaleEpochIsRefusedWithAbandon(t *testing.T) {
 	}
 
 	_, problem := p.Complete(lease.RunID, lease.Epoch, 1,
-		completionFor(lease.RunID, 1, "5.000000", "https://github.com/example/repo/pull/13"))
+		completionFor(lease.RunID, 1, "5.000000"))
 	if problem == nil {
 		t.Fatal("a completion under a stale epoch was accepted")
 	}

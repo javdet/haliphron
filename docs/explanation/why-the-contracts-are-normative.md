@@ -133,7 +133,7 @@ reads it. The fakes implement the refusals. The tests parse the prose.
 None of this is free, and on a smaller system it would be overkill. On one
 where the two sides of a contract are a control plane and a controller
 deployed on someone else's infrastructure, and where getting the failure path
-wrong means duplicate model spend and conflicting pull requests, it is the
+wrong means duplicate model spend and two agents working one task, it is the
 cheap option.
 
 ## Related

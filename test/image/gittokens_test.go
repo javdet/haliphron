@@ -37,7 +37,7 @@ func expiringTokens(t *testing.T, acmeIn time.Duration) string {
 func appTokenRun(t *testing.T, acmeIn time.Duration) *harness {
 	t.Helper()
 	h := newHarness(t, controlplane.RunRequest{
-		Prompt: "x", RepoURL: appURL, GitProvider: runv1.GitProviderGitHub, TargetBranch: branch,
+		Prompt: "x", RepoURL: appURL, GitProvider: runv1.GitProviderGitHub,
 		ExtraRepos: []runv1.ExtraRepoSpec{{URL: "https://github.com/other/tool", Provider: runv1.GitProviderGitHub, Path: "tool"}},
 		Secrets: map[string]string{
 			runv1.SecretKeyGitToken:  "ghs_leased_acme",
@@ -132,7 +132,7 @@ func TestATokenNearItsEndIsReplacedAndEachOwnerIsAnsweredFromItsOwn(t *testing.T
 			t.Errorf("a git token is in the agent's environment as %s", k)
 		}
 	}
-	if !helper {
+	if !helper || !envHasGitConfig(launchEnvList(env), "credential.helper") {
 		t.Error("the agent's git is not configured with the run's credential helper")
 	}
 	tools := filepath.Join(h.layout.RunPrivate, "bin")
@@ -168,11 +168,17 @@ func TestARefusedRefreshKeepsTheTokenInHand(t *testing.T) {
 	}
 }
 
-func TestAStoredTokenIsNeverRefreshedAndNeverReachesTheAgent(t *testing.T) {
+// A stored token reaches the agent too: the branch, the commit, the push and
+// the pull request are the agent's to make, and none of them can be made
+// without it. It reaches it the way a minted one does — the helper in git's
+// configuration and the gh/glab wrappers reading the file — never as a
+// variable, and it is never refreshed, because it does not expire.
+func TestAStoredTokenIsNeverRefreshedAndReachesTheAgentThroughTheHelper(t *testing.T) {
 	t.Parallel()
+	const stored = "ghp_stored_for_this_test"
 	h := newHarness(t, controlplane.RunRequest{
-		Prompt: "x", RepoURL: appURL, GitProvider: runv1.GitProviderGitHub, TargetBranch: branch,
-		Secrets: map[string]string{runv1.SecretKeyGitToken: "ghp_stored_for_this_test"},
+		Prompt: "x", RepoURL: appURL, GitProvider: runv1.GitProviderGitHub,
+		Secrets: map[string]string{runv1.SecretKeyGitToken: stored},
 	})
 	h.commander.handle = agentScript(h, "done", `{"ok":true}`)
 	run, code := h.executeRun()
@@ -182,13 +188,59 @@ func TestAStoredTokenIsNeverRefreshedAndNeverReachesTheAgent(t *testing.T) {
 	if n := h.cp.GitCredentialRequests(h.prepared.RunID); n != 0 {
 		t.Errorf("a token that does not expire was refreshed %d time(s)", n)
 	}
+
 	env := claudeLaunchEnv(t, h)
+	helper := false
 	for k, v := range env {
-		if v == "credential.helper" || strings.Contains(v, "ghp_stored") {
-			t.Errorf("the stored token's helper or value reached the agent as %s", k)
+		if strings.HasPrefix(k, "GIT_CONFIG_VALUE_") && v == filepath.Join(h.layout.RunPrivate, "git-credential-haliphron") {
+			helper = true
+		}
+		if strings.Contains(v, stored) {
+			t.Errorf("the stored token is in the agent's environment as %s", k)
 		}
 	}
-	if strings.Contains(env["PATH"], filepath.Join(h.layout.RunPrivate, "bin")) {
-		t.Error("the agent got the gh wrapper for a stored token")
+	if !helper || !envHasGitConfig(launchEnvList(env), "credential.helper") {
+		t.Error("the agent's git is not configured with the run's credential helper")
 	}
+	if got := askHelper(t, h, "github.com", "acme/app.git"); got != stored {
+		t.Errorf("the helper answers %q, want the stored token", got)
+	}
+	tools := filepath.Join(h.layout.RunPrivate, "bin")
+	if !strings.HasPrefix(env["PATH"], tools+string(os.PathListSeparator)) {
+		t.Errorf("the agent's PATH does not start with the gh wrapper: %s", env["PATH"])
+	}
+	for _, name := range []string{"gh", "glab"} {
+		wrapper, err := os.ReadFile(filepath.Join(tools, name))
+		if err != nil || strings.Contains(string(wrapper), stored) {
+			t.Errorf("the %s wrapper is %q (%v): it must read the token, not hold it", name, wrapper, err)
+		}
+	}
+	if containsAny(h.chunkBodies(), stored) {
+		t.Error("the stored token reached the log")
+	}
+}
+
+// envHasGitConfig reports whether an environment sets key through git's
+// GIT_CONFIG_KEY_n/GIT_CONFIG_VALUE_n pairs, to a value that is not empty.
+func envHasGitConfig(env []string, key string) bool {
+	vars := map[string]string{}
+	for _, kv := range env {
+		if k, v, ok := strings.Cut(kv, "="); ok {
+			vars[k] = v
+		}
+	}
+	for k, v := range vars {
+		if n, ok := strings.CutPrefix(k, "GIT_CONFIG_KEY_"); ok && v == key && vars["GIT_CONFIG_VALUE_"+n] != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func launchEnvList(env map[string]string) []string {
+	out := make([]string, 0, len(env))
+	for k, v := range env {
+		out = append(out, k+"="+v)
+	}
+	return out
 }

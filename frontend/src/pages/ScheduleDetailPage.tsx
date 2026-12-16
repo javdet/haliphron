@@ -116,14 +116,6 @@ export function ScheduleDetailPage() {
                     <dd className="mono small">{s.run.base_branch}</dd>
                   </>
                 )}
-                {s.run.target_branch && (
-                  <>
-                    <dt>Target</dt>
-                    <dd className="mono small">{s.run.target_branch}</dd>
-                  </>
-                )}
-                <dt>Pull request</dt>
-                <dd>{s.run.create_pr ? 'opened when it finishes' : <span className="faint">no</span>}</dd>
                 {s.run.max_cost_usd && (
                   <>
                     <dt>Max cost</dt>

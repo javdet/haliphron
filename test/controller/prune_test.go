@@ -70,7 +70,7 @@ func TestAPrunedSpecFieldIsRefusedRatherThanRun(t *testing.T) {
 
 // TestADefaultedFieldIsNotMistakenForAPrunedOne is the other half, and the one
 // a naive implementation gets wrong. The API server *adds* fields on write —
-// ttlSecondsAfterFinished, baseBranch, createPR — so a comparison that demanded
+// ttlSecondsAfterFinished, baseBranch — so a comparison that demanded
 // the stored spec equal the sent one would refuse every lease that omitted an
 // optional value.
 func TestADefaultedFieldIsNotMistakenForAPrunedOne(t *testing.T) {
@@ -78,7 +78,6 @@ func TestADefaultedFieldIsNotMistakenForAPrunedOne(t *testing.T) {
 
 	spec := sampleSpec()
 	spec.TTLSecondsAfterFinished = nil
-	spec.Repo.CreatePR = nil
 	spec.Repo.BaseBranch = ""
 	id := h.Backend.Enqueue(spec)
 

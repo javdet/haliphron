@@ -220,58 +220,36 @@ func hostsOf(m runv1.GitHostTokens) []string {
 	return out
 }
 
-func TestTheRunViewListsEveryRepositoryWithItsPullRequest(t *testing.T) {
+func TestTheRunViewListsEveryRepository(t *testing.T) {
 	h := newHarness(t)
 	reader := h.Token(store.ScopeRunsRead)
-	p := newProbe(t, h, "east")
 	admitted := h.Submit(withRepos("https://github.com/acme/app", "https://github.com/acme/lib",
 		"https://github.com/acme/docs"))
 
-	lease := p.leaseDeclaring(clusterv1.ControllerFeatures)[0]
-	if _, problem := p.Ack(lease.RunID, lease.Epoch); problem != nil {
-		t.Fatalf("ack: %+v", problem)
-	}
-	if _, problem := p.Phase(lease.RunID, lease.Epoch, 1, runv1.PhaseSucceeded); problem != nil {
-		t.Fatalf("terminal status: %+v", problem)
-	}
-	report := completionFor(lease.RunID, 1, "0.500000", "https://github.com/acme/app/pull/3")
-	report.ExtraRepos = []runv1.ExtraRepoResult{
-		{Path: "lib", RepoResult: runv1.RepoResult{Pushed: true, CommitSHA: "abc123",
-			PRURL: "https://github.com/acme/lib/pull/9", PRNumber: 9, PRAction: runv1.PRActionCreated}},
-		{Path: "docs", RepoResult: runv1.RepoResult{TargetBranch: lease.Spec.Repo.TargetBranch}},
-	}
-	if _, problem := p.Complete(lease.RunID, lease.Epoch, 1, report); problem != nil {
-		t.Fatalf("completion: %+v", problem)
-	}
-
 	var view struct {
-		PRURL string `json:"pr_url"`
 		Repos []struct {
-			URL      string `json:"url"`
-			Path     string `json:"path"`
-			Pushed   bool   `json:"pushed"`
-			PRURL    string `json:"pr_url"`
-			PRNumber *int32 `json:"pr_number"`
+			URL  string `json:"url"`
+			Path string `json:"path"`
 		} `json:"repos"`
+		// The removed result fields must not come back.
+		PRURL string `json:"pr_url"`
 	}
 	if status := h.call(t, reader, http.MethodGet, "/api/v1/runs/"+string(admitted.ID), nil, &view); status != http.StatusOK {
 		t.Fatalf("GET run = %d", status)
 	}
-	if view.PRURL != "https://github.com/acme/app/pull/3" {
-		t.Errorf("pr_url %q, want the working repository's, as it always was", view.PRURL)
+	if view.PRURL != "" {
+		t.Errorf("pr_url %q: the run view no longer reports a pull request", view.PRURL)
 	}
 	if len(view.Repos) != 3 {
 		t.Fatalf("repos has %d entries, want the working one and two extras: %+v", len(view.Repos), view.Repos)
 	}
-	if view.Repos[0].Path != runv1.MountWorkspace || view.Repos[0].PRURL != view.PRURL {
+	if view.Repos[0].Path != runv1.MountWorkspace || view.Repos[0].URL != "https://github.com/acme/app" {
 		t.Errorf("first entry %+v, want the working repository", view.Repos[0])
 	}
-	lib := view.Repos[1]
-	if lib.Path != "/repos/lib" || !lib.Pushed || lib.PRURL != "https://github.com/acme/lib/pull/9" ||
-		lib.PRNumber == nil || *lib.PRNumber != 9 {
+	if lib := view.Repos[1]; lib.Path != "/repos/lib" || lib.URL != "https://github.com/acme/lib" {
 		t.Errorf("lib: %+v", lib)
 	}
-	if docs := view.Repos[2]; docs.Path != "/repos/docs" || docs.Pushed || docs.PRURL != "" {
-		t.Errorf("docs, which had no changes: %+v", docs)
+	if docs := view.Repos[2]; docs.Path != "/repos/docs" {
+		t.Errorf("docs: %+v", docs)
 	}
 }

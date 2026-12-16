@@ -149,10 +149,10 @@ work, and replaying it spends the budget a second time and can produce
 conflicting commits. So an `agent` failure is surfaced to a human, who can
 retry it deliberately through the API if that is the right call.
 
-`git` retries despite also touching the outside world, because the git phases
-are written to converge: a deterministic branch name, `--force-with-lease`,
-and create-or-update on the pull request. A retried push arrives at the same
-place rather than a second one.
+`git` retries because it is a clone, and a clone touches nothing outside the
+pod: it comes before the agent, so nothing has been paid for or pushed yet.
+Everything the agent does with git afterwards is the agent's, and an agent
+failure is not retried automatically.
 
 ## One live attempt, enforced in the schema
 
@@ -174,8 +174,8 @@ wrote the row, including a path someone adds later without reading this page.
 ## What this does not solve
 
 Exactly-once execution, which is not available in this problem and is not
-claimed. The guarantee is at-least-once with converging side effects: a
-duplicated run converges on one pull request, but the model is paid for twice.
+claimed. The guarantee is at-least-once: a duplicated run is paid for twice, and
+two executions of an agent may each push or propose its own work.
 
 Everything above is an effort to make that rare. None of it makes it
 impossible.

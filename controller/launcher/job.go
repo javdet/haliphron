@@ -35,7 +35,7 @@ const (
 
 	// DefaultDeadlineSlackSeconds separates the agent's own budget from the
 	// Job's backstop. The entrypoint stops the agent at timeoutSeconds and then
-	// still has to upload the partial result, commit, push and report; if the
+	// still has to upload the partial result and report; if the
 	// Job's deadline fired at the same moment, a normal timeout would lose
 	// everything the run had already produced.
 	DefaultDeadlineSlackSeconds int64 = 600
@@ -257,9 +257,8 @@ func SessionSeconds(spec runv1.RenderedRunSpec) int64 {
 // variable names and vanish silently.
 //
 // Optional variables are set whenever the spec has an answer, including the
-// boolean ones. The image reads an absent boolean as false, so leaving
-// HALIPHRON_CREATE_PR unset is not "use the default" — it is "do not open a
-// pull request", on a run whose spec said to open one.
+// boolean ones: the image reads an absent boolean as false, so leaving one
+// unset is never "use the default".
 func (b Builder) env(cr *agentrunv1alpha1.AgentRun, attempt int32, completedPhases []runv1.RuntimePhase) []corev1.EnvVar {
 	spec := cr.Spec.RenderedRunSpec
 	vals := map[string]string{
@@ -295,8 +294,6 @@ func (b Builder) env(cr *agentrunv1alpha1.AgentRun, attempt int32, completedPhas
 		vals[runv1.EnvRepoURL] = spec.Repo.URL
 		vals[runv1.EnvGitProvider] = string(spec.Repo.Provider)
 		vals[runv1.EnvBaseBranch] = spec.Repo.BaseBranch
-		vals[runv1.EnvTargetBranch] = spec.Repo.TargetBranch
-		vals[runv1.EnvCreatePR] = strconv.FormatBool(spec.Repo.CreatePR == nil || *spec.Repo.CreatePR)
 		vals[runv1.EnvSubmodules] = strconv.FormatBool(spec.Repo.Submodules)
 		vals[runv1.EnvLFS] = strconv.FormatBool(spec.Repo.LFS)
 		if spec.Repo.CloneDepth > 0 {

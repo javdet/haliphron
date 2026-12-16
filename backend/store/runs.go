@@ -46,7 +46,6 @@ type NewRun struct {
 	RepoURL        string
 	RepoProvider   runv1.GitProvider
 	BaseBranch     string
-	TargetBranch   string
 	TimeoutSeconds int32
 	MaxCostUSD     runv1.MoneyUSD
 
@@ -243,18 +242,18 @@ func insertRun(ctx context.Context, tx *sql.Tx, r NewRun) error {
 	_, err := tx.ExecContext(ctx, `
 		INSERT INTO runs (id, parent_run_id, depth, created_by, created_via, priority,
 		                  spec, prompt, prompt_sha256, agent, model, role_name,
-		                  repo_url, repo_provider, base_branch, target_branch,
+		                  repo_url, repo_provider, base_branch,
 		                  timeout_seconds, max_cost_usd, cluster_id, schedule_id, alert_receiver_id,
 		                  model_credential, status, lineage, allowed_roles)
 		VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10, $11, $12,
-		        $13, $14, $15, $16, $17, $18::numeric, $19, $20, $22, $23, 'Queued',
+		        $13, $14, $15, $16, $17::numeric, $18, $19, $21, $22, 'Queued',
 		        coalesce((SELECT (p.lineage::text[] || p.id::text)::ulid[]
-		                  FROM runs p WHERE p.id = $21), '{}'),
-		        CASE WHEN $21 IS NULL THEN $24::text[]
-		             ELSE (SELECT p.allowed_roles FROM runs p WHERE p.id = $21) END)`,
+		                  FROM runs p WHERE p.id = $20), '{}'),
+		        CASE WHEN $20 IS NULL THEN $23::text[]
+		             ELSE (SELECT p.allowed_roles FROM runs p WHERE p.id = $20) END)`,
 		r.ID, nullString(string(r.ParentRunID)), r.Depth, r.CreatedBy, r.CreatedVia, r.Priority,
 		[]byte(r.Spec), r.Prompt, r.PromptSHA256, string(r.Agent), r.Model, nullString(r.Role),
-		nullString(r.RepoURL), string(provider), nullString(r.BaseBranch), nullString(r.TargetBranch),
+		nullString(r.RepoURL), string(provider), nullString(r.BaseBranch),
 		r.TimeoutSeconds, nullString(string(r.MaxCostUSD)), nullString(string(r.ClusterID)),
 		nullString(string(r.ScheduleID)), nullString(string(r.ParentRunID)),
 		nullString(string(r.AlertReceiverID)), nullString(r.ModelCredential),
@@ -287,7 +286,6 @@ type Run struct {
 	RepoURL        string
 	RepoProvider   runv1.GitProvider
 	BaseBranch     string
-	TargetBranch   string
 	TimeoutSeconds int32
 	MaxCostUSD     runv1.MoneyUSD
 	// ModelCredential is the model key the run was admitted with.
@@ -317,15 +315,6 @@ type Run struct {
 	// — so a row read years later says which store wrote it rather than leaving
 	// the reader to assume today's mode.
 	ResultRef string
-	PRURL     string
-	PRNumber  *int32
-	PRAction  runv1.PRAction
-	CommitSHA string
-	Pushed    bool
-	// ExtraRepoResults is what happened to each of the spec's extraRepos,
-	// merged across attempts by promoteAttempt. Empty for a run without them
-	// and for one whose report has not arrived.
-	ExtraRepoResults []runv1.ExtraRepoResult
 
 	CostUSD          runv1.MoneyUSD
 	InputTokens      int64
@@ -360,13 +349,12 @@ func (r Run) ReportedStatus() string {
 const runColumns = `
 	SELECT id, parent_run_id, depth, created_by, created_via, priority, schedule_id,
 	       alert_receiver_id, spec, prompt_sha256, agent, model, role_name,
-	       repo_url, repo_provider, base_branch, target_branch,
+	       repo_url, repo_provider, base_branch,
 	       timeout_seconds, max_cost_usd, model_credential, allowed_roles,
 	       cluster_id, lease_epoch, attempt, ack_deadline, lease_deadline,
 	       status, status_reason, status_message, failure_class, exit_code, observed_phase,
 	       cancel_requested_at, cancel_reason,
-	       result_summary, result_ref, pr_url, pr_number, pr_action, commit_sha, pushed,
-	       extra_repo_results,
+	       result_summary, result_ref,
 	       cost_usd, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, num_turns,
 	       completion_received_at, created_at, queued_at, started_at, finished_at, updated_at,
 	       spec -> 'session', session_user_seq, session_answered_seq, session_turn, session_state,
@@ -887,7 +875,6 @@ func scanRun(row rowScanner) (Run, error) {
 		role       sql.NullString
 		repoURL    sql.NullString
 		baseBranch sql.NullString
-		target     sql.NullString
 		maxCost    sql.NullString
 		modelCred  sql.NullString
 		cluster    sql.NullString
@@ -901,12 +888,6 @@ func scanRun(row rowScanner) (Run, error) {
 		cancelWhy  sql.NullString
 		summary    sql.NullString
 		resultRef  sql.NullString
-		prURL      sql.NullString
-		prNumber   sql.NullInt32
-		prAction   sql.NullString
-		commit     sql.NullString
-		pushed     sql.NullBool
-		extras     []byte
 		completed  sql.NullTime
 		startedAt  sql.NullTime
 		finishedAt sql.NullTime
@@ -914,13 +895,12 @@ func scanRun(row rowScanner) (Run, error) {
 	)
 	err := row.Scan(&r.ID, &parent, &r.Depth, &r.CreatedBy, &r.CreatedVia, &r.Priority, &schedule,
 		&alertRecv, &r.Spec, &r.PromptSHA256, &r.Agent, &r.Model, &role,
-		&repoURL, &r.RepoProvider, &baseBranch, &target,
+		&repoURL, &r.RepoProvider, &baseBranch,
 		&r.TimeoutSeconds, &maxCost, &modelCred, pgArray(&r.AllowedRoles),
 		&cluster, &r.Epoch, &r.Attempt, &ackAt, &leaseAt,
 		&r.Status, &reason, &message, &r.FailureClass, &exitCode, &phase,
 		&cancelAt, &cancelWhy,
-		&summary, &resultRef, &prURL, &prNumber, &prAction, &commit, &pushed,
-		&extras,
+		&summary, &resultRef,
 		&r.CostUSD, &r.InputTokens, &r.OutputTokens, &r.CacheReadTokens, &r.CacheWriteTokens, &r.NumTurns,
 		&completed, &r.CreatedAt, &r.QueuedAt, &startedAt, &finishedAt, &r.UpdatedAt,
 		&sess.spec, &sess.userSeq, &sess.answeredSeq, &sess.turn, &sess.state,
@@ -941,7 +921,6 @@ func scanRun(row rowScanner) (Run, error) {
 	r.Role = role.String
 	r.RepoURL = repoURL.String
 	r.BaseBranch = baseBranch.String
-	r.TargetBranch = target.String
 	r.MaxCostUSD = runv1.MoneyUSD(maxCost.String)
 	r.ModelCredential = modelCred.String
 	r.ClusterID = runv1.ULID(cluster.String)
@@ -955,16 +934,6 @@ func scanRun(row rowScanner) (Run, error) {
 	r.CancelReason = cancelWhy.String
 	r.ResultSummary = summary.String
 	r.ResultRef = resultRef.String
-	r.PRURL = prURL.String
-	r.PRNumber = int32Ptr(prNumber)
-	r.PRAction = runv1.PRAction(prAction.String)
-	r.CommitSHA = commit.String
-	r.Pushed = pushed.Bool
-	if len(extras) > 0 {
-		if err := json.Unmarshal(extras, &r.ExtraRepoResults); err != nil {
-			return Run{}, fmt.Errorf("store: decode extra_repo_results of %s: %w", r.ID, err)
-		}
-	}
 	r.CompletionReceivedAt = timePtr(completed)
 	r.StartedAt = timePtr(startedAt)
 	r.FinishedAt = timePtr(finishedAt)

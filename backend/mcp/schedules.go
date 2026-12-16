@@ -36,7 +36,7 @@ import (
 
 const scheduleTemplateHint = `run is the template every fire submits: the fields of run_agent except ` +
 	`async, wait_seconds and idempotency_key — prompt (required), agent, model, role, repo, base_branch, ` +
-	`target_branch, create_pr, repos, timeout_seconds, max_cost_usd, max_turns, priority. It is checked by ` +
+	`repos, timeout_seconds, max_cost_usd, max_turns, priority. It is checked by ` +
 	`the rules a run is admitted by when the schedule is saved, so a role that does not exist is refused now.`
 
 // scheduleToolDefinitions are offered to an operator's token, never to a run's.

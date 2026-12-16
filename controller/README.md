@@ -67,9 +67,9 @@ names and bytes are customer data: never logged, never in a rejection message,
 never a metric label — an input is named by its position.
 
 **The lease body is never logged.** It is the one message in the system carrying
-secret material in the clear: a git token (in phase 1 the operator's stored one,
-not narrowed to the run), a model key and bearer capabilities on a bucket
-prefix. There is no debug mode that would print it, and
+secret material in the clear: a git token (minted for the run by a GitHub App,
+or the operator's stored one, not narrowed to the run), a model key and bearer
+capabilities on a bucket prefix. There is no debug mode that would print it, and
 [a test](clusterapi/client_test.go) says so.
 
 ## Configuration

@@ -13,7 +13,7 @@ did not choose. Nothing here assumes otherwise.
 
 | Path | What |
 |---|---|
-| `entrypoint/` | the twenty-one phases, as a package |
+| `entrypoint/` | the eighteen phases, as a package |
 | `cmd/haliphron-entrypoint/` | the binary the image runs |
 | `Dockerfile` | Debian slim, Node, the three agent CLIs, non-root, read-only root |
 
@@ -23,33 +23,39 @@ hierarchy: `phases.go` is init, validate, fetch, checkpoint and role;
 `agent.go` and `runtimes.go` are auth, the MCP phases, run, parse and the three
 CLIs, `plugins.go` is the plugins phase, `opencode.go` and `opencode_plugins.go` are
 opencode's configuration and the import of marketplace plugins into it,
-`persist.go` is output, persist and finalize, `git.go` is the five git phases
-(`clone`, `clone-extra`, `commit`, `push`, `pr`), `report.go` is the completion
-webhook.
+`persist.go` is output, persist and finalize, `git.go` is the two clone phases
+(`clone`, `clone-extra`), `gitcreds.go` is the git credential the entrypoint
+and the agent share, `report.go` is the completion webhook.
+
+The entrypoint clones and does nothing else with git. A branch, a commit, a
+push and a pull request are the agent's to make, with the run's git credential
+— a token minted for the run or the operator's stored one — through the
+credential helper and the `gh`/`glab` wrappers in `/haliphron/run/bin`.
 `runner.go` is the spine and the only place that decides what happens after
 something fails.
 
 ## The three rules
 
 **A failure is classified by whoever has the cause, not the effect.** The
-controller sees `exit 20`; this process saw "the forge answered 403 to a push
-into a protected branch". Every error carries an exit code, a reason and a
+controller sees `exit 20`; this process saw "the forge answered 403 to the
+clone". Every error carries an exit code, a reason and a
 message, and [failure.go](entrypoint/failure.go) is where they travel together.
 The distinction is not academic: a 403 classed as retryable spends three pod
 runs discovering the same answer.
 
 **What has been paid for is made durable before anything allowed to fail.**
-`persist` runs immediately after the result exists and before the git phases, so
-a retry never pays for the model twice. This is the single most load-bearing
-ordering decision in the contract, and
-[TestAFailedPushLeavesTheResultAlreadyInStorage](../test/image/contract_test.go) is
-what keeps it true.
+`persist` runs immediately after the result exists and before anything else that
+can fail, so a retry never pays for the model twice. This is the single most
+load-bearing ordering decision in the contract, and
+[TestAFailureAfterTheAgentLeavesTheResultAlreadyInStorage](../test/image/contract_test.go)
+is what keeps it true.
 
 **Nothing secret leaves.** Every byte uploaded goes through the redactor, and
 the agent's child process gets an environment that was built rather than
 inherited. Of what is secret it carries the model key, the MCP headers and the
-role's `agent-env.json` variables, and nothing else: not the git token, not the
-callback token, not a presigned link. For claude-code it also carries the
+role's `agent-env.json` variables, and nothing else: not the callback token, not
+a presigned link, and the git token only through the credential helper and the
+`gh`/`glab` wrappers, never as a variable. For claude-code it also carries the
 container's `CLAUDE_CODE_*` settings.
 
 ## Running the tests

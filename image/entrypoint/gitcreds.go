@@ -90,6 +90,10 @@ func (g *gitCredentials) refreshable() []*gitCredential {
 	return out
 }
 
+// expiring reports whether any of the scopes is a token that expires: one
+// minted for this run rather than one an operator stored.
+func (g *gitCredentials) expiring() bool { return len(g.refreshable()) > 0 }
+
 // current is the token in hand.
 func (c *gitCredential) current() string {
 	c.mu.Lock()
@@ -169,8 +173,8 @@ func (r *Run) refreshGitCredential(ctx context.Context, c *gitCredential) error 
 }
 
 // freshToken is the token for a repository the entrypoint is about to use,
-// refreshed first when it is due: a push after an hour-long agent turn must
-// not go out with a token that expired during it.
+// refreshed first when it is due: a clone in a session's later turn must not
+// go out with a token that expired during the one before.
 func (r *Run) freshToken(ctx context.Context, repoURL string) (string, bool) {
 	c := r.gitCreds.lookup(repoURL)
 	if c == nil {
@@ -275,15 +279,29 @@ func (c *Callback) GitCredential(ctx context.Context, scope string) (runv1.GitCr
 
 // agentGitAccess reports whether the agent is handed the run's git
 // credential: the helper in its git configuration and wrappers for gh and
-// glab. Only for tokens minted for this run, which open its repositories only
-// and expire within the hour; a token an operator stored is as wide as the
-// account that made it and stays the entrypoint's alone.
+// glab. Every run with a repository and a token for it is: a branch, a commit,
+// a push and a pull request are the agent's to make, and none of them can be
+// made without it.
+//
+// Which token that is, is the operator's choice, made where the token is
+// configured: one minted for this run, which opens its repositories only and
+// expires within the hour, or a token the operator stored, which is as wide as
+// the account that made it and never expires. The agent executes what the
+// model decides, in a repository that may carry a prompt injection, so a
+// stored token is one the agent can be talked into leaking.
+//
+// Decided from the mounted secrets rather than from the helper's scopes: the
+// agent's environment, which carries the helper's configuration, is built
+// before the helper is written.
 func (r *Run) agentGitAccess() bool {
 	if !r.cfg.HasRepo() {
 		return false
 	}
+	if r.secrets.GitToken != "" {
+		return true
+	}
 	for _, entry := range r.secrets.GitTokens {
-		if entry.Refreshable() {
+		if entry.Token != "" {
 			return true
 		}
 	}

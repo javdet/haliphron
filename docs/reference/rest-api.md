@@ -153,9 +153,7 @@ Request fields:
 | `model` | string | no | the role's, then installation default | |
 | `role` | string | no | none | a configured role name; an unknown one is `422`, `field: "role"` |
 | `repo` | string | no | none | clone URL, at most 2048 characters, without credentials; omitted means a run with no repository |
-| `base_branch` | string | no | `main` | must match the `target_branch` pattern |
-| `target_branch` | string | no | generated | must match `^[A-Za-z0-9][A-Za-z0-9._/-]{0,254}$`; refused without a repository |
-| `create_pr` | boolean | no | `true` | |
+| `base_branch` | string | no | `main` | must match `^[A-Za-z0-9][A-Za-z0-9._/-]{0,254}$`; the branch the clone checks out |
 | `repos` | array | no | none | several repositories instead of `repo` and `base_branch`; see below |
 | `timeout_seconds` | integer | no | installation default | 60 to 86400 |
 | `max_cost_usd` | string | no | none | decimal, `^[0-9]{1,12}(\.[0-9]{1,6})?$` |
@@ -168,12 +166,22 @@ Request fields:
 Returns a [run object](#the-run-object). A refused field is `422
 invalid_request` naming it.
 
+There is no `target_branch` and no `create_pr`. The run clones the repository on
+its base branch and pushes nothing itself: the agent creates and names a branch,
+commits, pushes and opens a pull request when its task calls for one, with the
+run's git credential (see [provide run
+credentials](../how-to/provide-run-credentials.md#the-agent-holds-the-git-token)).
+A request that still sends either field is refused with `422 invalid_request`
+naming it, rather than ignored: a caller sending `create_pr` expects a pull
+request nobody will open. A schedule's or an alert receiver's `run` template is
+refused the same way.
+
 **Several repositories.** `repos` lists the repositories of a run that works in
 more than one. `repos[0]` is the working repository — the one `repo` names, cloned
 to `/workspace` — and the rest are cloned beside it under `/repos/<name>` before
-the agent starts. `target_branch` and `create_pr` apply to all of them: every
-repository the agent changes is pushed to the run's branch and gets its own pull
-request. `repos` cannot be combined with `repo` or `base_branch`.
+the agent starts, each on its base branch. What the agent does in each — a
+branch, a push, a pull request — is its own decision, as in the working
+repository. `repos` cannot be combined with `repo` or `base_branch`.
 
 | Entry field | Type | Required | Default | Notes |
 |---|---|---|---|---|
@@ -450,7 +458,7 @@ when it is set.
 | `model` | string | |
 | `role` | string | omitted when none |
 | `model_credential` | string | the name of the model key the run was accepted with; omitted when none. Never the key itself |
-| `repo`, `base_branch`, `target_branch` | string | omitted when none |
+| `repo`, `base_branch` | string | omitted when none |
 | `cluster_id` | ULID | omitted until leased |
 | `epoch` | integer | ownership generation |
 | `attempt` | integer | retry within the epoch |
@@ -459,8 +467,7 @@ when it is set.
 | `status_reason`, `status_message` | string | |
 | `exit_code` | integer | omitted until the pod reports one |
 | `result_summary` | string | |
-| `pr_url`, `pr_number`, `commit_sha` | string, integer, string | the working repository's |
-| `repos` | array | only for a run with more than one repository: the working one first, then the others, each `{url, path, base_branch, target_branch, pushed, commit_sha, pr_url, pr_number, pr_action}`. `path` is `/workspace` or `/repos/<name>` |
+| `repos` | array | only for a run with more than one repository: the working one first, then the others, each `{url, path, base_branch}`. `path` is `/workspace` or `/repos/<name>` |
 | `cost_usd` | string | decimal |
 | `input_tokens`, `output_tokens`, `num_turns` | integer | |
 | `session` | object | a run with a [session](#sessions) only: `state` (`starting`, `working`, `awaiting` the person, `closing` or `ended`), `turn`, `unanswered_messages`, `idle_timeout_seconds`, `max_lifetime_seconds`, `max_turns`, `end_reason`, `close_requested_at` |

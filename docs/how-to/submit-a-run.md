@@ -1,7 +1,8 @@
 # How to submit a run and collect its result
 
 The primary act. A run takes a prompt, optionally a repository, and produces a
-result — and, when it touched a repository, a pull request.
+result. When the task calls for a branch or a pull request, the agent makes it
+itself; say in the prompt what you want.
 
 You need a token carrying `runs:write`.
 
@@ -12,7 +13,7 @@ curl -sX POST https://haliphron.example.com/api/v1/runs \
   -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' \
   -d '{
-    "prompt": "The retry in internal/queue/worker.go drops the last item when the buffer is full. Fix it and add a regression test.",
+    "prompt": "The retry in internal/queue/worker.go drops the last item when the buffer is full. Fix it, add a regression test, and open a pull request against main.",
     "repo": "https://github.com/acme/widgets.git",
     "base_branch": "main"
   }'
@@ -20,6 +21,12 @@ curl -sX POST https://haliphron.example.com/api/v1/runs \
 
 You get `202` and a run object immediately. `run_id` is what everything else
 hangs off.
+
+The repository is cloned on `base_branch` and handed to the agent with the
+run's git token. Haliphron creates no branch and pushes nothing: the agent
+branches, commits, pushes and opens the pull request, and names them, when the
+task asks for it. There is no `target_branch` or `create_pr`; a request that
+sends either is refused.
 
 Everything except `prompt` is optional. Unstated fields come from the role, or
 from the installation defaults. See the [REST API
@@ -42,7 +49,7 @@ or under any other role, is refused with `403`.
 
 ## Submit without a repository
 
-Omit `repo`. The run skips the git phases and produces a result rather than a
+Omit `repo`. The run skips the clone and produces a result rather than a
 branch. It carries no git token, unless its role installs plugins from a
 marketplace; then it gets a token for that marketplace's host only.
 
@@ -56,8 +63,7 @@ curl -sX POST https://haliphron.example.com/api/v1/runs \
 
 Send `repos`, a list of `{url, base_branch, name, depth}`, instead of `repo`
 and `base_branch`. The first is the working repository; the others are cloned
-beside it under `/repos/<name>`, and every one the agent changes gets its own
-pull request. See [how to run an agent across several
+beside it under `/repos/<name>`, each on its base branch. See [how to run an agent across several
 repositories](run-across-several-repositories.md).
 
 ## Bound what it may spend
@@ -120,8 +126,8 @@ report never arrived.
 solved; read the result before you act on it. See [what "Succeeded"
 means](../explanation/what-succeeded-means.md).
 
-When the run touched a repository, `pr_url`, `pr_number` and `commit_sha` are
-populated.
+A pull request the agent opened is in its result, in its own words; the run
+object carries no pull request field.
 
 ## Fetch the result
 

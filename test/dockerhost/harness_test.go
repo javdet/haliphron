@@ -318,8 +318,7 @@ func (h *harness) postPhase(id runv1.ULID, epoch int64, attempt int32, phase run
 func (h *harness) postCompletion(id runv1.ULID, epoch int64, attempt int32, status runv1.CompletionStatus, code int32) {
 	h.t.Helper()
 	raw, _ := json.Marshal(runv1.CompletionReport{RunID: id, Attempt: attempt, Status: status, ExitCode: code,
-		Agent: "claude-code", CompletedPhases: []runv1.RuntimePhase{runv1.RuntimePhaseRun, runv1.RuntimePhasePersist},
-		Repo: &runv1.RepoResult{PRURL: "https://git.example.com/a/b/-/merge_requests/1"}})
+		Agent: "claude-code", CompletedPhases: []runv1.RuntimePhase{runv1.RuntimePhaseRun, runv1.RuntimePhasePersist}})
 	if got := h.post(runv1.CallbackPathCompletion, h.token(id, epoch, attempt), raw, nil); got != http.StatusAccepted {
 		h.t.Fatalf("completion answered %d", got)
 	}

@@ -28,7 +28,7 @@ const runs = [
   {
     run_id: '01JD8QK3R4ZP7WN2XA5T6M9BCD', status: 'Running', agent: 'claude-code',
     model: 'claude-opus-5', role: 'coder', repo: 'https://github.com/acme/checkout',
-    base_branch: 'main', target_branch: 'agent/refund-flow',
+    base_branch: 'main',
     cluster_id: '01JD7A0000CLUSTEREUWEST1', epoch: 3, attempt: 1,
     observed_phase: 'Running', cost_usd: '1.8420', input_tokens: 184203,
     output_tokens: 20114, num_turns: 14, depth: 0,
@@ -39,8 +39,7 @@ const runs = [
     model: 'claude-sonnet-5', role: 'code-reviewer', repo: 'https://github.com/acme/checkout',
     cluster_id: '01JD7A0000CLUSTEREUWEST1', epoch: 2, attempt: 1, observed_phase: 'Succeeded',
     result_summary: 'Reviewed 14 files; three findings, one blocking.',
-    pr_url: 'https://github.com/acme/checkout/pull/4821', pr_number: 4821,
-    commit_sha: '9f2c1ab4de77', cost_usd: '0.6130', input_tokens: 61004,
+    cost_usd: '0.6130', input_tokens: 61004,
     output_tokens: 8210, num_turns: 6, depth: 1,
     parent_run_id: '01JD8QK3R4ZP7WN2XA5T6M9BCD',
     created_by: 'run:01JD8QK3R4ZP7WN2XA5T6M9BCD', created_via: 'agent',
@@ -68,19 +67,16 @@ const runs = [
     // Several repositories: the working one first, the rest cloned beside it.
     run_id: '01JD8PM5RR1SS2TT3UU4VV5WWX', status: 'Succeeded', agent: 'claude-code',
     model: 'claude-opus-5', role: 'coder', repo: 'https://github.com/acme/checkout',
-    base_branch: 'main', target_branch: 'agent/bump-sdk',
+    base_branch: 'main',
     cluster_id: '01JD7A0000CLUSTEREUWEST1', epoch: 1, attempt: 1, observed_phase: 'Succeeded',
-    exit_code: 0, result_summary: 'Bumped the payments SDK in checkout and the shared client; docs untouched.',
-    pr_url: 'https://github.com/acme/checkout/pull/4830', pr_number: 4830, commit_sha: '3be81f09c2d4a7e1',
+    exit_code: 0,
+    result_summary: 'Bumped the payments SDK in checkout and the shared client; docs untouched. ' +
+      'Opened https://github.com/acme/checkout/pull/4830 and https://github.com/acme/payments-client/pull/112.',
     cost_usd: '2.1150', input_tokens: 201877, output_tokens: 23001, num_turns: 19, depth: 0,
     repos: [
-      { url: 'https://github.com/acme/checkout', path: '/workspace', base_branch: 'main',
-        target_branch: 'agent/bump-sdk', pushed: true, commit_sha: '3be81f09c2d4a7e1',
-        pr_url: 'https://github.com/acme/checkout/pull/4830', pr_number: 4830, pr_action: 'created' },
-      { url: 'https://github.com/acme/payments-client', path: '/repos/payments-client', base_branch: 'develop',
-        target_branch: 'agent/bump-sdk', pushed: true, commit_sha: 'c0ffee12ab34cd56', pr_action: 'none' },
-      { url: 'https://github.com/acme/docs.git', path: '/repos/docs',
-        target_branch: 'agent/bump-sdk', pushed: false },
+      { url: 'https://github.com/acme/checkout', path: '/workspace', base_branch: 'main' },
+      { url: 'https://github.com/acme/payments-client', path: '/repos/payments-client', base_branch: 'develop' },
+      { url: 'https://github.com/acme/docs.git', path: '/repos/docs' },
     ],
     created_by: 'maria', created_via: 'ui', created_at: iso(2 * 3600000),
     started_at: iso(2 * 3600000 - 40000), finished_at: iso(1.7 * 3600000),
@@ -256,6 +252,12 @@ let runLimits = { max_repos_per_run: 10, default_max_repos_per_run: 10, max_repo
 // The rules runFields applies to a run template's repositories, and the shape a
 // stored template comes back in: repos only when there are several.
 function checkRepos(run) {
+  // Removed from the API and refused, as runFields refuses them: the agent
+  // names its own branch and opens its own pull request.
+  if (run && 'target_branch' in run) return invalid('target_branch', 'removed: the agent creates and names its own branches')
+  if (run && 'create_pr' in run) {
+    return invalid('create_pr', 'removed: the agent opens a pull request itself when its task calls for one')
+  }
   if (!run?.repos) return null
   if (run.repo || run.base_branch) return invalid('run.repos', 'repos is exclusive with repo and base_branch')
   if (run.repos.length > runLimits.max_repos_per_run) {
@@ -333,7 +335,7 @@ const schedules = [
     cron: '0 3 * * *', timezone: 'Europe/Berlin', enabled: true, concurrency_policy: 'Forbid',
     starting_deadline_seconds: 3600,
     run: { prompt: 'Update outdated dependencies, run the tests, and open a pull request.',
-      agent: 'claude-code', role: 'coder', create_pr: true, max_cost_usd: '5',
+      agent: 'claude-code', role: 'coder', max_cost_usd: '5',
       repos: [
         { url: 'https://github.com/acme/checkout', base_branch: 'main' },
         { url: 'https://github.com/acme/payments-client', base_branch: 'develop', depth: 0 },
@@ -553,7 +555,7 @@ const routes = [
     text: `# ${m[1]}\n\nRefund flow reworked: the partial-refund path now settles against the\noriginal capture instead of opening a second one.\n\n- src/checkout/refund.go — settle against the capture\n- src/checkout/refund_test.go — two cases for the partial path\n\nTests: ok (2.104s)\n`,
   })],
   ['POST', /^\/api\/v1\/runs\/([^/]+)\/(cancel|retry)$/, (m, _u, { runs }) => runs.find((r) => r.run_id === m[1]) ?? 404],
-  ['POST', /^\/api\/v1\/runs$/, (_m, _u, { runs }) => runs[0]],
+  ['POST', /^\/api\/v1\/runs$/, (_m, _u, { runs }, payload) => checkRepos(payload) ?? runs[0]],
   ['GET', /^\/api\/v1\/roles$/, (_m, _u, { roles }) => ({ roles })],
   // Advisory, like the real one: a source it cannot read is a 200 with a problem.
   ['POST', /^\/api\/v1\/plugin-marketplaces\/inspect$/, (_m, _url, _fx, payload) => {

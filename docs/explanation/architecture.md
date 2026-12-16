@@ -12,7 +12,8 @@ epoch, the spool, the two deadlines — exists at all.
 
 This page is the map. It describes the shape of the system as it is built
 today, which is [phase 1 of five](#what-is-not-here-yet): the vertical slice
-that takes one agent run from a request to an open pull request.
+that takes one agent run from a request to a result — and, when the agent
+opens one, a pull request.
 
 ## The context
 
@@ -28,7 +29,7 @@ C4Context
   System(haliphron, "Haliphron", "Runs coding agents as one-shot Kubernetes Jobs and reports what they did")
 
   System_Ext(clusters, "Target Kubernetes clusters", "Where agent pods actually execute")
-  System_Ext(forge, "Git forge", "GitHub or GitLab: the repository and the pull request")
+  System_Ext(forge, "Git forge", "GitHub, GitLab or another: the repository and the agent's pull request")
   System_Ext(llm, "Model provider", "OpenRouter, Anthropic or a compatible endpoint")
   System_Ext(mcpext, "External MCP servers", "Extra tools an agent may be given")
   System_Ext(chat, "Chat platforms", "Mattermost, Slack, Telegram")
@@ -41,7 +42,7 @@ C4Context
   BiRel(haliphron, chat, "Reads requests from and answers in", "WebSocket, webhooks, Bot API")
   Rel(alertmanager, haliphron, "Delivers alerts to", "Webhook over HTTPS")
   Rel_Back(haliphron, clusters, "Fetch work from and report back to", "HTTPS")
-  Rel(clusters, forge, "Clone from and open pull requests on", "HTTPS")
+  Rel(clusters, forge, "Clone from; the agent pushes and opens pull requests", "HTTPS")
   Rel(clusters, llm, "Send prompts to", "HTTPS")
   Rel(clusters, mcpext, "Call tools on", "HTTP or stdio")
 ```
@@ -67,7 +68,7 @@ where the design's priorities show.
 | External system | When it fails | What Haliphron does |
 |---|---|---|
 | Model provider | the agent cannot work | `failureClass=agent`; no automatic retry |
-| Git forge | no clone, or no pull request | `git` (exit 20), retried by the controller; on a failed push **the result is already saved** |
+| Git forge | no clone | `git` (exit 20), retried by the controller; a push or pull request the agent cannot make is the agent's, reported in its result |
 | Target cluster | stops fetching work | the cluster goes `Unreachable` and placement stops choosing it; a lease it took and never acknowledged is reassigned |
 | Object storage | no result | `CompletedWithoutResult` |
 | The control plane | unavailable | work already taken is driven to completion; reports queue and are sent later |
@@ -95,7 +96,7 @@ C4Container
 
   Container_Boundary(target, "Each target cluster") {
     Container(controller, "Controller", "Go, controller-runtime", "Leases work, materialises it, drives it to completion, reports back")
-    Container(agent, "Agent pod", "Debian, Node, agent CLIs", "One run: clones, calls the model, pushes, opens a pull request")
+    Container(agent, "Agent pod", "Debian, Node, agent CLIs", "One run: clones, calls the model; the agent pushes and proposes its work itself")
   }
 
   System_Ext(forge, "Git forge", "GitHub or GitLab")

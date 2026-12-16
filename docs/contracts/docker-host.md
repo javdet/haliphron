@@ -381,7 +381,7 @@ cancellation that races a deliberate exit (code ≤ 128) loses to it.
 - **Presigned bundle refresh** before an attempt, object-store mode only: CRD
   contract §8, unchanged.
 - **Cancel:** the stop sequence with the command's grace. The entrypoint's
-  SIGTERM path persists, pushes if it can and reports `cancelled`.
+  SIGTERM path persists and reports `cancelled`.
 - **Abandon:** every container and volume with the run's label is removed, then
   its directory, then the row; queued observations, completions and the spool
   are dropped; nothing more is reported.

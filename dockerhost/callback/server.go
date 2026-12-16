@@ -190,9 +190,6 @@ func recordReport(r *state.Run, report runv1.CompletionReport) {
 		Relayed: r.ArtifactMode() != runv1.ArtifactModeObjectStore,
 	}
 	r.Status.CompletedPhases = UnionPhases(r.Status.CompletedPhases, report.CompletedPhases)
-	if report.Repo != nil && report.Repo.PRURL != "" {
-		r.Status.PRURL = report.Repo.PRURL
-	}
 	if report.Usage != nil {
 		r.Status.Usage = report.Usage
 	}

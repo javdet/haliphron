@@ -181,7 +181,7 @@ func equalStatus(a, b *agentrunv1alpha1.AgentRunStatus) bool {
 	if a.Phase != b.Phase || a.Reason != b.Reason || a.Message != b.Message ||
 		a.Attempt != b.Attempt || a.ObservedGeneration != b.ObservedGeneration ||
 		a.JobName != b.JobName || a.PodName != b.PodName || a.NodeName != b.NodeName ||
-		a.FailureClass != b.FailureClass || a.PRURL != b.PRURL {
+		a.FailureClass != b.FailureClass {
 		return false
 	}
 	if !equalTime(a.StartedAt, b.StartedAt) || !equalTime(a.FinishedAt, b.FinishedAt) {

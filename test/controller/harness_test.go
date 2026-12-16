@@ -780,7 +780,6 @@ func (h *harness) deletePod(pod *corev1.Pod) {
 // sampleSpec is a run with a repository, because the interesting half of the
 // runtime contract only exists when there is one.
 func sampleSpec() runv1.RenderedRunSpec {
-	createPR := true
 	return runv1.RenderedRunSpec{
 		Agent: runv1.AgentClaudeCode,
 		// PromptSHA256 is deliberately left unset: FakeBackend fills it from
@@ -790,11 +789,9 @@ func sampleSpec() runv1.RenderedRunSpec {
 		Model: "anthropic/claude-opus-5",
 		Image: "ghcr.io/automagicops/agent:1.0.0",
 		Repo: runv1.RepoSpec{
-			URL:          "https://github.com/acme/widgets",
-			Provider:     runv1.GitProviderGitHub,
-			BaseBranch:   "main",
-			TargetBranch: "haliphron/run-x",
-			CreatePR:     &createPR,
+			URL:        "https://github.com/acme/widgets",
+			Provider:   runv1.GitProviderGitHub,
+			BaseBranch: "main",
 		},
 		Runtime: runv1.RuntimeSpec{
 			TimeoutSeconds: 3600,

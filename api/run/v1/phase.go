@@ -90,7 +90,7 @@ const (
 	ExitAgentError    int32 = 10 // agent CLI exited non-zero
 	ExitAgentTimeout  int32 = 11 // entrypoint killed the agent at timeoutSeconds
 	ExitOutputInvalid int32 = 12 // output.json missing or fails the node schema
-	ExitGit           int32 = 20 // clone, push or PR failed
+	ExitGit           int32 = 20 // a clone failed
 	ExitStorage       int32 = 21 // an artifact upload failed: a relay POST, or a presigned PUT
 	ExitConfig        int32 = 30 // incomplete configuration, or MCP servers did not come up
 )
