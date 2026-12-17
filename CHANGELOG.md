@@ -3,7 +3,7 @@
 All notable changes to Haliphron are recorded here. The version is the content
 of `VERSION`, and it is the tag of the published images.
 
-## Unreleased
+## 0.8.2 — 2026-12-17
 
 ### Added
 
@@ -19,6 +19,12 @@ of `VERSION`, and it is the tag of the published images.
   checked against (`409 role_changed` when someone saved the role in between)
   and audited as `role.edited`. `runs:read` still reads roles, as before; a
   token with `roles:read` alone reads roles and does not reach runs.
+
+### Changed
+
+- **Haliphron is licensed under the Apache License 2.0.** `LICENSE` and
+  `NOTICE` are added, and the backend, controller and Docker host images are
+  labelled `Apache-2.0` instead of `Proprietary`.
 
 ## 0.8.1 — 2026-12-16
 

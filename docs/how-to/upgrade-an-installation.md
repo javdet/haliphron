@@ -216,6 +216,17 @@ them needs the database restored (see [roll back](#roll-back)).
   GitHub App (migration `0032`), which mints a token per run that expires
   within the hour; see [provide run credentials](provide-run-credentials.md).
 
+## Upgrading to 0.8.2
+
+0.8.2 changes only the control plane and adds no migration; the runtime charts,
+Docker hosts and agent images can stay on 0.8.1.
+
+- **Two new token scopes, `roles:read` and `roles:write`.** Existing tokens
+  keep exactly what they had: `runs:read` still reads roles, and writing one
+  still takes `admin` unless a token is minted with `roles:write`. A client that
+  checks the scope list a token reports should accept the two new values.
+- **Apache License 2.0.** The images are labelled `Apache-2.0`.
+
 ## Roll back
 
 ```sh
