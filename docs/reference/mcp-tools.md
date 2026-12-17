@@ -232,8 +232,8 @@ may be acting on a prompt injection from the repository it works in.
 
 | Tool | Scope | Offered when |
 |---|---|---|
-| `get_role` | `runs:read` | the token has `runs:read` |
-| `put_role` | `admin` | the token has `admin` |
+| `get_role` | `runs:read`, `roles:read` or `roles:write` | the token has one of them |
+| `put_role` | `admin`, or `roles:write` for an existing role | the token has one of them |
 | `delete_role` | `admin` | the token has `admin` |
 | `inspect_marketplace` | `admin` | the token has `admin` |
 
@@ -274,6 +274,16 @@ string that holds a JSON object is accepted as that object.
 
 The answer is the saved role, shaped as in `get_role`. `created_by` is the
 token's `subject`, or `token:<name>`.
+
+With `roles:write` and without `admin`, `put_role` only edits, within the
+bounds of [`PUT /api/v1/roles/{name}`](rest-api.md#editing-a-role-with-roleswrite):
+an existing role of the token's role limit (any other name is
+`no role named "<name>"`), with `secretEnv` and `modelCredential` sent back
+exactly as `get_role` gave them (a change is refused starting `secretEnv:` or
+`modelCredential:`). If the role was saved by someone else after the
+`get_role`, the call is refused and says to read it again. The tool's
+description says so too, and the `name` argument then has no pattern: it names
+a role that exists.
 
 ### `delete_role`
 
@@ -798,5 +808,6 @@ four [note](#run-notes) tools (`put_note`, `get_note`, `list_notes` and
 starts never keeps a session. An operator's token sees `get_messages` (with
 `runs:read`), `send_message` and `close_session` (with `runs:write`), `list_locks`, `get_role` and
 `list_schedules` (with `runs:read`), `put_schedule`, `delete_schedule` and
-`run_schedule` (with `runs:write`), `put_role`, `delete_role` and
-`inspect_marketplace` (with `admin`), and `list_clusters`. It cannot hold a lock, defer work or have notes.
+`run_schedule` (with `runs:write`), `get_role` (also with `roles:read` or
+`roles:write`), `put_role` (with `admin`, or `roles:write` to edit), `delete_role`
+and `inspect_marketplace` (with `admin`), and `list_clusters`. It cannot hold a lock, defer work or have notes.

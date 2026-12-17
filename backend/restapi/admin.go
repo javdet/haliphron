@@ -66,7 +66,17 @@ func (s *Server) putRole(w http.ResponseWriter, r *http.Request, c caller) {
 		return
 	}
 
-	role, err := s.app.PutRole(r.Context(), r.PathValue("name"), spec, c.Name())
+	var (
+		role store.Role
+		err  error
+	)
+	if c.token.Allows(store.ScopeAdmin) {
+		role, err = s.app.PutRole(r.Context(), r.PathValue("name"), spec, c.Name())
+	} else {
+		// roles:write: an existing role of the token's limit, its credentials
+		// left as they are.
+		role, err = s.app.EditRole(r.Context(), r.PathValue("name"), spec, c.Access(), c.Name())
+	}
 	if err != nil {
 		s.failFor(w, r, err)
 		return

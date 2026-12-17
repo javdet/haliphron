@@ -68,6 +68,7 @@ const (
 
 	AuditChatIntegrationSaved = "chat_integration.saved"
 	AuditRoleSeeded           = "role.seeded"
+	AuditRoleEdited           = "role.edited"
 	AuditRunRetentionSaved    = "run_retention.saved"
 	AuditTokenRetentionSaved  = "token_retention.saved"
 	AuditRunLimitsSaved       = "run_limits.saved"

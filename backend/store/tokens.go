@@ -27,12 +27,21 @@ const (
 	TokenKindRunMCP  = "run-mcp"
 )
 
-// Scopes. Three of them, matching the three platform roles in v1; a
-// fine-grained model is phase 4 and gets a table rather than more strings.
+// Scopes. Three matching the three platform roles in v1, and two that hand a
+// team its own roles without admin; a fine-grained model is phase 4 and gets a
+// table rather than more strings.
+//
+// roles:read and roles:write reach the roles of the token's role limit, every
+// role without one, as everything else a limited token does. roles:write
+// edits an existing role and implies roles:read; creating and deleting a
+// role, and the fields that hand a run an installation credential, stay
+// admin's (app.EditRole).
 const (
-	ScopeRunsRead  = "runs:read"
-	ScopeRunsWrite = "runs:write"
-	ScopeAdmin     = "admin"
+	ScopeRunsRead   = "runs:read"
+	ScopeRunsWrite  = "runs:write"
+	ScopeRolesRead  = "roles:read"
+	ScopeRolesWrite = "roles:write"
+	ScopeAdmin      = "admin"
 )
 
 // TokenPrefix tells a platform token from a cluster JWT at a glance, in a log
@@ -66,6 +75,17 @@ type Token struct {
 func (t Token) Allows(scope string) bool {
 	return slices.Contains(t.Scopes, ScopeAdmin) || slices.Contains(t.Scopes, scope)
 }
+
+// MayReadRoles reports whether the token may read a role's whole spec. runs:read
+// does, as it did before the role scopes: whoever starts runs under a role may
+// see what it configures.
+func (t Token) MayReadRoles() bool {
+	return t.Allows(ScopeRunsRead) || t.Allows(ScopeRolesRead) || t.Allows(ScopeRolesWrite)
+}
+
+// MayEditRoles reports whether the token may change a role: admin without
+// bounds, roles:write within app.EditRole's.
+func (t Token) MayEditRoles() bool { return t.Allows(ScopeRolesWrite) }
 
 // RoleAllowed reports whether a role limit reaches a role. A nil limit reaches
 // every role and the runs without one; a limit that is set reaches only the

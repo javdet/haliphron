@@ -16,8 +16,13 @@ import (
 // They are the configuration tools of the "without a UI" scenario: an operator
 // pointing their own agent at this endpoint and having it set roles up. They
 // are the REST role endpoints under other names, by the same scopes, and every
-// rule is app's (PutRole) so a role saved here and one saved from the UI are
-// admitted alike.
+// rule is app's (PutRole, EditRole) so a role saved here and one saved from the
+// UI are admitted alike.
+//
+// get_role is offered to runs:read, roles:read and roles:write; put_role to
+// admin, and to roles:write as an editor of the existing roles its limit
+// reaches, which leaves secretEnv and modelCredential as they are. delete_role
+// and inspect_marketplace stay admin's.
 //
 // They are never offered to a per-run token, whatever its scopes. A role is
 // what decides which tools, MCP servers, secrets and system prompt an agent
@@ -50,7 +55,7 @@ func roleToolDefinitions(c Caller) []tool {
 		return nil
 	}
 	var tools []tool
-	if c.Token.Allows(store.ScopeRunsRead) {
+	if c.Token.MayReadRoles() {
 		tools = append(tools, tool{
 			Name:  "get_role",
 			Title: "Read a role",
@@ -115,6 +120,26 @@ func roleToolDefinitions(c Caller) []tool {
 				},
 			},
 		)
+	} else if c.Token.MayEditRoles() {
+		tools = append(tools, tool{
+			Name:  "put_role",
+			Title: "Edit a role",
+			Description: "Replace an existing role's spec whole — nothing is merged, so a field left out is a " +
+				"field removed. Read it with get_role first and send back the changed spec. This token edits " +
+				"the roles list_roles shows; it does not create or delete roles, and secretEnv and " +
+				"modelCredential must come back exactly as get_role gave them: only an admin changes the " +
+				"credentials a role hands its runs. If someone else saved the role after your get_role, the " +
+				"edit is refused: read it again. Runs already admitted keep the spec they were admitted with. " +
+				roleSpecHint,
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"name": map[string]any{"type": "string", "description": "The role's name, as list_roles gives it."},
+					"spec": map[string]any{"type": "object", "description": "The whole role spec."},
+				},
+				"required": []string{"name", "spec"},
+			},
+		})
 	}
 	return tools
 }
@@ -128,12 +153,18 @@ func operatorOnly(c Caller, scope string) *toolResult {
 // operatorOnlyFor refuses an operator's tool — what names the kind of tool in
 // the refusal — to a run's token, and to a token without the scope.
 func operatorOnlyFor(c Caller, scope, what string) *toolResult {
+	return operatorOnlyIf(c, c.Token.Allows(scope), what, "this token does not carry the "+scope+" scope")
+}
+
+// operatorOnlyIf is operatorOnlyFor for a tool more than one scope opens:
+// allowed is whether the token carries one, missing what to say when not.
+func operatorOnlyIf(c Caller, allowed bool, what, missing string) *toolResult {
 	if c.Parent != nil {
 		refused := failed(what + " is not offered to an agent's token")
 		return &refused
 	}
-	if !c.Token.Allows(scope) {
-		refused := failed("this token does not carry the " + scope + " scope")
+	if !allowed {
+		refused := failed(missing)
 		return &refused
 	}
 	return nil
@@ -149,7 +180,8 @@ type putRoleArgs struct {
 }
 
 func (s *Server) getRole(r *http.Request, c Caller, raw json.RawMessage) (any, *rpcError) {
-	if refused := operatorOnly(c, store.ScopeRunsRead); refused != nil {
+	if refused := operatorOnlyIf(c, c.Token.MayReadRoles(), "role management",
+		"this token carries none of runs:read, roles:read and roles:write"); refused != nil {
 		return *refused, nil
 	}
 	var args roleNameArgs
@@ -167,7 +199,8 @@ func (s *Server) getRole(r *http.Request, c Caller, raw json.RawMessage) (any, *
 }
 
 func (s *Server) putRole(r *http.Request, c Caller, raw json.RawMessage) (any, *rpcError) {
-	if refused := operatorOnly(c, store.ScopeAdmin); refused != nil {
+	if refused := operatorOnlyIf(c, c.Token.MayEditRoles(), "role management",
+		"this token carries neither admin nor roles:write"); refused != nil {
 		return *refused, nil
 	}
 	var args putRoleArgs
@@ -188,7 +221,15 @@ func (s *Server) putRole(r *http.Request, c Caller, raw json.RawMessage) (any, *
 		return failed("spec: not valid JSON"), nil
 	}
 
-	role, err := s.app.PutRole(r.Context(), args.Name, json.RawMessage(spec), c.Name())
+	var (
+		role store.Role
+		err  error
+	)
+	if c.Token.Allows(store.ScopeAdmin) {
+		role, err = s.app.PutRole(r.Context(), args.Name, json.RawMessage(spec), c.Name())
+	} else {
+		role, err = s.app.EditRole(r.Context(), args.Name, json.RawMessage(spec), c.Access(), c.Name())
+	}
 	if err != nil {
 		return s.roleError(args.Name, err), nil
 	}
@@ -294,6 +335,9 @@ func (s *Server) roleError(name string, err error) toolResult {
 	}
 	if errorsIs(err, store.ErrNotFound) {
 		return failed(fmt.Sprintf("no role named %q", name))
+	}
+	if errorsIs(err, store.ErrRoleChanged) {
+		return failed(fmt.Sprintf("role %q was changed by someone else since it was read; get_role again and reapply the edit", name))
 	}
 	s.log.Error("MCP role tool failed", "role", name, "error", err)
 	return failed("the request could not be completed")

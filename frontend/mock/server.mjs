@@ -292,6 +292,9 @@ const apiTokens = [
     scopes: ['runs:read'], created_at: iso(200 * 86400000), revoked_at: iso(20 * 86400000) },
   { token_id: '01JD7C0000TOKEN000000005', name: 'bootstrap', kind: 'user',
     scopes: ['admin'], created_at: iso(60 * 86400000) },
+  { token_id: '01JD7C0000TOKEN000000006', name: 'platform-team', kind: 'service',
+    scopes: ['runs:read', 'runs:write', 'roles:write'], subject: 'platform',
+    allowed_roles: ['code-reviewer'], created_at: iso(3 * 86400000) },
 ]
 
 const gitTokens = [

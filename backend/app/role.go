@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 
 	runv1 "github.com/automagicops/haliphron/api/run/v1"
 	"github.com/automagicops/haliphron/backend/run"
@@ -223,27 +224,86 @@ func RoleDescription(r store.Role) string {
 // notices until the lease is cut, an hour later, in a pod, with the run already
 // paid for.
 func (s *Service) PutRole(ctx context.Context, name string, spec json.RawMessage, by string) (store.Role, error) {
+	if _, err := s.validateRole(ctx, name, spec); err != nil {
+		return store.Role{}, err
+	}
+	return s.store.UpsertRole(ctx, name, spec, by)
+}
+
+// EditRole replaces an existing role's spec for a caller that may edit roles
+// without being an admin: a token with roles:write.
+//
+// Such an editor reaches only the roles of its limit — a role outside it is
+// not found, as everywhere else — and only edits: creating and deleting a role
+// stay admin's, so a team cannot mint the role its limit names after an admin
+// deleted it under a different meaning. It cannot change secretEnv or
+// modelCredential either. Those are the two fields through which a role hands
+// its runs an installation credential, and an editor who could name any
+// managed secret in a role it can then start a run under would read every
+// secret in the installation; the rest of a role reaches only the runs the
+// editor could start anyway. They must come back exactly as get_role gave them.
+//
+// The check is made against the row being replaced: the store refuses the
+// write when the spec changed after it was read (store.ErrRoleChanged), so an
+// admin's change in between is not undone by an edit checked against the one
+// before it.
+func (s *Service) EditRole(ctx context.Context, name string, spec json.RawMessage, access Access, by string) (store.Role, error) {
+	if !access.AllowsRole(name) {
+		return store.Role{}, store.ErrNotFound
+	}
+	current, err := s.store.RoleByName(ctx, name)
+	if err != nil {
+		return store.Role{}, err
+	}
+	var before roleSpec
+	if err := json.Unmarshal(current.Spec, &before); err != nil {
+		return store.Role{}, fmt.Errorf("decode role %s: %w", name, err)
+	}
+	// Compared before the spec is validated, which looks the names up: an
+	// editor told "no secret named X" for one name and not another would be
+	// listing the installation's secrets. A spec that does not decode is
+	// left to validateRole to describe.
+	var proposed roleSpec
+	if err := json.Unmarshal(spec, &proposed); err == nil {
+		if !slices.Equal(before.SecretEnv, proposed.SecretEnv) {
+			return store.Role{}, &run.InvalidRequestError{Field: "secretEnv", Detail: "only an admin changes " +
+				"which managed secrets a role hands its runs; send secretEnv back as get_role gave it"}
+		}
+		if before.ModelCredential != proposed.ModelCredential {
+			return store.Role{}, &run.InvalidRequestError{Field: "modelCredential", Detail: "only an admin " +
+				"changes a role's model credential; send modelCredential back as get_role gave it"}
+		}
+	}
+	if _, err := s.validateRole(ctx, name, spec); err != nil {
+		return store.Role{}, err
+	}
+	return s.store.EditRole(ctx, name, current.Spec, spec, by)
+}
+
+// validateRole checks a role's name and spec as PutRole and EditRole store
+// them, and returns the spec parsed.
+func (s *Service) validateRole(ctx context.Context, name string, spec json.RawMessage) (roleSpec, error) {
 	if err := RoleName(name); err != nil {
-		return store.Role{}, &run.InvalidRequestError{Field: "name", Detail: err.Error()}
+		return roleSpec{}, &run.InvalidRequestError{Field: "name", Detail: err.Error()}
 	}
 	if len(spec) == 0 || spec[0] != '{' {
-		return store.Role{}, &run.InvalidRequestError{Field: "spec", Detail: "a role spec is an object"}
+		return roleSpec{}, &run.InvalidRequestError{Field: "spec", Detail: "a role spec is an object"}
 	}
 
 	var parsed roleSpec
 	if err := json.Unmarshal(spec, &parsed); err != nil {
-		return store.Role{}, &run.InvalidRequestError{Field: "spec", Detail: err.Error()}
+		return roleSpec{}, &run.InvalidRequestError{Field: "spec", Detail: err.Error()}
 	}
 	if field, err := runv1.ValidatePluginSpec(parsed.Plugins); err != nil {
-		return store.Role{}, &run.InvalidRequestError{Field: field, Detail: err.Error()}
+		return roleSpec{}, &run.InvalidRequestError{Field: field, Detail: err.Error()}
 	}
 	if n := len(parsed.Description); n > MaxRoleDescriptionBytes {
-		return store.Role{}, &run.InvalidRequestError{Field: "description", Detail: fmt.Sprintf(
+		return roleSpec{}, &run.InvalidRequestError{Field: "description", Detail: fmt.Sprintf(
 			"%d bytes is over the %d-byte limit: list_roles puts every description into the caller's context",
 			n, MaxRoleDescriptionBytes)}
 	}
 	if n := len(parsed.SystemPrompt); n > runv1.MaxRoleSystemPromptBytes {
-		return store.Role{}, &run.InvalidRequestError{Field: "systemPrompt", Detail: fmt.Sprintf(
+		return roleSpec{}, &run.InvalidRequestError{Field: "systemPrompt", Detail: fmt.Sprintf(
 			"%d bytes is over the %d-byte limit: the prompt reaches the CLI as a single argument",
 			n, runv1.MaxRoleSystemPromptBytes)}
 	}
@@ -255,7 +315,7 @@ func (s *Service) PutRole(ctx context.Context, name string, spec json.RawMessage
 		if i >= 0 {
 			field = fmt.Sprintf("environments[%d]", i)
 		}
-		return store.Role{}, &run.InvalidRequestError{Field: field, Detail: err.Error()}
+		return roleSpec{}, &run.InvalidRequestError{Field: field, Detail: err.Error()}
 	}
 	for key := range parsed.ConfigFiles {
 		// A config file key becomes a ConfigMap data key verbatim, and a
@@ -263,20 +323,20 @@ func (s *Service) PutRole(ctx context.Context, name string, spec json.RawMessage
 		// sanitised, by the rule ArtifactKey follows: a key silently rewritten
 		// is a file the role thinks it shipped and the pod never sees.
 		if err := configFileKey(key); err != nil {
-			return store.Role{}, &run.InvalidRequestError{Field: "configFiles", Detail: err.Error()}
+			return roleSpec{}, &run.InvalidRequestError{Field: "configFiles", Detail: err.Error()}
 		}
 	}
 	if err := validateRoleSettings(name, parsed); err != nil {
-		return store.Role{}, err
+		return roleSpec{}, err
 	}
 	if err := validateSecretEnv(parsed.SecretEnv); err != nil {
-		return store.Role{}, err
+		return roleSpec{}, err
 	}
 	if err := validateRoleSession(parsed.Session); err != nil {
-		return store.Role{}, err
+		return roleSpec{}, err
 	}
 	if err := s.validateRoleModelCredential(ctx, parsed); err != nil {
-		return store.Role{}, err
+		return roleSpec{}, err
 	}
 	for i, v := range parsed.SecretEnv {
 		// Checked here because here someone is at the keyboard. At lease time
@@ -284,16 +344,16 @@ func (s *Service) PutRole(ctx context.Context, name string, spec json.RawMessage
 		// finds out only when its MCP server refuses to start.
 		exists, err := s.store.SecretExists(ctx, v.Secret)
 		if err != nil {
-			return store.Role{}, err
+			return roleSpec{}, err
 		}
 		if !exists {
-			return store.Role{}, &run.InvalidRequestError{
+			return roleSpec{}, &run.InvalidRequestError{
 				Field:  fmt.Sprintf("secretEnv[%d].secret", i),
 				Detail: fmt.Sprintf("no secret named %q; store it under Secrets first", v.Secret)}
 		}
 	}
 
-	return s.store.UpsertRole(ctx, name, spec, by)
+	return parsed, nil
 }
 
 // validateRoleSettings reads a role's settings.json strictly, when the role

@@ -615,9 +615,14 @@ export interface BootstrapTokenSecret {
   max_uses: number
 }
 
-export type Scope = 'runs:read' | 'runs:write' | 'admin'
+/**
+ * roles:read reads the roles of the token's limit (every role without one);
+ * roles:write also edits them, but neither creates nor deletes a role, nor
+ * changes its secretEnv or modelCredential. admin implies every scope.
+ */
+export type Scope = 'runs:read' | 'runs:write' | 'roles:read' | 'roles:write' | 'admin'
 
-export const SCOPES: Scope[] = ['runs:read', 'runs:write', 'admin']
+export const SCOPES: Scope[] = ['runs:read', 'runs:write', 'roles:read', 'roles:write', 'admin']
 
 /** user and service tokens are minted by hand; run-mcp is minted for each run. */
 export type TokenKind = 'user' | 'service' | 'run-mcp'

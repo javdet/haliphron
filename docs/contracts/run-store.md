@@ -611,6 +611,18 @@ The limit is the only thing about a token that changes after it is issued.
 the same transaction. A `run-mcp` row stores no limit of its own and cannot be
 changed.
 
+**A role edited without `admin` is replaced only over the spec it was checked
+against.** The scopes `roles:read` and `roles:write` reach the roles of the
+token's limit; they are values of `api_tokens.scopes` and need no column.
+`roles:write` edits an existing role and may not change its `secretEnv` or
+`modelCredential` (`app.EditRole`). That check is made against the row it
+replaces: `EditRole` (`backend/store/roles.go`) is `UPDATE roles … WHERE name =
+$1 AND deleted_at IS NULL AND spec = <the spec read>`, and a statement that
+changes no row is `ErrRoleChanged` while the role is live and `ErrNotFound`
+once it is not. It never inserts, so an editor never brings a deleted role back,
+and it writes the `role.edited` audit record (the role's name, never its spec)
+in the same transaction. An admin's `UpsertRole` is not fenced.
+
 `runs.allowed_roles` is the limit of the caller that admitted the run, and it is
 what the run's own `run-mcp` token is held to. Like `lineage`, it is written
 only by `InsertRun`, in the insert statement itself. A root run takes it from

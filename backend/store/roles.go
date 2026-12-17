@@ -51,6 +51,56 @@ func (s *Store) UpsertRole(ctx context.Context, name string, spec json.RawMessag
 	return r, nil
 }
 
+// ErrRoleChanged is an edit of a role whose spec is no longer the one the edit
+// was checked against: someone else saved it in between.
+var ErrRoleChanged = errors.New("store: the role changed while it was being edited")
+
+// EditRole replaces a live role's spec only while the stored spec is still
+// from, and records the edit in the audit log in the same transaction.
+//
+// It is the write of a role editor who is not an admin (app.EditRole). What
+// that editor may not change was checked against from; the fence is what makes
+// the check about the row being replaced rather than about an earlier one, so
+// an admin's change saved in between is refused rather than overwritten. It
+// never creates a role: a name with no live row is ErrNotFound. The audit
+// payload names the role and nothing of the spec, which holds a system prompt
+// and env values.
+func (s *Store) EditRole(ctx context.Context, name string, from, spec json.RawMessage, actor string) (Role, error) {
+	var r Role
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		err := tx.QueryRowContext(ctx, `
+			UPDATE roles SET spec = $3::jsonb
+			WHERE name = $1 AND deleted_at IS NULL AND spec = $2::jsonb
+			RETURNING id, name, spec, created_by, created_at, updated_at`,
+			name, []byte(from), []byte(spec)).Scan(
+			&r.ID, &r.Name, &r.Spec, &r.CreatedBy, &r.CreatedAt, &r.UpdatedAt)
+		if errors.Is(err, sql.ErrNoRows) {
+			var live bool
+			if err := tx.QueryRowContext(ctx,
+				`SELECT EXISTS (SELECT 1 FROM roles WHERE name = $1 AND deleted_at IS NULL)`,
+				name).Scan(&live); err != nil {
+				return fmt.Errorf("store: read role %s: %w", name, err)
+			}
+			if live {
+				return ErrRoleChanged
+			}
+			return ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("store: edit role %s: %w", name, err)
+		}
+		return appendAudit(ctx, tx, AuditEntry{
+			Actor: actor, ActorKind: "user", Action: AuditRoleEdited,
+			SubjectKind: "role", SubjectID: name,
+			Payload: map[string]any{"name": name},
+		})
+	})
+	if err != nil {
+		return Role{}, err
+	}
+	return r, nil
+}
+
 // RoleByName reads a live role.
 func (s *Store) RoleByName(ctx context.Context, name string) (Role, error) {
 	var r Role

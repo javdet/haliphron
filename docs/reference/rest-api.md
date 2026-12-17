@@ -36,14 +36,21 @@ outgoing-webhook endpoint's caller is a chat server that cannot hold one of
 these tokens; it authenticates with the webhook's own token instead (see
 [below](#post-apiv1integrationsmattermostwebhook)). Alertmanager delivers to an
 alert receiver with that receiver's own credential (see
-[below](#post-apiv1alert-receiversidalerts)). There are three scopes;
-`admin` implies the other two.
+[below](#post-apiv1alert-receiversidalerts)). There are five scopes;
+`admin` implies the other four.
 
 | Scope | Value |
 |---|---|
 | Read runs, roles and clusters | `runs:read` |
 | Create, cancel and retry runs | `runs:write` |
-| Everything, including deleting runs, roles, secrets, tokens and clusters | `admin` |
+| Read roles, without reaching runs | `roles:read` |
+| Read roles, and edit the existing ones, except the credentials they hand their runs | `roles:write` |
+| Everything, including creating and deleting roles, deleting runs, secrets, tokens and clusters | `admin` |
+
+`roles:read` and `roles:write` reach the roles of the token's
+[role limit](#role-limits), every role without one. They are how a team edits
+its own roles without an admin token: see [Roles](#roles) for what
+`roles:write` may not change.
 
 Tokens have three kinds: `user`, `service` and `run-mcp`. The installation's
 bootstrap admin token is a `user` token, and every token
@@ -62,6 +69,7 @@ those roles. It never reaches a run without a role.
 | `GET /runs`, `GET /stats/runs`, `GET /stats/roles`, `GET /deferred-runs` | lists or counts only the runs of its roles; a `role` filter outside them lists nothing |
 | `GET /runs/{id}` and its `result`, `logs`, `attempts` and `inputs`; `POST /runs/{id}/cancel` and `/retry` | `404 not_found` for a run of another role or without a role |
 | `GET /roles`, `GET /roles/{name}` | only its roles; another role is `404 not_found` |
+| `PUT /roles/{name}` with `roles:write` | only its roles; another role is `404 not_found` |
 | `POST /runs` | `403 forbidden`, `field` `role`, for a role outside the limit or no role |
 | `/schedules`, `/alert-receivers` and their deliveries and suppressions (reads) | only those whose template names one of its roles; another is `404 not_found` |
 | `PATCH`, `DELETE` and `POST …/run` on a schedule | `404 not_found` for a schedule outside the limit |
@@ -850,9 +858,9 @@ only the rows its own run created; any other is `403 forbidden`.
 
 | Endpoint | Scope | Returns |
 |---|---|---|
-| `GET /api/v1/roles` | `runs:read` | `{"roles": [ ... ]}` |
-| `GET /api/v1/roles/{name}` | `runs:read` | a role object |
-| `PUT /api/v1/roles/{name}` | `admin` | `200` and the role object |
+| `GET /api/v1/roles` | `runs:read`, `roles:read` or `roles:write` | `{"roles": [ ... ]}` |
+| `GET /api/v1/roles/{name}` | `runs:read`, `roles:read` or `roles:write` | a role object |
+| `PUT /api/v1/roles/{name}` | `admin`, or `roles:write` for an existing role | `200` and the role object |
 | `DELETE /api/v1/roles/{name}` | `admin` | `204` |
 
 A role object is `{"name", "spec", "created_by", "updated_at"}`. `spec` is a
@@ -870,6 +878,28 @@ the spec's own `camelCase`.
 
 `DELETE` is a soft delete. Runs already admitted under the role keep naming
 it.
+
+### Editing a role with `roles:write`
+
+A token with `roles:write` and without `admin` edits roles, within these
+bounds:
+
+- Only a role that exists, and only one its [role limit](#role-limits)
+  reaches. Any other name is `404 not_found`, a name that has no role
+  included: creating and deleting roles stays with `admin`.
+- `secretEnv` and `modelCredential` must come back exactly as `GET` gave them.
+  They are how a role hands its runs a managed secret or a model key, and an
+  editor that could name any secret in a role it then starts a run under could
+  read every secret in the installation. A change to either is
+  `422 invalid_request` with `field` `secretEnv` or `modelCredential`, before
+  any name in it is looked up.
+- The edit is checked against the spec it replaces. If someone else saved the
+  role after the editor read it, the `PUT` is `409 role_changed`: read it again
+  and reapply the edit.
+
+Everything else in the spec is the editor's, under the same validation as an
+admin's `PUT`. Each edit writes a `role.edited` audit record naming the role and
+the token, without the spec.
 
 ### `POST /api/v1/plugin-marketplaces/inspect`
 
@@ -1625,7 +1655,7 @@ Scope: `admin`.
 | Field | Type | Required | Notes |
 |---|---|---|---|
 | `name` | string | yes | |
-| `scopes` | array of string | yes | `runs:read`, `runs:write`, `admin`; an unknown scope or an empty array is refused |
+| `scopes` | array of string | yes | `runs:read`, `runs:write`, `roles:read`, `roles:write`, `admin`; an unknown scope or an empty array is refused |
 | `subject` | string | no | |
 | `ttl_seconds` | integer | no | omitted or zero means no expiry |
 | `allowed_roles` | array of string, or null | no | the [role limit](#role-limits); omitted or `null` means every role |

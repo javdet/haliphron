@@ -3,6 +3,23 @@
 All notable changes to Haliphron are recorded here. The version is the content
 of `VERSION`, and it is the tag of the published images.
 
+## Unreleased
+
+### Added
+
+- **Token scopes for reading and editing roles: `roles:read` and `roles:write`.**
+  A token minted with them (`POST /api/v1/tokens`, or Settings → API tokens)
+  reads, or reads and edits, the roles of its `allowed_roles`, every role
+  without a limit, without being `admin`. Over MCP the holder is offered
+  `get_role`, and `put_role` with `roles:write`; over REST, `GET` and `PUT
+  /api/v1/roles/{name}`. `roles:write` edits an existing role only: creating
+  and deleting roles and `inspect_marketplace` stay `admin`'s, and `secretEnv`
+  and `modelCredential` must come back unchanged, so an editor cannot hand a
+  run a managed secret or a model key. An edit is fenced on the spec it was
+  checked against (`409 role_changed` when someone saved the role in between)
+  and audited as `role.edited`. `runs:read` still reads roles, as before; a
+  token with `roles:read` alone reads roles and does not reach runs.
+
 ## 0.8.1 — 2026-12-16
 
 ### Added

@@ -46,10 +46,18 @@ To let the client work only under some roles, add `"allowed_roles":
 them. The runs it starts keep the limit, and so do the agents' own tokens and
 their children.
 
+To let the client look after its roles as well, add `roles:read` (reads them
+with `get_role`) or `roles:write` (also edits them with `put_role`). Both reach
+the roles of `allowed_roles`, every role without it. `roles:write` edits an
+existing role but does not create or delete one, and leaves its `secretEnv` and
+`modelCredential` as an admin set them. A token with `roles:read` alone reads
+roles and does not reach runs.
+
 `list_clusters` requires `runs:read` like the rest, but is offered only to
 tokens that are not per-run tokens. The same holds for the role configuration
-tools: `get_role` with `runs:read`, and `put_role`, `delete_role` and
-`inspect_marketplace` with `admin`; and for the schedule tools:
+tools: `get_role` with `runs:read`, `roles:read` or `roles:write`, `put_role`
+with `admin` or `roles:write`, and `delete_role` and `inspect_marketplace` with
+`admin`; and for the schedule tools:
 `list_schedules` with `runs:read`, and `put_schedule`, `delete_schedule` and
 `run_schedule` with `runs:write`. An agent that Haliphron started never sees
 them.

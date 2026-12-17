@@ -21,6 +21,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -152,9 +153,13 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET "+BasePath+"/deferred-runs/{id}", s.scoped(store.ScopeRunsRead, s.getDeferred))
 	mux.HandleFunc("POST "+BasePath+"/deferred-runs/{id}/cancel", s.scoped(store.ScopeRunsWrite, s.cancelDeferred))
 
-	mux.HandleFunc("GET "+BasePath+"/roles", s.scoped(store.ScopeRunsRead, s.listRoles))
-	mux.HandleFunc("PUT "+BasePath+"/roles/{name}", s.scoped(store.ScopeAdmin, s.putRole))
-	mux.HandleFunc("GET "+BasePath+"/roles/{name}", s.scoped(store.ScopeRunsRead, s.getRole))
+	// Reading a role is runs:read, as before the role scopes, or roles:read;
+	// changing one is admin, or roles:write within app.EditRole's bounds.
+	roleReaders := []string{store.ScopeRunsRead, store.ScopeRolesRead, store.ScopeRolesWrite}
+	mux.HandleFunc("GET "+BasePath+"/roles", s.scopedAny(roleReaders, s.listRoles))
+	mux.HandleFunc("PUT "+BasePath+"/roles/{name}",
+		s.scopedAny([]string{store.ScopeAdmin, store.ScopeRolesWrite}, s.putRole))
+	mux.HandleFunc("GET "+BasePath+"/roles/{name}", s.scopedAny(roleReaders, s.getRole))
 	mux.HandleFunc("DELETE "+BasePath+"/roles/{name}", s.scoped(store.ScopeAdmin, s.deleteRole))
 	// Admin, like the role write it serves: it spends the installation's git
 	// token on a repository the caller names.
@@ -253,6 +258,16 @@ func (s *Server) authenticated(next func(http.ResponseWriter, *http.Request, cal
 // scoped authenticates and checks a scope before handing over. An empty scope
 // checks none.
 func (s *Server) scoped(scope string, next func(http.ResponseWriter, *http.Request, caller)) http.HandlerFunc {
+	if scope == "" {
+		return s.scopedAny(nil, next)
+	}
+	return s.scopedAny([]string{scope}, next)
+}
+
+// scopedAny is scoped for a route any of several scopes opens: the role routes,
+// which roles:read and roles:write open beside runs:read and admin. The
+// handler tells them apart where it matters.
+func (s *Server) scopedAny(scopes []string, next func(http.ResponseWriter, *http.Request, caller)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		presented, ok := bearer(r)
 		if !ok {
@@ -271,8 +286,8 @@ func (s *Server) scoped(scope string, next func(http.ResponseWriter, *http.Reque
 			s.internal(w, r, err)
 			return
 		}
-		if scope != "" && !token.Allows(scope) {
-			s.fail(w, http.StatusForbidden, "forbidden", "this token does not carry "+scope, "")
+		if len(scopes) > 0 && !slices.ContainsFunc(scopes, token.Allows) {
+			s.fail(w, http.StatusForbidden, "forbidden", "this token does not carry "+strings.Join(scopes, " or "), "")
 			return
 		}
 
@@ -346,6 +361,9 @@ func (s *Server) failFor(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, store.ErrDeferredSettled):
 		s.fail(w, http.StatusConflict, "deferred_settled",
 			"this deferred run is no longer waiting", "")
+	case errors.Is(err, store.ErrRoleChanged):
+		s.fail(w, http.StatusConflict, "role_changed",
+			"the role was changed by someone else since it was read; read it again and reapply the edit", "")
 	case errors.Is(err, store.ErrNotFound):
 		s.fail(w, http.StatusNotFound, "not_found", "no such object", "")
 	case errors.Is(err, store.ErrNoKEK):

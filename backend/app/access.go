@@ -135,7 +135,7 @@ func (s *Service) CreateToken(ctx context.Context, in TokenInput, by string) (st
 	}
 	for _, scope := range in.Scopes {
 		switch scope {
-		case store.ScopeRunsRead, store.ScopeRunsWrite, store.ScopeAdmin:
+		case store.ScopeRunsRead, store.ScopeRunsWrite, store.ScopeRolesRead, store.ScopeRolesWrite, store.ScopeAdmin:
 		default:
 			return store.Token{}, &run.InvalidRequestError{Field: "scopes", Detail: "unknown scope " + scope}
 		}

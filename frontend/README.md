@@ -15,8 +15,8 @@ thing with a proxy, so development and production have the same shape.
 ## Authentication
 
 There is no OIDC and no session — the public API accepts one credential, a
-bearer token with scopes (`runs:read`, `runs:write`, `admin`; `admin` implies
-the others). The UI asks for one, verifies it against a one-row run listing,
+bearer token with scopes (`runs:read`, `runs:write`, `roles:read`,
+`roles:write`, `admin`; `admin` implies the others). The UI asks for one, verifies it against a one-row run listing,
 and keeps it in `localStorage`. A 401 from anywhere puts the prompt back.
 
 This is the part to revisit first. A browser holding an `admin` token is a
