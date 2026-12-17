@@ -139,3 +139,8 @@ Without Kubernetes, one Linux machine with Docker takes the place of a
 cluster, and `install.sh --with-control-plane` can bring the control plane up
 beside it for a small installation: see
 [`deploy/dockerhost/README.md`](deploy/dockerhost/README.md).
+
+## License
+
+Haliphron is licensed under the [Apache License, Version 2.0](LICENSE).
+Copyright 2026 Byvshev Sergey.

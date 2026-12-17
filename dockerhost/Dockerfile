@@ -47,7 +47,7 @@ ARG VERSION=dev
 LABEL org.opencontainers.image.title="haliphron-dockerhost" \
       org.opencontainers.image.description="Haliphron Docker host controller: leases work, runs agents as hardened containers on one host, reports back" \
       org.opencontainers.image.source="https://github.com/automagicops/haliphron" \
-      org.opencontainers.image.licenses="Proprietary" \
+      org.opencontainers.image.licenses="Apache-2.0" \
       org.opencontainers.image.version="${VERSION}"
 
 COPY --from=build /out/haliphron-dockerhost /haliphron-dockerhost

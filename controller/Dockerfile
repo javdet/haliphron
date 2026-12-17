@@ -55,7 +55,7 @@ ARG VERSION=dev
 LABEL org.opencontainers.image.title="haliphron-controller" \
       org.opencontainers.image.description="Haliphron cluster controller: leases work, reconciles AgentRun into Jobs, reports back" \
       org.opencontainers.image.source="https://github.com/automagicops/haliphron" \
-      org.opencontainers.image.licenses="Proprietary" \
+      org.opencontainers.image.licenses="Apache-2.0" \
       org.opencontainers.image.version="${VERSION}"
 
 COPY --from=build /out/haliphron-controller /haliphron-controller

@@ -69,7 +69,7 @@ ARG VERSION=dev
 LABEL org.opencontainers.image.title="haliphron-backend" \
       org.opencontainers.image.description="Haliphron control plane: REST, MCP, Cluster API and the expiry scanners" \
       org.opencontainers.image.source="https://github.com/automagicops/haliphron" \
-      org.opencontainers.image.licenses="Proprietary" \
+      org.opencontainers.image.licenses="Apache-2.0" \
       org.opencontainers.image.version="${VERSION}"
 
 COPY --from=build /out/haliphron-backend /usr/local/bin/haliphron-backend
