@@ -677,7 +677,7 @@ func TestAClaudeCodeRunIgnoresTheRolesOpenCodePackages(t *testing.T) {
 
 // catalogueFiles is a claude-code marketplace with one plugin of every part.
 var catalogueFiles = map[string]string{
-	".claude-plugin/marketplace.json": `{"name":"playneta","plugins":[
+	".claude-plugin/marketplace.json": `{"name":"acme","plugins":[
 		{"name":"infra","source":"./plugins/infra"},
 		{"name":"escape","source":"../../outside"},
 		{"name":"remote","source":{"source":"git-subdir","url":"https://example.com/x.git","path":"p"}}]}`,
@@ -722,8 +722,8 @@ func TestAMarketplacePluginIsImportedIntoOpenCodesOwnPlaces(t *testing.T) {
 	t.Parallel()
 	h := openCodeHarness(t, controlplane.RunRequest{
 		RoleConfig: pluginConfig(t, runv1.PluginSpec{
-			Marketplaces: []runv1.PluginMarketplace{{Name: "playneta", URL: "playneta/claude-plugin"}},
-			Enabled:      []string{"infra@playneta"},
+			Marketplaces: []runv1.PluginMarketplace{{Name: "acme", URL: "acme/claude-plugin"}},
+			Enabled:      []string{"infra@acme"},
 		}),
 	})
 	h.commander.handle = cloneCatalogue(t, openCodeScript(h, "plugin_infra_grafana"))
@@ -737,7 +737,7 @@ func TestAMarketplacePluginIsImportedIntoOpenCodesOwnPlaces(t *testing.T) {
 		}
 	}
 
-	root := filepath.Join(h.layout.Home, ".local", "share", "haliphron", "plugins", "playneta", "infra")
+	root := filepath.Join(h.layout.Home, ".local", "share", "haliphron", "plugins", "acme", "infra")
 	doc := globalConfig(t, h)
 
 	// Skills: the copied directory, with the plugin root pointing at the copy.
@@ -808,8 +808,8 @@ func TestAMarketplacePluginThatCannotBeImportedIsReportedAndTheRunGoesOn(t *test
 	t.Parallel()
 	h := openCodeHarness(t, controlplane.RunRequest{
 		RoleConfig: pluginConfig(t, runv1.PluginSpec{
-			Marketplaces: []runv1.PluginMarketplace{{Name: "playneta", URL: "playneta/claude-plugin"}},
-			Enabled:      []string{"escape@playneta", "remote@playneta", "absent@playneta"},
+			Marketplaces: []runv1.PluginMarketplace{{Name: "acme", URL: "acme/claude-plugin"}},
+			Enabled:      []string{"escape@acme", "remote@acme", "absent@acme"},
 		}),
 	})
 	h.commander.handle = cloneCatalogue(t, openCodeScript(h))
@@ -817,12 +817,12 @@ func TestAMarketplacePluginThatCannotBeImportedIsReportedAndTheRunGoesOn(t *test
 	if code != runv1.ExitSuccess {
 		t.Fatalf("exit %d, want 0 (%v)", code, run.Failure())
 	}
-	if _, err := os.Stat(filepath.Join(h.layout.Home, ".local", "share", "haliphron", "plugins", "playneta", "escape")); err == nil {
+	if _, err := os.Stat(filepath.Join(h.layout.Home, ".local", "share", "haliphron", "plugins", "acme", "escape")); err == nil {
 		t.Error("a plugin whose source leaves the catalogue was copied")
 	}
 	cfg := openCodeLaunchConfig(t, openCodeLaunch(t, h))
 	body, _ := os.ReadFile(cfg.Instructions[0])
-	for _, id := range []string{"escape@playneta", "remote@playneta", "absent@playneta"} {
+	for _, id := range []string{"escape@acme", "remote@acme", "absent@acme"} {
 		if !strings.Contains(string(body), id) {
 			t.Errorf("the agent was not told %s is missing:\n%s", id, body)
 		}

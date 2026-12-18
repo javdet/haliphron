@@ -45,8 +45,8 @@ func TestOnlyAFullObjectNameIsACommitSHA(t *testing.T) {
 
 func TestARolePinnedToACommitValidatesAndKeepsThePin(t *testing.T) {
 	spec := PluginSpec{
-		Marketplaces: []PluginMarketplace{{Name: "playneta", URL: "playneta/claude-plugin", Ref: sha1Ref}},
-		Enabled:      []string{"infra@playneta"},
+		Marketplaces: []PluginMarketplace{{Name: "acme", URL: "acme/claude-plugin", Ref: sha1Ref}},
+		Enabled:      []string{"infra@acme"},
 	}
 	if field, err := ValidatePluginSpec(&spec); err != nil {
 		t.Fatalf("%s: %v", field, err)

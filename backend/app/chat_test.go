@@ -383,13 +383,13 @@ func TestARoutingLineIsPostedWithoutRunIdentifiers(t *testing.T) {
 	const id = "01M6R7GDAAGEEV8Q526M7BSVW6"
 	for written, want := range map[string]string{
 		// What the classificator wrote in production, despite its prompt.
-		"Взял в работу: агент разберется с информацией про основной проект Playneta. Run " + id + ".": "Взял в работу: агент разберется с информацией про основной проект Playneta.",
-		"Аудитор проверит postgres-room (run `" + id + "`).":                                          "Аудитор проверит postgres-room.",
-		"Аудитор проверит postgres-room, запуск " + id + ".":                                          "Аудитор проверит postgres-room.",
-		"Run ID: " + id + " — аудитор проверит postgres-room.":                                        "аудитор проверит postgres-room.",
-		"Аудитор проверит postgres-room.\n\nRun: " + id:                                               "Аудитор проверит postgres-room.",
-		"Аудитор проверит postgres-room [" + id + "]!":                                                "Аудитор проверит postgres-room!",
-		"Аудитор проверит postgres-room.":                                                             "Аудитор проверит postgres-room.",
+		"Взял в работу: агент разберется с информацией про основной проект Acme. Run " + id + ".": "Взял в работу: агент разберется с информацией про основной проект Acme.",
+		"Аудитор проверит postgres-room (run `" + id + "`).":                                      "Аудитор проверит postgres-room.",
+		"Аудитор проверит postgres-room, запуск " + id + ".":                                      "Аудитор проверит postgres-room.",
+		"Run ID: " + id + " — аудитор проверит postgres-room.":                                    "аудитор проверит postgres-room.",
+		"Аудитор проверит postgres-room.\n\nRun: " + id:                                           "Аудитор проверит postgres-room.",
+		"Аудитор проверит postgres-room [" + id + "]!":                                            "Аудитор проверит postgres-room!",
+		"Аудитор проверит postgres-room.":                                                         "Аудитор проверит postgres-room.",
 	} {
 		r := finished(clusterv1.StatusSucceeded)
 		r.ResultSummary = written

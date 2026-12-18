@@ -36,8 +36,8 @@ type PluginSpec struct {
 
 	// Enabled are the plugins to install, as `plugin@marketplace`. The
 	// marketplace half is the name the catalogue declares for itself, which is
-	// not derivable from the repository that carries it: `playneta/claude-plugin`
-	// may well declare itself `playneta`.
+	// not derivable from the repository that carries it: `acme/claude-plugin`
+	// may well declare itself `acme`.
 	Enabled []string `json:"enabled,omitempty"`
 
 	// OpenCode are opencode's own plugins: npm packages (`name`,

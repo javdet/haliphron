@@ -87,8 +87,8 @@ func TestTheRolesPluginsAreInstalledFromAMarketplaceTheEntrypointClonedItself(t 
 	t.Parallel()
 	h := pluginRun(t, controlplane.RunRequest{
 		RoleConfig: pluginConfig(t, runv1.PluginSpec{
-			Marketplaces: []runv1.PluginMarketplace{{Name: "playneta", URL: "playneta/claude-plugin"}},
-			Enabled:      []string{"playneta-infra-coder@playneta"},
+			Marketplaces: []runv1.PluginMarketplace{{Name: "acme", URL: "acme/claude-plugin"}},
+			Enabled:      []string{"acme-infra-coder@acme"},
 		}),
 	})
 
@@ -103,25 +103,25 @@ func TestTheRolesPluginsAreInstalledFromAMarketplaceTheEntrypointClonedItself(t 
 	clones := gitClones(h)
 	var marketplace string
 	for _, c := range clones {
-		if strings.Contains(c, "playneta/claude-plugin") {
+		if strings.Contains(c, "acme/claude-plugin") {
 			marketplace = c
 		}
 	}
 	if marketplace == "" {
 		t.Fatalf("the marketplace was never cloned by the entrypoint; clones were %v", clones)
 	}
-	if !strings.Contains(marketplace, "https://github.com/playneta/claude-plugin") {
+	if !strings.Contains(marketplace, "https://github.com/acme/claude-plugin") {
 		t.Errorf("owner/repo was not expanded for git, which reads it as a relative path: %s", marketplace)
 	}
 
 	cmds := pluginCommands(h)
-	if !containsAll(cmds, "plugin marketplace add", "plugin install playneta-infra-coder@playneta") {
+	if !containsAll(cmds, "plugin marketplace add", "plugin install acme-infra-coder@acme") {
 		t.Errorf("the marketplace was not registered and the plugin not installed: %v", cmds)
 	}
 	// Registered by path. Naming the repository to the CLI would have it clone
 	// again, without the credential.
 	for _, c := range cmds {
-		if strings.Contains(c, "marketplace add") && strings.Contains(c, "playneta/claude-plugin") {
+		if strings.Contains(c, "marketplace add") && strings.Contains(c, "acme/claude-plugin") {
 			t.Errorf("the CLI was given the repository rather than the local checkout: %s", c)
 		}
 	}
@@ -133,7 +133,7 @@ func TestTheMarketplaceCheckoutStaysOutOfTheWorkspace(t *testing.T) {
 		RepoURL: "https://forge.invalid/org/repo.git", GitProvider: runv1.GitProviderGitHub,
 		BaseBranch: "main",
 		RoleConfig: pluginConfig(t, runv1.PluginSpec{
-			Marketplaces: []runv1.PluginMarketplace{{Name: "playneta", URL: "playneta/claude-plugin"}},
+			Marketplaces: []runv1.PluginMarketplace{{Name: "acme", URL: "acme/claude-plugin"}},
 		}),
 	})
 
@@ -146,7 +146,7 @@ func TestTheMarketplaceCheckoutStaysOutOfTheWorkspace(t *testing.T) {
 	// whatever the agent commits.
 	checked := 0
 	for _, c := range gitClones(h) {
-		if !strings.Contains(c, "playneta") {
+		if !strings.Contains(c, "acme") {
 			continue
 		}
 		checked++
@@ -175,8 +175,8 @@ func TestTheRepositorysRoleSettingsWinOverTheRolesOwnList(t *testing.T) {
 		}),
 	})
 	writeRepoSettings(t, h, "settings.coder.json", `{
-	  "extraKnownMarketplaces": {"playneta": {"source": {"source": "github", "repo": "playneta/claude-plugin"}}},
-	  "enabledPlugins": {"from-the-repo@playneta": true}
+	  "extraKnownMarketplaces": {"acme": {"source": {"source": "github", "repo": "acme/claude-plugin"}}},
+	  "enabledPlugins": {"from-the-repo@acme": true}
 	}`)
 
 	run, code := h.executeRun()
@@ -185,7 +185,7 @@ func TestTheRepositorysRoleSettingsWinOverTheRolesOwnList(t *testing.T) {
 	}
 
 	cmds := strings.Join(pluginCommands(h), " | ")
-	if !strings.Contains(cmds, "from-the-repo@playneta") {
+	if !strings.Contains(cmds, "from-the-repo@acme") {
 		t.Errorf("the repository's role settings were not used: %s", cmds)
 	}
 	// Not merged. A repository that could add to the role's list is a
@@ -201,8 +201,8 @@ func TestTheRolesListIsUsedWhenTheRepositoryHasNoRoleSettings(t *testing.T) {
 		RepoURL: "https://forge.invalid/org/repo.git", GitProvider: runv1.GitProviderGitHub,
 		BaseBranch: "main",
 		RoleConfig: pluginConfig(t, runv1.PluginSpec{
-			Marketplaces: []runv1.PluginMarketplace{{Name: "playneta", URL: "playneta/claude-plugin"}},
-			Enabled:      []string{"from-the-role@playneta"},
+			Marketplaces: []runv1.PluginMarketplace{{Name: "acme", URL: "acme/claude-plugin"}},
+			Enabled:      []string{"from-the-role@acme"},
 		}),
 	})
 	// The repository's *default* settings rank below the role's own list.
@@ -216,7 +216,7 @@ func TestTheRolesListIsUsedWhenTheRepositoryHasNoRoleSettings(t *testing.T) {
 		t.Fatalf("exit %d, want 0 (%v)", code, run.Failure())
 	}
 	cmds := strings.Join(pluginCommands(h), " | ")
-	if !strings.Contains(cmds, "from-the-role@playneta") {
+	if !strings.Contains(cmds, "from-the-role@acme") {
 		t.Errorf("the role's own list was not used: %s", cmds)
 	}
 	if strings.Contains(cmds, "from-the-default@other") {
@@ -231,15 +231,15 @@ func TestTheRepositorysDefaultSettingsAreTheLastResort(t *testing.T) {
 		BaseBranch: "main",
 	})
 	writeRepoSettings(t, h, "settings.json", `{
-	  "extraKnownMarketplaces": {"playneta": {"source": {"source": "github", "repo": "playneta/claude-plugin"}}},
-	  "enabledPlugins": {"from-the-default@playneta": true}
+	  "extraKnownMarketplaces": {"acme": {"source": {"source": "github", "repo": "acme/claude-plugin"}}},
+	  "enabledPlugins": {"from-the-default@acme": true}
 	}`)
 
 	run, code := h.executeRun()
 	if code != 0 {
 		t.Fatalf("exit %d, want 0 (%v)", code, run.Failure())
 	}
-	if cmds := strings.Join(pluginCommands(h), " | "); !strings.Contains(cmds, "from-the-default@playneta") {
+	if cmds := strings.Join(pluginCommands(h), " | "); !strings.Contains(cmds, "from-the-default@acme") {
 		t.Errorf("a run with no role list ignored the repository's settings: %s", cmds)
 	}
 }
@@ -278,7 +278,7 @@ func TestAMarketplaceThatCannotBeFetchedDoesNotStopTheAgent(t *testing.T) {
 	t.Parallel()
 
 	cases := map[string]string{
-		"a forge that is briefly down":               "fatal: unable to access 'https://github.com/playneta/claude-plugin/': 503\n",
+		"a forge that is briefly down":               "fatal: unable to access 'https://github.com/acme/claude-plugin/': 503\n",
 		"a private repository this token cannot see": "remote: Repository not found.\nfatal: repository not found\n",
 	}
 	for name, output := range cases {
@@ -287,16 +287,16 @@ func TestAMarketplaceThatCannotBeFetchedDoesNotStopTheAgent(t *testing.T) {
 			h := pluginRun(t, controlplane.RunRequest{
 				RoleConfig: pluginConfig(t, runv1.PluginSpec{
 					Marketplaces: []runv1.PluginMarketplace{
-						{Name: "playneta", URL: "playneta/claude-plugin"},
+						{Name: "acme", URL: "acme/claude-plugin"},
 						{Name: "other", URL: "other/plugins"},
 					},
-					Enabled: []string{"infra@playneta", "tools@other"},
+					Enabled: []string{"infra@acme", "tools@other"},
 				}),
 			})
 			inner := h.commander.handle
 			h.commander.handle = func(c entrypoint.Command) (entrypoint.CommandResult, error) {
 				if c.Path == "git" && gitSubcommand(c.Args) == "clone" &&
-					strings.Contains(strings.Join(c.Args, " "), "playneta") {
+					strings.Contains(strings.Join(c.Args, " "), "acme") {
 					fmt.Fprint(c.Stdout, output)
 					return entrypoint.CommandResult{ExitCode: 128}, nil
 				}
@@ -316,7 +316,7 @@ func TestAMarketplaceThatCannotBeFetchedDoesNotStopTheAgent(t *testing.T) {
 			}
 
 			cmds := pluginCommands(h)
-			if containsAll(cmds, "plugin install infra@playneta") {
+			if containsAll(cmds, "plugin install infra@acme") {
 				t.Errorf("a plugin of the unavailable marketplace was still installed: %v", cmds)
 			}
 			if !containsAll(cmds, "plugin install tools@other") {
@@ -326,7 +326,7 @@ func TestAMarketplaceThatCannotBeFetchedDoesNotStopTheAgent(t *testing.T) {
 			// The agent cannot see that a tool it was meant to have is absent,
 			// so it is told, or it could not say so in its answer.
 			prompt := appendedSystemPrompt(t, h)
-			for _, want := range []string{"playneta", "infra@playneta", "could not be downloaded"} {
+			for _, want := range []string{"acme", "infra@acme", "could not be downloaded"} {
 				if !strings.Contains(prompt, want) {
 					t.Errorf("the agent was not told about %q: %q", want, prompt)
 				}
@@ -388,8 +388,8 @@ func TestAMarketplaceRefusedForAnyOtherReasonIsReportedAndSkipped(t *testing.T) 
 	t.Parallel()
 	h := pluginRun(t, controlplane.RunRequest{
 		RoleConfig: pluginConfig(t, runv1.PluginSpec{
-			Marketplaces: []runv1.PluginMarketplace{{Name: "playneta", URL: "playneta/claude-plugin"}},
-			Enabled:      []string{"infra@playneta"},
+			Marketplaces: []runv1.PluginMarketplace{{Name: "acme", URL: "acme/claude-plugin"}},
+			Enabled:      []string{"infra@acme"},
 		}),
 	})
 	var attempts int
@@ -412,10 +412,10 @@ func TestAMarketplaceRefusedForAnyOtherReasonIsReportedAndSkipped(t *testing.T) 
 	if attempts != 1 {
 		t.Errorf("the registration was attempted %d times, want 1", attempts)
 	}
-	if containsAll(pluginCommands(h), "plugin install infra@playneta") {
+	if containsAll(pluginCommands(h), "plugin install infra@acme") {
 		t.Errorf("a plugin of an unregistered marketplace was still installed: %v", pluginCommands(h))
 	}
-	if prompt := appendedSystemPrompt(t, h); !strings.Contains(prompt, "infra@playneta") {
+	if prompt := appendedSystemPrompt(t, h); !strings.Contains(prompt, "infra@acme") {
 		t.Errorf("the agent was not told its plugin is missing: %q", prompt)
 	}
 }
@@ -424,14 +424,14 @@ func TestAFailedInstallIsReportedToTheAgentAndTheRunGoesOn(t *testing.T) {
 	t.Parallel()
 	h := pluginRun(t, controlplane.RunRequest{
 		RoleConfig: pluginConfig(t, runv1.PluginSpec{
-			Marketplaces: []runv1.PluginMarketplace{{Name: "playneta", URL: "playneta/claude-plugin"}},
-			Enabled:      []string{"missing@playneta", "present@playneta"},
+			Marketplaces: []runv1.PluginMarketplace{{Name: "acme", URL: "acme/claude-plugin"}},
+			Enabled:      []string{"missing@acme", "present@acme"},
 		}),
 	})
 	inner := h.commander.handle
 	h.commander.handle = func(c entrypoint.Command) (entrypoint.CommandResult, error) {
 		if c.Path == "claude" && len(c.Args) > 2 && c.Args[0] == "plugin" && c.Args[1] == "install" &&
-			c.Args[2] == "missing@playneta" {
+			c.Args[2] == "missing@acme" {
 			fmt.Fprintln(c.Stdout, "Plugin not found in marketplace: missing")
 			return entrypoint.CommandResult{ExitCode: 1}, nil
 		}
@@ -442,14 +442,14 @@ func TestAFailedInstallIsReportedToTheAgentAndTheRunGoesOn(t *testing.T) {
 	if code != runv1.ExitSuccess {
 		t.Fatalf("exit %d, want 0 (%v)", code, run.Failure())
 	}
-	if !containsAll(pluginCommands(h), "plugin install present@playneta") {
+	if !containsAll(pluginCommands(h), "plugin install present@acme") {
 		t.Errorf("one failed install stopped the others: %v", pluginCommands(h))
 	}
 	prompt := appendedSystemPrompt(t, h)
-	if !strings.Contains(prompt, "missing@playneta") {
+	if !strings.Contains(prompt, "missing@acme") {
 		t.Errorf("the agent was not told its plugin is missing: %q", prompt)
 	}
-	if strings.Contains(prompt, "present@playneta") {
+	if strings.Contains(prompt, "present@acme") {
 		t.Errorf("an installed plugin was reported as missing: %q", prompt)
 	}
 }
@@ -458,8 +458,8 @@ func TestAnAgentWithEveryPluginIsToldNothingAboutPlugins(t *testing.T) {
 	t.Parallel()
 	h := pluginRun(t, controlplane.RunRequest{
 		RoleConfig: pluginConfig(t, runv1.PluginSpec{
-			Marketplaces: []runv1.PluginMarketplace{{Name: "playneta", URL: "playneta/claude-plugin"}},
-			Enabled:      []string{"infra@playneta"},
+			Marketplaces: []runv1.PluginMarketplace{{Name: "acme", URL: "acme/claude-plugin"}},
+			Enabled:      []string{"infra@acme"},
 		}),
 	})
 	run, code := h.executeRun()
@@ -493,13 +493,13 @@ func TestAResumedAttemptDoesNotFetchAMarketplaceTwice(t *testing.T) {
 	t.Parallel()
 	h := pluginRun(t, controlplane.RunRequest{
 		RoleConfig: pluginConfig(t, runv1.PluginSpec{
-			Marketplaces: []runv1.PluginMarketplace{{Name: "playneta", URL: "playneta/claude-plugin"}},
+			Marketplaces: []runv1.PluginMarketplace{{Name: "acme", URL: "acme/claude-plugin"}},
 		}),
 	})
 
 	// Stand in for the checkout a previous attempt left behind: the directory
 	// is in the pod's own scratch, which survives a local retry.
-	dir := filepath.Join(h.layout.Marketplaces, "playneta", ".git")
+	dir := filepath.Join(h.layout.Marketplaces, "acme", ".git")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatalf("staging the previous attempt's checkout: %v", err)
 	}
@@ -509,7 +509,7 @@ func TestAResumedAttemptDoesNotFetchAMarketplaceTwice(t *testing.T) {
 		t.Fatalf("exit %d, want 0 (%v)", code, run.Failure())
 	}
 	for _, c := range gitClones(h) {
-		if strings.Contains(c, "playneta") {
+		if strings.Contains(c, "acme") {
 			t.Errorf("the marketplace was fetched again although it was already on disk: %s", c)
 		}
 	}
@@ -520,8 +520,8 @@ func TestCodexInstallsThroughItsOwnCommands(t *testing.T) {
 	h := pluginRun(t, controlplane.RunRequest{
 		Env: map[string]string{runv1.EnvAgent: string(runv1.AgentCodex), runv1.EnvRole: "coder"},
 		RoleConfig: pluginConfig(t, runv1.PluginSpec{
-			Marketplaces: []runv1.PluginMarketplace{{Name: "playneta", URL: "playneta/claude-plugin"}},
-			Enabled:      []string{"playneta-infra-coder@playneta"},
+			Marketplaces: []runv1.PluginMarketplace{{Name: "acme", URL: "acme/claude-plugin"}},
+			Enabled:      []string{"acme-infra-coder@acme"},
 		}),
 	})
 
@@ -535,7 +535,7 @@ func TestCodexInstallsThroughItsOwnCommands(t *testing.T) {
 	if !strings.Contains(cmds, "codex plugin marketplace add") {
 		t.Errorf("codex did not register the marketplace: %s", cmds)
 	}
-	if !strings.Contains(cmds, "codex plugin add playneta-infra-coder@playneta") {
+	if !strings.Contains(cmds, "codex plugin add acme-infra-coder@acme") {
 		t.Errorf("codex did not install the plugin: %s", cmds)
 	}
 	if strings.Contains(cmds, "claude plugin") {
@@ -725,8 +725,8 @@ func TestACodexRunDoesNotInheritARepositorysClaudeCodeSettings(t *testing.T) {
 		RepoURL: "https://forge.invalid/org/repo.git", GitProvider: runv1.GitProviderGitHub,
 		BaseBranch: "main",
 		RoleConfig: pluginConfig(t, runv1.PluginSpec{
-			Marketplaces: []runv1.PluginMarketplace{{Name: "playneta", URL: "playneta/claude-plugin"}},
-			Enabled:      []string{"from-the-role@playneta"},
+			Marketplaces: []runv1.PluginMarketplace{{Name: "acme", URL: "acme/claude-plugin"}},
+			Enabled:      []string{"from-the-role@acme"},
 		}),
 	})
 	// `.claude/settings.<role>.json` is claude-code's format and says nothing
@@ -745,7 +745,7 @@ func TestACodexRunDoesNotInheritARepositorysClaudeCodeSettings(t *testing.T) {
 	if strings.Contains(cmds, "for-claude-code@other") {
 		t.Errorf("a codex run installed from claude-code's settings file: %s", cmds)
 	}
-	if !strings.Contains(cmds, "from-the-role@playneta") {
+	if !strings.Contains(cmds, "from-the-role@acme") {
 		t.Errorf("the role's own list did not reach codex: %s", cmds)
 	}
 }
@@ -756,8 +756,8 @@ func TestARepositoryThatNamesNoMarketplaceIsIgnoredRatherThanFatal(t *testing.T)
 		RepoURL: "https://forge.invalid/org/repo.git", GitProvider: runv1.GitProviderGitHub,
 		BaseBranch: "main",
 		RoleConfig: pluginConfig(t, runv1.PluginSpec{
-			Marketplaces: []runv1.PluginMarketplace{{Name: "playneta", URL: "playneta/claude-plugin"}},
-			Enabled:      []string{"from-the-role@playneta"},
+			Marketplaces: []runv1.PluginMarketplace{{Name: "acme", URL: "acme/claude-plugin"}},
+			Enabled:      []string{"from-the-role@acme"},
 		}),
 	})
 	// A very ordinary settings file: the plugins are enabled here and the
@@ -774,7 +774,7 @@ func TestARepositoryThatNamesNoMarketplaceIsIgnoredRatherThanFatal(t *testing.T)
 	if strings.Contains(cmds, "installed-at-home@somewhere") {
 		t.Errorf("a plugin with no registrable marketplace was attempted: %s", cmds)
 	}
-	if !strings.Contains(cmds, "from-the-role@playneta") {
+	if !strings.Contains(cmds, "from-the-role@acme") {
 		t.Errorf("the role's list was discarded by an unusable settings file: %s", cmds)
 	}
 }
@@ -840,8 +840,8 @@ func TestAMarketplacePinnedToACommitIsFetchedAtThatCommitAndNotCloned(t *testing
 	t.Parallel()
 	h := pluginRun(t, controlplane.RunRequest{
 		RoleConfig: pluginConfig(t, runv1.PluginSpec{
-			Marketplaces: []runv1.PluginMarketplace{{Name: "playneta", URL: "playneta/claude-plugin", Ref: pinnedSHA}},
-			Enabled:      []string{"playneta-infra-coder@playneta"},
+			Marketplaces: []runv1.PluginMarketplace{{Name: "acme", URL: "acme/claude-plugin", Ref: pinnedSHA}},
+			Enabled:      []string{"acme-infra-coder@acme"},
 		}),
 	})
 
@@ -853,15 +853,15 @@ func TestAMarketplacePinnedToACommitIsFetchedAtThatCommitAndNotCloned(t *testing
 	// `git clone --branch` takes a branch or a tag; handed a SHA it fails, so a
 	// pinned catalogue must never reach it.
 	for _, c := range gitClones(h) {
-		if strings.Contains(c, "playneta/claude-plugin") {
+		if strings.Contains(c, "acme/claude-plugin") {
 			t.Errorf("a pinned marketplace was cloned: %s", c)
 		}
 	}
-	dir := filepath.Join(h.layout.Marketplaces, "playneta")
+	dir := filepath.Join(h.layout.Marketplaces, "acme")
 	cmds := strings.Join(marketplaceGit(h, dir), " | ")
 	for _, want := range []string{
 		"init --quiet " + dir,
-		"fetch --quiet --depth 1 --no-tags https://github.com/playneta/claude-plugin " + pinnedSHA,
+		"fetch --quiet --depth 1 --no-tags https://github.com/acme/claude-plugin " + pinnedSHA,
 		"checkout --quiet --detach " + pinnedSHA,
 		"rev-parse HEAD",
 	} {
@@ -869,7 +869,7 @@ func TestAMarketplacePinnedToACommitIsFetchedAtThatCommitAndNotCloned(t *testing
 			t.Errorf("the pinned fetch did not run %q; it ran %s", want, cmds)
 		}
 	}
-	if got := pluginCommands(h); !containsAll(got, "plugin install playneta-infra-coder@playneta") {
+	if got := pluginCommands(h); !containsAll(got, "plugin install acme-infra-coder@acme") {
 		t.Errorf("the plugin was not installed from the pinned marketplace: %v", got)
 	}
 }
@@ -878,8 +878,8 @@ func TestAMarketplaceThatIsNotAtItsPinIsRefusedAndNotLeftBehind(t *testing.T) {
 	t.Parallel()
 	h := pluginRun(t, controlplane.RunRequest{
 		RoleConfig: pluginConfig(t, runv1.PluginSpec{
-			Marketplaces: []runv1.PluginMarketplace{{Name: "playneta", URL: "playneta/claude-plugin", Ref: pinnedSHA}},
-			Enabled:      []string{"playneta-infra-coder@playneta"},
+			Marketplaces: []runv1.PluginMarketplace{{Name: "acme", URL: "acme/claude-plugin", Ref: pinnedSHA}},
+			Enabled:      []string{"acme-infra-coder@acme"},
 		}),
 	})
 	headOfMarketplaces(h, "0000000000000000000000000000000000000000")
@@ -897,7 +897,7 @@ func TestAMarketplaceThatIsNotAtItsPinIsRefusedAndNotLeftBehind(t *testing.T) {
 	}
 	// A resumed attempt reuses whatever has a .git, so a refused checkout must
 	// not survive as one.
-	if _, err := os.Stat(filepath.Join(h.layout.Marketplaces, "playneta")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(h.layout.Marketplaces, "acme")); !os.IsNotExist(err) {
 		t.Errorf("the refused checkout was left behind (%v)", err)
 	}
 }
@@ -916,10 +916,10 @@ func TestAResumedAttemptReusesAPinnedMarketplaceOnlyAtItsCommit(t *testing.T) {
 			t.Parallel()
 			h := pluginRun(t, controlplane.RunRequest{
 				RoleConfig: pluginConfig(t, runv1.PluginSpec{
-					Marketplaces: []runv1.PluginMarketplace{{Name: "playneta", URL: "playneta/claude-plugin", Ref: pinnedSHA}},
+					Marketplaces: []runv1.PluginMarketplace{{Name: "acme", URL: "acme/claude-plugin", Ref: pinnedSHA}},
 				}),
 			})
-			dir := filepath.Join(h.layout.Marketplaces, "playneta")
+			dir := filepath.Join(h.layout.Marketplaces, "acme")
 			if err := os.MkdirAll(filepath.Join(dir, ".git"), 0o700); err != nil {
 				t.Fatal(err)
 			}
@@ -959,7 +959,7 @@ func TestAMarketplaceAtABranchIsStillClonedAtThatBranch(t *testing.T) {
 	t.Parallel()
 	h := pluginRun(t, controlplane.RunRequest{
 		RoleConfig: pluginConfig(t, runv1.PluginSpec{
-			Marketplaces: []runv1.PluginMarketplace{{Name: "playneta", URL: "playneta/claude-plugin", Ref: "v1.2.0"}},
+			Marketplaces: []runv1.PluginMarketplace{{Name: "acme", URL: "acme/claude-plugin", Ref: "v1.2.0"}},
 		}),
 	})
 
@@ -967,7 +967,7 @@ func TestAMarketplaceAtABranchIsStillClonedAtThatBranch(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit %d, want 0 (%v)", code, run.Failure())
 	}
-	if clones := gitClones(h); !containsAll(clones, "--branch v1.2.0 https://github.com/playneta/claude-plugin") {
+	if clones := gitClones(h); !containsAll(clones, "--branch v1.2.0 https://github.com/acme/claude-plugin") {
 		t.Errorf("a tag was not cloned with --branch: %v", clones)
 	}
 }

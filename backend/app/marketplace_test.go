@@ -41,8 +41,8 @@ func (t fixedToken) MintToken(context.Context, string, runv1.GitProvider, time.D
 func TestAMarketplaceReportsTheNameItGivesItselfAndThePluginsItOffers(t *testing.T) {
 	files := &fakeRepoFiles{files: map[string]string{
 		".claude-plugin/marketplace.json": `{
-			"name": "playneta",
-			"metadata": {"description": "Playneta's plugins"},
+			"name": "acme",
+			"metadata": {"description": "Acme's plugins"},
 			"plugins": [
 				{"name": "infra-coder", "description": "Writes Terraform", "version": "1.2.0"},
 				{"name": "reviewer", "version": 3},
@@ -54,12 +54,12 @@ func TestAMarketplaceReportsTheNameItGivesItselfAndThePluginsItOffers(t *testing
 	}}
 	s := New(Options{Git: fixedToken("tok"), RepoFiles: files})
 
-	got, err := s.InspectMarketplace(context.Background(), " playneta/claude-plugin ", "main")
+	got, err := s.InspectMarketplace(context.Background(), " acme/claude-plugin ", "main")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !got.Found || got.Name != "playneta" || got.Description != "Playneta's plugins" ||
-		got.ManifestPath != ".claude-plugin/marketplace.json" || got.URL != "playneta/claude-plugin" {
+	if !got.Found || got.Name != "acme" || got.Description != "Acme's plugins" ||
+		got.ManifestPath != ".claude-plugin/marketplace.json" || got.URL != "acme/claude-plugin" {
 		t.Fatalf("inspected as %+v", got)
 	}
 	if files.token != "tok" {

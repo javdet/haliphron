@@ -66,8 +66,8 @@ Every field is optional.
   "resources": {"cpu": "2", "memory": "4Gi", "ephemeralStorage": "20Gi"},
   "toolPolicy": {"deny": ["Bash(rm:*)"]},
   "plugins": {
-    "marketplaces": [{"name": "playneta", "url": "playneta/claude-plugin"}],
-    "enabled": ["playneta-infra-coder@playneta"]
+    "marketplaces": [{"name": "acme", "url": "acme/claude-plugin"}],
+    "enabled": ["acme-infra-coder@acme"]
   },
   "configFiles": {
     "settings.coder.json": "{\"outputStyle\":\"concise\"}"
@@ -95,7 +95,7 @@ Every field is optional.
 | `ref` | string | branch, tag or full commit SHA; empty means the default branch. See [Pinning a marketplace](#pinning-a-marketplace) |
 
 The marketplace name is **not** derivable from the repository: a catalogue in
-`playneta/claude-plugin` may well call itself `playneta`, and that is the half
+`acme/claude-plugin` may well call itself `acme`, and that is the half
 after the `@`.
 
 Every `enabled` entry must name a marketplace the **same document** declares, or
@@ -145,8 +145,8 @@ claude-code or codex run ignores the list.
 
 ```json
 "plugins": {
-  "marketplaces": [{"name": "playneta", "url": "playneta/claude-plugin"}],
-  "enabled": ["playneta-infra-coder@playneta"],
+  "marketplaces": [{"name": "acme", "url": "acme/claude-plugin"}],
+  "enabled": ["acme-infra-coder@acme"],
   "opencode": ["opencode-wakatime@1.2.0"]
 }
 ```

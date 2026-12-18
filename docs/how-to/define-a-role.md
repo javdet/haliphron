@@ -101,8 +101,8 @@ marketplace — a git repository carrying a `.claude-plugin/marketplace.json`.
 ```sh
 -d '{
   "plugins": {
-    "marketplaces": [{"name": "playneta", "url": "playneta/claude-plugin"}],
-    "enabled": ["playneta-infra-coder@playneta"]
+    "marketplaces": [{"name": "acme", "url": "acme/claude-plugin"}],
+    "enabled": ["acme-infra-coder@acme"]
   }
 }'
 ```
@@ -110,7 +110,7 @@ marketplace — a git repository carrying a `.claude-plugin/marketplace.json`.
 `url` is `owner/repo` or an `https://` git URL. `enabled` is always
 `plugin@marketplace`, and the marketplace half is the name the **catalogue
 declares for itself**, which is not always the repository's: a catalogue in
-`playneta/claude-plugin` may call itself `playneta`. Check it with
+`acme/claude-plugin` may call itself `acme`. Check it with
 `claude plugin marketplace list` after adding the repository locally, or read
 the `name` at the top of its `marketplace.json`.
 
@@ -150,7 +150,7 @@ Pin a version with `ref`, a branch, a tag or a full commit SHA:
 
 ```sh
 -d '{"plugins": {"marketplaces": [
-      {"name": "playneta", "url": "playneta/claude-plugin",
+      {"name": "acme", "url": "acme/claude-plugin",
        "ref": "7c3f1a9e2b4d6f8a0c1e3b5d7f9a2c4e6b8d0f1a"}]}}'
 ```
 
@@ -186,8 +186,8 @@ control, turn it off:
 
 ```sh
 -d '{"plugins": {"trustRepositorySources": false,
-     "marketplaces": [{"name": "playneta", "url": "playneta/claude-plugin"}],
-     "enabled": ["playneta-infra-coder@playneta"]}}'
+     "marketplaces": [{"name": "acme", "url": "acme/claude-plugin"}],
+     "enabled": ["acme-infra-coder@acme"]}}'
 ```
 
 Then only the role's list is ever installed.

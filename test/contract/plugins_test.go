@@ -18,9 +18,9 @@ func TestAMarketplaceSourceIsOwnerRepoOrHTTPS(t *testing.T) {
 	t.Parallel()
 
 	good := []string{
-		"playneta/claude-plugin",
+		"acme/claude-plugin",
 		"anthropics/claude-code",
-		"https://github.com/playneta/claude-plugin",
+		"https://github.com/acme/claude-plugin",
 		"https://gitlab.example.com/group/subgroup/plugins.git",
 	}
 	for _, url := range good {
@@ -30,17 +30,17 @@ func TestAMarketplaceSourceIsOwnerRepoOrHTTPS(t *testing.T) {
 	}
 
 	bad := map[string]string{
-		"":                                    "the empty source",
-		"   ":                                 "whitespace only",
-		"git@github.com:playneta/plugins.git": "ssh, which the pod has no key for",
-		"http://github.com/a/b":               "plain http",
-		"file:///etc":                         "a local path, which only this process may name",
-		"/etc/passwd":                         "an absolute path",
-		"../../etc":                           "a traversal",
-		"--upload-pack=touch /tmp/x":          "a source that reads as a flag",
-		"-oProxyCommand=id":                   "the same, in the short form",
-		"https://":                            "no host",
-		"playneta/claude plugin":              "a space, which splits the argument",
+		"":                                "the empty source",
+		"   ":                             "whitespace only",
+		"git@github.com:acme/plugins.git": "ssh, which the pod has no key for",
+		"http://github.com/a/b":           "plain http",
+		"file:///etc":                     "a local path, which only this process may name",
+		"/etc/passwd":                     "an absolute path",
+		"../../etc":                       "a traversal",
+		"--upload-pack=touch /tmp/x":      "a source that reads as a flag",
+		"-oProxyCommand=id":               "the same, in the short form",
+		"https://":                        "no host",
+		"acme/claude plugin":              "a space, which splits the argument",
 	}
 	for url, why := range bad {
 		if got, err := runv1.PluginMarketplaceURL(url); err == nil {
@@ -52,11 +52,11 @@ func TestAMarketplaceSourceIsOwnerRepoOrHTTPS(t *testing.T) {
 func TestAPluginIsAlwaysNamedWithItsMarketplace(t *testing.T) {
 	t.Parallel()
 
-	plugin, marketplace, err := runv1.PluginID("playneta-infra-coder@playneta")
+	plugin, marketplace, err := runv1.PluginID("acme-infra-coder@acme")
 	if err != nil {
 		t.Fatalf("PluginID: %v", err)
 	}
-	if plugin != "playneta-infra-coder" || marketplace != "playneta" {
+	if plugin != "acme-infra-coder" || marketplace != "acme" {
 		t.Errorf("PluginID split to (%q, %q)", plugin, marketplace)
 	}
 
@@ -64,10 +64,10 @@ func TestAPluginIsAlwaysNamedWithItsMarketplace(t *testing.T) {
 	// CLIs would resolve it against every catalogue they know, and two
 	// marketplaces offering the same name would install whichever the CLI
 	// happened to prefer.
-	if _, _, err := runv1.PluginID("playneta-infra-coder"); err == nil {
+	if _, _, err := runv1.PluginID("acme-infra-coder"); err == nil {
 		t.Error("a bare plugin name was accepted; it names no marketplace")
 	}
-	for _, id := range []string{"", "@playneta", "plugin@", "a@b@c", "../x@y", "plug in@mkt"} {
+	for _, id := range []string{"", "@acme", "plugin@", "a@b@c", "../x@y", "plug in@mkt"} {
 		if _, _, err := runv1.PluginID(id); err == nil {
 			t.Errorf("PluginID(%q) was accepted", id)
 		}
@@ -78,7 +78,7 @@ func TestARoleMayNotEnableAPluginFromAMarketplaceItDoesNotDeclare(t *testing.T) 
 	t.Parallel()
 
 	spec := &runv1.PluginSpec{
-		Marketplaces: []runv1.PluginMarketplace{{Name: "playneta", URL: "playneta/claude-plugin"}},
+		Marketplaces: []runv1.PluginMarketplace{{Name: "acme", URL: "acme/claude-plugin"}},
 		Enabled:      []string{"something@elsewhere"},
 	}
 	field, err := runv1.ValidatePluginSpec(spec)
@@ -104,17 +104,17 @@ func TestValidationNormalisesSoBothSidesCompareTheSameStrings(t *testing.T) {
 	t.Parallel()
 
 	spec := &runv1.PluginSpec{
-		Marketplaces: []runv1.PluginMarketplace{{Name: " playneta ", URL: " playneta/claude-plugin ", Ref: " main "}},
-		Enabled:      []string{"  playneta-infra-coder@playneta  "},
+		Marketplaces: []runv1.PluginMarketplace{{Name: " acme ", URL: " acme/claude-plugin ", Ref: " main "}},
+		Enabled:      []string{"  acme-infra-coder@acme  "},
 	}
 	if field, err := runv1.ValidatePluginSpec(spec); err != nil {
 		t.Fatalf("%s: %v", field, err)
 	}
 	m := spec.Marketplaces[0]
-	if m.Name != "playneta" || m.URL != "playneta/claude-plugin" || m.Ref != "main" {
+	if m.Name != "acme" || m.URL != "acme/claude-plugin" || m.Ref != "main" {
 		t.Errorf("marketplace not normalised: %+v", m)
 	}
-	if spec.Enabled[0] != "playneta-infra-coder@playneta" {
+	if spec.Enabled[0] != "acme-infra-coder@acme" {
 		t.Errorf("enabled not normalised: %q", spec.Enabled[0])
 	}
 }
@@ -124,8 +124,8 @@ func TestADuplicateIsRefusedRatherThanInstalledTwice(t *testing.T) {
 
 	twice := &runv1.PluginSpec{
 		Marketplaces: []runv1.PluginMarketplace{
-			{Name: "playneta", URL: "playneta/a"},
-			{Name: "playneta", URL: "playneta/b"},
+			{Name: "acme", URL: "acme/a"},
+			{Name: "acme", URL: "acme/b"},
 		},
 	}
 	if _, err := runv1.ValidatePluginSpec(twice); err == nil {
@@ -284,18 +284,18 @@ func TestAnOpenCodePluginIsARegistryOrGitPackageAndNothingElse(t *testing.T) {
 	}
 
 	bad := map[string]string{
-		"":                                 "the empty spec",
-		"./plugins/mine":                   "a local path, which only this process may name",
-		"/opt/plugin":                      "an absolute path",
-		"file:../x":                        "a file: spec",
-		"https://example.com/plugin.tgz":   "a tarball fetched from anywhere",
-		"git+ssh://git@github.com/a/b":     "ssh, which the pod has no key for",
-		"--registry=https://evil.example":  "a spec that reads as a flag",
-		"Opencode-Plugin":                  "an upper-case npm name, which npm refuses",
-		"opencode-plugin@":                 "an @ with no version",
-		"opencode plugin":                  "a space, which splits the argument",
-		"github:acme/../etc":               "a traversal",
-		"github:acme/opencode-plugin#..":   "a ref that means something else",
+		"":                                  "the empty spec",
+		"./plugins/mine":                    "a local path, which only this process may name",
+		"/opt/plugin":                       "an absolute path",
+		"file:../x":                         "a file: spec",
+		"https://example.com/plugin.tgz":    "a tarball fetched from anywhere",
+		"git+ssh://git@github.com/a/b":      "ssh, which the pod has no key for",
+		"--registry=https://evil.example":   "a spec that reads as a flag",
+		"Opencode-Plugin":                   "an upper-case npm name, which npm refuses",
+		"opencode-plugin@":                  "an @ with no version",
+		"opencode plugin":                   "a space, which splits the argument",
+		"github:acme/../etc":                "a traversal",
+		"github:acme/opencode-plugin#..":    "a ref that means something else",
 		"opencode-plugin@1.0.0 || rm -rf /": "whitespace in the version",
 	}
 	for spec, why := range bad {

@@ -117,7 +117,7 @@ const attempts = {
 const LOG = `[init]     haliphron agent-runtime 0.1.0 (claude-code)
 [validate] run 01JD8QK3R4ZP7WN2XA5T6M9BCD, role coder, model claude-opus-5
 [clone]    https://github.com/acme/checkout @ main → 9f2c1ab
-[plugins]  marketplace playneta, installed playneta-infra-coder@playneta\n[role]     8 skills, 3 mcp servers, tool policy: write-in-workspace
+[plugins]  marketplace acme, installed acme-infra-coder@acme\n[role]     8 skills, 3 mcp servers, tool policy: write-in-workspace
 [run]      turn 1 · reading src/checkout/refund.go
 [run]      turn 2 · reading src/checkout/refund_test.go
 [run]      turn 6 · editing src/checkout/refund.go
@@ -136,8 +136,8 @@ const roles = [
       permissionMode: 'acceptEdits',
       toolPolicy: { allow: ['Read', 'Edit', 'Bash'] },
       plugins: {
-        marketplaces: [{ name: 'playneta', url: 'playneta/claude-plugin' }],
-        enabled: ['playneta-infra-coder@playneta'],
+        marketplaces: [{ name: 'acme', url: 'acme/claude-plugin' }],
+        enabled: ['acme-infra-coder@acme'],
       } },
     created_by: 'maria', updated_at: iso(9 * 86400000) },
   { name: 'code-reviewer',
@@ -152,8 +152,8 @@ const roles = [
     created_by: 'dmitri', updated_at: iso(2 * 86400000) },
   { name: 'devsecops',
     spec: { agent: 'claude-code',
-      plugins: { marketplaces: [{ name: 'playneta', url: 'playneta/claude-plugin' }],
-        enabled: ['security-review@playneta'], trustRepositorySources: false } },
+      plugins: { marketplaces: [{ name: 'acme', url: 'acme/claude-plugin' }],
+        enabled: ['security-review@acme'], trustRepositorySources: false } },
     created_by: 'dmitri', updated_at: iso(86400000) },
 ]
 
@@ -566,14 +566,14 @@ const routes = [
     if (!/^[\w.-]+\/[\w.-]+$/.test(url) && !url.startsWith('https://')) {
       return invalid('url', `${url} is neither owner/repo nor an https:// url`)
     }
-    if (url.includes('playneta')) {
+    if (url.includes('acme')) {
       return {
-        url, found: true, name: 'playneta', description: "Playneta's agents and skills",
+        url, found: true, name: 'acme', description: "Acme's agents and skills",
         manifest_path: '.claude-plugin/marketplace.json',
         plugins: [
-          { name: 'playneta-infra-coder', description: 'Terraform and Helm changes', version: '1.4.0' },
-          { name: 'playneta-reviewer', description: 'Reviews a pull request against the house rules' },
-          { name: 'playneta-oncall', description: 'Reads alerts and dashboards' },
+          { name: 'acme-infra-coder', description: 'Terraform and Helm changes', version: '1.4.0' },
+          { name: 'acme-reviewer', description: 'Reviews a pull request against the house rules' },
+          { name: 'acme-oncall', description: 'Reads alerts and dashboards' },
         ],
       }
     }

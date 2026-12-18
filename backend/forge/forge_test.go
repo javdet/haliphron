@@ -17,11 +17,11 @@ func TestEachForgeIsAskedForTheFileAtItsOwnAPIAddress(t *testing.T) {
 		source, ref, want string
 		provider          runv1.GitProvider
 	}{
-		{"playneta/claude-plugin", "",
-			"https://api.github.com/repos/playneta/claude-plugin/contents/.claude-plugin/marketplace.json",
+		{"acme/claude-plugin", "",
+			"https://api.github.com/repos/acme/claude-plugin/contents/.claude-plugin/marketplace.json",
 			runv1.GitProviderGitHub},
-		{"https://github.com/playneta/claude-plugin.git", "v1.2",
-			"https://api.github.com/repos/playneta/claude-plugin/contents/.claude-plugin/marketplace.json?ref=v1.2",
+		{"https://github.com/acme/claude-plugin.git", "v1.2",
+			"https://api.github.com/repos/acme/claude-plugin/contents/.claude-plugin/marketplace.json?ref=v1.2",
 			runv1.GitProviderGitHub},
 		{"https://github.example.com/org/repo", "feature/x",
 			"https://github.example.com/api/v3/repos/org/repo/contents/.claude-plugin/marketplace.json?ref=feature%2Fx",

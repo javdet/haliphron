@@ -749,8 +749,8 @@ the others.
 
 ```json
 {
-  "marketplaces": [{"name": "playneta", "url": "playneta/claude-plugin", "ref": "main"}],
-  "enabled": ["playneta-infra-coder@playneta"],
+  "marketplaces": [{"name": "acme", "url": "acme/claude-plugin", "ref": "main"}],
+  "enabled": ["acme-infra-coder@acme"],
   "opencode": ["opencode-wakatime@1.2.0"],
   "trustRepositorySources": true
 }
