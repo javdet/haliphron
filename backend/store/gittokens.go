@@ -163,10 +163,32 @@ func (s *Store) GitTokens(ctx context.Context, runID runv1.ULID) ([]GitToken, er
 	return out, rows.Err()
 }
 
+// retriedFailureClasses are the classes a controller retries on its own
+// (runv1.FailureClass.Retriable), as a text[] literal.
+var retriedFailureClasses = func() string {
+	var out []string
+	for _, c := range []runv1.FailureClass{runv1.FailureNone, runv1.FailureInfra, runv1.FailureAgent,
+		runv1.FailureGit, runv1.FailureConfig, runv1.FailureBudget} {
+		if c.Retriable() {
+			out = append(out, string(c))
+		}
+	}
+	return textArray(out)
+}()
+
 // RevocableGitTokens are tokens still held that no pod should be using any
 // more: the run is over, its lease went to another epoch, or a
 // newer token of the same scope has been out for longer than grace — long
 // enough for a clone or a push that started on the old one to finish.
+//
+// A run that is Failed with a class its controller retries on its own (infra,
+// git) is not over yet: the controller reports the failed attempt's terminal
+// phase and holds it through the pause before the next attempt, which comes
+// under the same epoch with the Secret the lease wrote, the tokens in it
+// included. Such a run's tokens are kept for grace after it failed, which is
+// longer than any pause between attempts (five minutes at most); a next
+// attempt's first report takes the run out of its terminal status, and one that
+// never comes leaves the tokens to be revoked after grace.
 //
 // Not claimed: two replicas may revoke the same token, and the second
 // revocation is a no-op GitHub answers 401 to.
@@ -178,14 +200,17 @@ func (s *Store) RevocableGitTokens(ctx context.Context, grace time.Duration, lim
 		WHERE t.ciphertext IS NOT NULL
 		  AND t.expires_at > now()
 		  AND (r.id IS NULL
-		       OR r.status IN `+terminalStatuses+`
+		       OR (r.status IN `+terminalStatuses+`
+		           AND NOT (r.status = 'Failed'
+		                    AND r.failure_class = ANY($3::text[])
+		                    AND COALESCE(r.finished_at > now() - make_interval(secs => $1), false)))
 		       OR r.lease_epoch > t.lease_epoch
 		       OR EXISTS (SELECT 1 FROM run_git_tokens n
 		                  WHERE n.run_id = t.run_id AND n.lease_epoch = t.lease_epoch
 		                    AND n.scope = t.scope AND n.created_at > t.created_at
 		                    AND n.created_at < now() - make_interval(secs => $1)))
 		ORDER BY t.expires_at
-		LIMIT $2`, grace.Seconds(), limit)
+		LIMIT $2`, grace.Seconds(), limit, retriedFailureClasses)
 	if err != nil {
 		return nil, fmt.Errorf("store: list revocable git tokens: %w", err)
 	}

@@ -346,6 +346,101 @@ func TestTheTokenOfAnExpiredLeaseIsRevokedAndItsValueErased(t *testing.T) {
 	}
 }
 
+// The controller holds a failed attempt's terminal phase through the pause
+// before its local retry, and the next attempt clones with the Secret the lease
+// wrote. A pass in that pause that took the run for over revoked the token the
+// next attempt clones with: an evicted session came back to "Invalid username
+// or token".
+func TestATokenSurvivesThePauseBeforeAControllersLocalRetry(t *testing.T) {
+	h, gh := newAppHarness(t, map[string]int64{"acme": 11})
+	p := newProbe(t, h, "east")
+	admitted := h.Submit(withRepos("https://github.com/acme/app"))
+	lease := p.LeaseOne()
+	if _, problem := p.Ack(admitted.ID, lease.Epoch); problem != nil {
+		t.Fatalf("ack: %+v", problem)
+	}
+	token := lease.Secrets[runv1.SecretKeyGitToken]
+	revoke := func() int {
+		t.Helper()
+		n, err := h.App.RevokeGitTokens(context.Background())
+		if err != nil {
+			t.Fatalf("revoke: %v", err)
+		}
+		return n
+	}
+	fail := func(attempt int32, class runv1.FailureClass) {
+		t.Helper()
+		finished := time.Now()
+		if _, problem := p.Report(clusterv1.RunObservation{
+			RunID: admitted.ID, Epoch: lease.Epoch, Attempt: attempt, Phase: runv1.PhaseFailed,
+			Reason: "Evicted", FailureClass: class, FinishedAt: &finished, ObservedAt: &finished,
+		}); problem != nil {
+			t.Fatalf("report attempt %d failed: %+v", attempt, problem)
+		}
+	}
+
+	if _, problem := p.Phase(admitted.ID, lease.Epoch, 1, runv1.PhaseRunning); problem != nil {
+		t.Fatalf("running: %+v", problem)
+	}
+	fail(1, runv1.FailureInfra)
+	if got := h.Run(admitted.ID).Status; got != "Failed" {
+		t.Fatalf("the run is %s after attempt 1 failed, want Failed", got)
+	}
+	if n := revoke(); n != 0 {
+		t.Fatalf("a pass during the retry pause revoked %d token(s); the next attempt clones with it", n)
+	}
+
+	if _, problem := p.Phase(admitted.ID, lease.Epoch, 2, runv1.PhasePending); problem != nil {
+		t.Fatalf("attempt 2 pending: %+v", problem)
+	}
+	if n := revoke(); n != 0 {
+		t.Fatalf("a pass during attempt 2 revoked %d token(s)", n)
+	}
+
+	// Attempt 2 fails the same way and the controller has no retry left: the
+	// token goes once the pause any retry would have taken is over.
+	fail(2, runv1.FailureInfra)
+	if n := revoke(); n != 0 {
+		t.Fatalf("revoked %d at once after a retriable failure", n)
+	}
+	h.exec(`UPDATE runs SET finished_at = now() - interval '16 minutes' WHERE id = $1`, admitted.ID)
+	if n := revoke(); n != 1 {
+		t.Fatalf("revoked %d once the pause was long over, want the lease's token", n)
+	}
+	if _, done := gh.snapshot(); len(done) != 1 || done[0] != token {
+		t.Fatalf("GitHub saw %v revoked, want the lease's token", done)
+	}
+}
+
+// A failure the controller does not retry ends the run, and its token goes on
+// the next pass.
+func TestATokenIsRevokedAtOnceWhenTheRunFailsForGood(t *testing.T) {
+	h, gh := newAppHarness(t, map[string]int64{"acme": 11})
+	p := newProbe(t, h, "east")
+	admitted := h.Submit(withRepos("https://github.com/acme/app"))
+	lease := p.LeaseOne()
+	if _, problem := p.Ack(admitted.ID, lease.Epoch); problem != nil {
+		t.Fatalf("ack: %+v", problem)
+	}
+	if _, problem := p.Phase(admitted.ID, lease.Epoch, 1, runv1.PhaseRunning); problem != nil {
+		t.Fatalf("running: %+v", problem)
+	}
+	finished := time.Now()
+	if _, problem := p.Report(clusterv1.RunObservation{
+		RunID: admitted.ID, Epoch: lease.Epoch, Attempt: 1, Phase: runv1.PhaseFailed,
+		Reason: "CloneFailed", FailureClass: runv1.FailureConfig, FinishedAt: &finished, ObservedAt: &finished,
+	}); problem != nil {
+		t.Fatalf("report failed: %+v", problem)
+	}
+	n, err := h.App.RevokeGitTokens(context.Background())
+	if err != nil {
+		t.Fatalf("revoke: %v", err)
+	}
+	if _, done := gh.snapshot(); n != 1 || len(done) != 1 || done[0] != lease.Secrets[runv1.SecretKeyGitToken] {
+		t.Fatalf("revoked %d, GitHub saw %v; want the run's token", n, done)
+	}
+}
+
 func TestTheGitHubAppIsStoredOnlyWhenGitHubAcceptsItAndItsKeyNeverComesBack(t *testing.T) {
 	gh := &fakeGitHub{installs: map[string]int64{"acme": 11}}
 	srv := httptest.NewServer(gh)

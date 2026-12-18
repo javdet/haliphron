@@ -3,6 +3,19 @@
 All notable changes to Haliphron are recorded here. The version is the content
 of `VERSION`, and it is the tag of the published images.
 
+## Unreleased
+
+### Fixed
+
+- **A controller's local retry clones with a live token.** While a failed attempt
+  waits for its retry, the controller reports it `Failed`, and the revocation pass
+  took the run for over and revoked its GitHub App token. The next attempt runs
+  under the same epoch with the token the lease carried, so its clone failed with
+  "Invalid username or token" — an evicted session, for one, ended `SessionLost`
+  on a failed clone instead of rerunning. A run `Failed` with a class the
+  controller retries (`infra`, `git`) now keeps its tokens for fifteen minutes
+  after it failed, longer than any pause before a retry.
+
 ## 0.8.2 — 2026-12-17
 
 ### Added

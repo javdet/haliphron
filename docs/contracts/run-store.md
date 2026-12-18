@@ -1308,7 +1308,14 @@ App token is minted; the lease fails the run with `GitCredentialUnavailable`.
 **What is revoked** is decided in one query, `RevocableGitTokens`: a token whose
 value is still held and which has not expired, of a run that is terminal
 or gone, or whose epoch has risen past the token's, or which a newer
-token of the same scope replaced more than fifteen minutes ago. Every replica
+token of the same scope replaced more than fifteen minutes ago. A run `Failed`
+with a class its controller retries on its own (`infra`, `git`) counts as
+terminal only fifteen minutes after its `finished_at`: the controller reports
+the failed attempt's terminal phase and holds it through the pause before the
+next attempt (five minutes at most), and that attempt runs under the same epoch
+with the Secret the lease wrote, the token in it included. Its first report
+takes the run out of its terminal status; a retry that never comes leaves the
+token to the next pass after the fifteen minutes. Every replica
 runs the pass every thirty seconds, without a leader and without claiming rows:
 a second revocation of one token is a no-op GitHub answers 401 to, and the
 second `MarkGitTokenRevoked` changes no row and records nothing.
