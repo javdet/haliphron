@@ -227,6 +227,18 @@ Docker hosts and agent images can stay on 0.8.1.
   checks the scope list a token reports should accept the two new values.
 - **Apache License 2.0.** The images are labelled `Apache-2.0`.
 
+## Upgrading to 0.8.3
+
+0.8.3 changes only the control plane and adds no migration; the runtime charts,
+Docker hosts and agent images can stay on 0.8.1 or 0.8.2.
+
+- **A local retry keeps its git token.** A run whose attempt failed with class
+  `infra` or `git` keeps its GitHub App tokens for fifteen minutes after it
+  failed, so the controller's retry, which clones with the token its lease
+  carried, no longer meets a token revoked during the pause before it. A run
+  that fails that way for good has its tokens revoked fifteen minutes later
+  rather than within a minute.
+
 ## Roll back
 
 ```sh

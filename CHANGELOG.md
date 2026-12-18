@@ -3,7 +3,7 @@
 All notable changes to Haliphron are recorded here. The version is the content
 of `VERSION`, and it is the tag of the published images.
 
-## Unreleased
+## 0.8.3 — 2026-12-18
 
 ### Fixed
 
