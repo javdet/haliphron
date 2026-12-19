@@ -53,6 +53,12 @@ type Backend struct {
 	// to assert is that the bytes arrived, and arrived once.
 	artifacts map[string][]byte
 
+	// roles are the installation's roles by name, deleted ones included;
+	// roleSource is the cluster whose manifests may write them (roles.go).
+	roles        map[string]*role
+	roleSource   runv1.ULID
+	roleRevision int64
+
 	clusters map[runv1.ULID]*cluster
 	byKID    map[string]runv1.ULID
 	// tokens maps an unspent bootstrap token to nothing, and a spent one to the
@@ -293,6 +299,7 @@ func New(opts ...Option) *Backend {
 		timings:   clusterv1.DefaultTimings(),
 		versions:  clusterv1.VersionRange{Min: "0.1.0", Max: "99.0.0"},
 		storage:   storageConfig{bucket: "haliphron", endpoint: "http://fake-storage.invalid"},
+		roles:     map[string]*role{},
 		clusters:  map[runv1.ULID]*cluster{},
 		byKID:     map[string]runv1.ULID{},
 		tokens:    map[string]*spentToken{defaultBootstrapToken: nil},

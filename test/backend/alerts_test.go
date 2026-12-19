@@ -360,7 +360,7 @@ func TestAnUnreadablePayloadIsA400(t *testing.T) {
 func TestANotificationAdmissionRefusesIsRecordedAndAnswered200(t *testing.T) {
 	h := newHarness(t)
 	rc := h.alertReceiver(t, nil)
-	if err := h.Store.DeleteRole(context.Background(), alertRole); err != nil {
+	if err := h.Store.DeleteRole(context.Background(), alertRole, "test"); err != nil {
 		t.Fatal(err)
 	}
 

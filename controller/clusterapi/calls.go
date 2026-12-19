@@ -15,7 +15,7 @@ import (
 	runv1 "github.com/automagicops/haliphron/api/run/v1"
 )
 
-// The eleven endpoints. Each returns either a decoded response or an error that
+// The endpoints. Each returns either a decoded response or an error that
 // carries an Action; no method interprets a status code on the caller's behalf,
 // with the single exception of the 204 on /leases, which is not a failure at
 // all and is reported as a nil response.
@@ -410,4 +410,34 @@ func (c *Client) IngestTurn(ctx context.Context, req clusterv1.TurnIngestRequest
 		"runID", req.RunID, "epoch", req.Epoch, "attempt", req.Attempt,
 		"turn", req.Turn.Turn, "duplicate", out.Duplicate)
 	return &out, nil
+}
+
+// SyncRole settles an AgentRole manifest with the role it describes.
+func (c *Client) SyncRole(ctx context.Context, name string, req clusterv1.RoleSyncRequest) (*clusterv1.RoleSyncResponse, error) {
+	auth, err := c.authed()
+	if err != nil {
+		return nil, err
+	}
+	var out clusterv1.RoleSyncResponse
+	if _, err := c.doMethod(ctx, http.MethodPut, "sync role", c.rolePath(name), auth, req, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// WithdrawRole settles the deletion of an AgentRole manifest.
+func (c *Client) WithdrawRole(ctx context.Context, name string, req clusterv1.RoleWithdrawRequest) (*clusterv1.RoleWithdrawResponse, error) {
+	auth, err := c.authed()
+	if err != nil {
+		return nil, err
+	}
+	var out clusterv1.RoleWithdrawResponse
+	if _, err := c.do(ctx, "withdraw role", c.rolePath(name)+"/withdraw", auth, req, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+func (c *Client) rolePath(name string) string {
+	return fmt.Sprintf("/clusters/%s/roles/%s", c.signer.ClusterID(), url.PathEscape(name))
 }

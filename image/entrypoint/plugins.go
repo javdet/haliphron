@@ -236,9 +236,9 @@ func (r *Run) resolvePlugins() (pluginSources, error) {
 		return pluginSources{}, err
 	}
 
-	// The role decides whether the repository may speak at all. A role that is
-	// silent on the question allows it, which is what makes the repository the
-	// first source rather than a fallback.
+	// The role decides whether the repository may speak at all, and a role
+	// that is silent on the question does not allow it: the repository is named
+	// by whoever started the run, not by whoever wrote the role.
 	//
 	// The files in question are `.claude/settings*.json`, which is claude-code's
 	// own format and says nothing about what codex or opencode should load. A

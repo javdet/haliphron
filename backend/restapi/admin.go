@@ -25,11 +25,32 @@ type roleResponse struct {
 	Name      string          `json:"name"`
 	Spec      json.RawMessage `json:"spec"`
 	CreatedBy string          `json:"created_by"`
+	UpdatedBy string          `json:"updated_by,omitempty"`
 	UpdatedAt time.Time       `json:"updated_at"`
+	Revision  int64           `json:"revision"`
+	// Manifest is set for a role an AgentRole manifest describes.
+	Manifest *roleManifest `json:"manifest,omitempty"`
+}
+
+type roleManifest struct {
+	ClusterID string `json:"cluster_id"`
+	Cluster   string `json:"cluster"`
+	// Synced false is a role saved through the API whose manifest the
+	// controller has not rewritten yet.
+	Synced bool `json:"synced"`
 }
 
 func roleView(r store.Role) roleResponse {
-	return roleResponse{Name: r.Name, Spec: r.Spec, CreatedBy: r.CreatedBy, UpdatedAt: r.UpdatedAt}
+	view := roleResponse{
+		Name: r.Name, Spec: r.Spec, CreatedBy: r.CreatedBy, UpdatedBy: r.UpdatedBy,
+		UpdatedAt: r.UpdatedAt, Revision: r.Revision,
+	}
+	if r.ManifestClusterID != "" {
+		view.Manifest = &roleManifest{
+			ClusterID: string(r.ManifestClusterID), Cluster: r.ManifestCluster, Synced: !r.ChangedSinceManifest(),
+		}
+	}
+	return view
 }
 
 func (s *Server) listRoles(w http.ResponseWriter, r *http.Request, c caller) {
@@ -66,17 +87,7 @@ func (s *Server) putRole(w http.ResponseWriter, r *http.Request, c caller) {
 		return
 	}
 
-	var (
-		role store.Role
-		err  error
-	)
-	if c.token.Allows(store.ScopeAdmin) {
-		role, err = s.app.PutRole(r.Context(), r.PathValue("name"), spec, c.Name())
-	} else {
-		// roles:write: an existing role of the token's limit, its credentials
-		// left as they are.
-		role, err = s.app.EditRole(r.Context(), r.PathValue("name"), spec, c.Access(), c.Name())
-	}
+	role, err := s.app.PutRole(r.Context(), r.PathValue("name"), spec, c.Name())
 	if err != nil {
 		s.failFor(w, r, err)
 		return
@@ -127,8 +138,8 @@ func (s *Server) inspectMarketplace(w http.ResponseWriter, r *http.Request, _ ca
 
 // deleteRole is a soft delete. Runs admitted under the role keep naming it:
 // their specs are frozen, and the role is part of what they froze.
-func (s *Server) deleteRole(w http.ResponseWriter, r *http.Request, _ caller) {
-	if err := s.app.Store().DeleteRole(r.Context(), r.PathValue("name")); err != nil {
+func (s *Server) deleteRole(w http.ResponseWriter, r *http.Request, c caller) {
+	if err := s.app.Store().DeleteRole(r.Context(), r.PathValue("name"), c.Name()); err != nil {
 		s.failFor(w, r, err)
 		return
 	}
@@ -166,6 +177,8 @@ type clusterResponse struct {
 	RegisteredAt    time.Time  `json:"registered_at"`
 	LastHeartbeatAt *time.Time `json:"last_heartbeat_at,omitempty"`
 	RevokedReason   string     `json:"revoked_reason,omitempty"`
+	// RoleSource is the one cluster whose AgentRole manifests write roles.
+	RoleSource bool `json:"role_source"`
 }
 
 func (s *Server) listClusters(w http.ResponseWriter, r *http.Request, _ caller) {
@@ -191,7 +204,7 @@ func (s *Server) listClusters(w http.ResponseWriter, r *http.Request, _ caller) 
 			CapacitySlots: c.CapacitySlots, FreeSlots: c.FreeSlots,
 			QuotaExhausted: c.QuotaExhausted, RegisteredAt: c.RegisteredAt,
 			LastHeartbeatAt: c.LastHeartbeatAt, RevokedReason: c.RevokedReason,
-			ActiveRuns: h.ActiveRuns,
+			ActiveRuns: h.ActiveRuns, RoleSource: c.RoleSource,
 		})
 	}
 	// No public key here, and no credential of any kind: there is none to
@@ -283,6 +296,32 @@ func (s *Server) revokeCluster(w http.ResponseWriter, r *http.Request, c caller)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+type patchClusterRequest struct {
+	RoleSource *bool `json:"role_source"`
+}
+
+// patchCluster names the cluster whose AgentRole manifests write the
+// installation's roles, or stops it. It is the only thing about a cluster that
+// is decided here: everything else is what its controller reports.
+func (s *Server) patchCluster(w http.ResponseWriter, r *http.Request, c caller) {
+	var req patchClusterRequest
+	if _, ok := s.decode(w, r, &req); !ok {
+		return
+	}
+	if req.RoleSource == nil {
+		s.fail(w, http.StatusUnprocessableEntity, "invalid_request", "role_source is required: true or false", "role_source")
+		return
+	}
+	cluster, err := s.app.SetRoleSource(r.Context(), runv1.ULID(r.PathValue("id")), *req.RoleSource, c.Name())
+	if err != nil {
+		s.failFor(w, r, err)
+		return
+	}
+	s.write(w, http.StatusOK, map[string]any{
+		"cluster_id": string(cluster.ID), "name": cluster.Name, "role_source": cluster.RoleSource,
+	})
 }
 
 // deleteCluster removes the row of a cluster that has been revoked and that no

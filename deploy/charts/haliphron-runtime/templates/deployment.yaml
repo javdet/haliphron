@@ -100,6 +100,10 @@ spec:
             - name: HALIPHRON_IMAGE_VOLUMES
               value: {{ .imageVolumes | default false | quote }}
             {{- end }}
+            {{- if (.Values.roleManifests | default dict).enabled }}
+            - name: HALIPHRON_ROLE_MANIFESTS
+              value: "true"
+            {{- end }}
             - name: HALIPHRON_LOG_LEVEL
               value: {{ .Values.controller.logLevel | quote }}
             {{- with .Values.controller.extraEnv }}

@@ -5,8 +5,10 @@ tool policy, MCP servers, plugins, environments, resource limits and a set of
 files. Define one when you find yourself sending the same settings with every
 run.
 
-You need a token carrying `admin`. Reading roles needs only `runs:read`; a
-token limited to some roles sees only those.
+You need a token carrying `admin`: nothing less changes a role. Reading roles
+needs only `runs:read` or `roles:read`; a token limited to some roles sees only
+those. To let people without `admin` propose changes, [manage roles through pull
+requests](manage-roles-through-pull-requests.md).
 
 In the UI, roles are under **Roles**. The form covers the common fields, and
 **Edit as JSON** edits the whole document, including the fields the form does
@@ -171,26 +173,30 @@ packages** in the form):
 
 ### Letting a repository choose instead
 
-By default a repository's own `.claude/settings.<role>.json` — its
-`extraKnownMarketplaces` and `enabledPlugins` — overrides the role's list, so a
-team can decide its own tooling without an admin editing the role. Falling back,
-in order: that file, then the role's list, then the repository's plain
-`.claude/settings.json`, then nothing. Those files are claude-code's format, so
-only a claude-code run reads them; a codex or opencode run takes its plugin
-list from the role alone. opencode itself also loads a repository's
-`opencode.json` and `.opencode/` while the role trusts the repository.
+By default only the role's list is installed. A repository is untrusted input,
+whoever starts a run names the repository, and a plugin is arbitrary code
+running beside the agent with the role's secrets.
 
-A plugin is arbitrary code running beside the agent with its privileges, and a
-repository is untrusted input. For a role that runs against code you do not
-control, turn it off:
+For a role that runs only against repositories you control, you can let each
+repository decide its own tooling:
 
 ```sh
--d '{"plugins": {"trustRepositorySources": false,
+-d '{"plugins": {"trustRepositorySources": true,
      "marketplaces": [{"name": "acme", "url": "acme/claude-plugin"}],
      "enabled": ["acme-infra-coder@acme"]}}'
 ```
 
-Then only the role's list is ever installed.
+Then a repository's own `.claude/settings.<role>.json` — its
+`extraKnownMarketplaces` and `enabledPlugins` — overrides the role's list.
+Falling back, in order: that file, then the role's list, then the repository's
+plain `.claude/settings.json`, then nothing. Those files are claude-code's
+format, so only a claude-code run reads them; a codex or opencode run takes its
+plugin list from the role alone.
+
+An opencode run also loads the repository's `opencode.json`, `.opencode/` and
+`AGENTS.md` only under a role that trusts the repository. opencode has one switch
+for all of them, so without it the repository's `AGENTS.md` is not read either:
+put what matters in the role's `systemPrompt`, or turn the trust on.
 
 ### If a marketplace is on an internal host
 

@@ -101,8 +101,8 @@ func (openCode) Env(r *Run) []string {
 	if !r.openCodeTrustsRepository() {
 		// The repository's opencode.json and .opencode/ — its plugins, which
 		// are JavaScript run inside the CLI, its agents, its MCP servers — are
-		// the repository choosing what runs beside the agent, which is what
-		// trustRepositorySources: false forbids. The switch also drops the
+		// the repository choosing what runs beside the agent, which only
+		// trustRepositorySources: true allows. The switch also drops the
 		// repository's AGENTS.md; that is its documented cost.
 		env = append(env, "OPENCODE_DISABLE_PROJECT_CONFIG=1")
 	}

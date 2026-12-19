@@ -500,7 +500,7 @@ func TestScheduleAgentRefusesAtCallTimeWhatWouldNotAdmit(t *testing.T) {
 	}
 	parent := h.Submit(func(r *run.SubmitRequest) { r.Role = "infra" })
 	token := h.aRunToken(parent.ID).Secret
-	if err := h.Store.DeleteRole(ctx, "infra"); err != nil {
+	if err := h.Store.DeleteRole(ctx, "infra", "test"); err != nil {
 		t.Fatal(err)
 	}
 	soon := time.Now().Add(time.Hour).UTC().Format(time.RFC3339)

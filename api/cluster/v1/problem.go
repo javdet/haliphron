@@ -70,7 +70,13 @@ const (
 	// CodeGitCredentialUnavailable is a forge that would not mint a token.
 	// Action retry when the forge failed, fatal when it refused for good —
 	// the App lost its installation or its access to the repository.
-	CodeGitCredentialUnavailable  ProblemCode = "GitCredentialUnavailable"
+	CodeGitCredentialUnavailable ProblemCode = "GitCredentialUnavailable"
+	// CodeNotRoleSource is a role sync from a cluster no admin named as the
+	// installation's role source. Action fatal.
+	CodeNotRoleSource ProblemCode = "NotRoleSource"
+	// CodeInvalidRole is a manifest whose spec the role rules refuse; Detail
+	// names the field. Action fatal: the role stays as it was.
+	CodeInvalidRole               ProblemCode = "InvalidRole"
 	CodeEpochMismatch             ProblemCode = "EpochMismatch"
 	CodeRunLeasedByAnotherCluster ProblemCode = "RunLeasedByAnotherCluster"
 	CodeRunTerminal               ProblemCode = "RunTerminal"

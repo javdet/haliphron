@@ -280,6 +280,8 @@ them.
 | `/ingest/completion` | (runID, attempt) | 200, `duplicate: true` |
 | `/ingest/artifacts` | (runID, key) | 200, `duplicate: true` — the same bytes under the same key changed nothing |
 | `/leases/{id}/messages` | a read | the same messages; marking them delivered again changes nothing |
+| `PUT /clusters/{id}/roles/{name}` | the spec | `unchanged`, the same revision |
+| `/clusters/{id}/roles/{name}/withdraw` | the name | `notManaged`: nothing is left to settle |
 | `/ingest/turns` | (runID, turn) | 200, `duplicate: true`: the first report of a turn stands, whichever attempt or epoch repeats it |
 
 The idempotency of `/register` keyed on the pair is not decoration. A controller
@@ -575,6 +577,58 @@ An older controller has no such route; the pod's request gets a 404 and the pod
 keeps the token the lease carried. That is the one-hour bound the run had
 before, not a failure.
 
+## 10c. Role manifests
+
+One cluster of an installation may describe its roles as `AgentRole` manifests
+in the controller's own namespace ([CRD contract](agentrun-crd.md), §19). The
+controller sends what they say; the backend validates and decides. As everywhere
+here, the controller calls and the backend answers.
+
+- **An admin names the cluster.** `PATCH /api/v1/clusters/{id}` with
+  `role_source`. The controller cannot claim it, in registration or in a
+  heartbeat: a role may name any managed secret, so writing roles is reading
+  every secret, and a compromised target cluster must not be one step from that.
+  Any other cluster gets `403 NotRoleSource`, fatal, on both calls.
+- **`PUT /clusters/{clusterID}/roles/{name}` settles a manifest with its role.**
+  It carries `spec` and `baseRevision`, the revision the manifest last agreed
+  with (0 if never). The answer is an outcome, the role's `revision` and, with
+  `superseded`, its `spec`. It may be repeated at any time.
+
+| Outcome | When | The controller |
+|---|---|---|
+| `applied` | the manifest is new to the role, or only it changed | records the revision |
+| `unchanged` | the two say the same | records the revision |
+| `superseded` | the role was changed through the API since they agreed, whether or not the manifest changed too | writes `spec` into the manifest, records the revision |
+| `deleted` | the role was deleted through the API since they agreed | deletes the manifest |
+
+- **The API wins, and only over a change it made.** The backend remembers the
+  revision it last took from the manifest. A controller that died before it
+  recorded an `applied` comes back with an old `baseRevision`; the revision it
+  has not seen is its own, and its manifest is applied.
+- **Never heard of is not deleted.** `deleted` needs the deleted role's row. A
+  backend restored from a backup answers `applied` for a role it lost, not an
+  instruction to delete a manifest.
+- **The comparison is of documents.** Key order means nothing, and `null` is an
+  absent key: a manifest cannot hold one.
+- **A refused spec is `422 InvalidRole`, fatal**, with the field in `detail`. The
+  role stays as it was. The rules are those of `PUT /api/v1/roles/{name}`.
+- **`POST …/{name}/withdraw` settles the deletion of a manifest**, with `spec`,
+  `baseRevision` and `orphan`. The role is deleted with it (`deleted`), or kept
+  and released to the API when `orphan` is set or the API changed the role since
+  (`released`). `notManaged` is a role this cluster's manifest never held. Every
+  answer lets the manifest go; no answer keeps it.
+- **`roleRevisions` in the heartbeat's response** is the current revision of every
+  role this cluster's manifests describe. It is present for the role source only,
+  `{}` for none. A manifest whose recorded revision differs, or whose name is
+  missing, is synced again. Nothing is deleted on the strength of an absence.
+
+A role holds a system prompt and `env` values. Neither body is logged on either
+side, and the answer to a sync is `no-store`.
+
+An older backend has no such route and sends no `roleRevisions`: the manifests
+report `ControlPlaneUnavailable` and change nothing. An older controller never
+calls, and ignores the field. A Docker host has no manifests and never calls.
+
 ## 11. Version compatibility
 
 The control plane and the `haliphron-runtime` chart are installed **separately
@@ -785,6 +839,16 @@ means. The test asserts the assignment is kept.
 - [x] values from `secrets` are absent from the created CR's `spec`
 - [x] `roleConfig` from the lease ended up in the ConfigMap, and only its name in the CR
 - [x] a spec some of whose fields this cluster's CRD prunes gives `ack {accepted: false, code: SpecFieldsPruned}` rather than a run with a silently lost setting
+
+**Role manifests** (§10c; [test/backend](../../test/backend),
+[test/controller](../../test/controller)):
+
+- [x] a cluster no admin named is refused, and deleting a manifest there is not held up
+- [x] a role changed through the API rewrites its manifest, and a manifest put back afterwards is applied
+- [x] a lost answer to `applied` is not a conflict
+- [x] a refused spec leaves the role, and the status names the field
+- [x] a role the CRD cannot hold is reported, not written back short
+- [x] a deleted manifest waits for an unreachable backend
 
 The two fakes — `FakeBackend` and `FakeController` — are part of the contract's
 deliverable, not a test utility belonging to one of the teams. They are the only

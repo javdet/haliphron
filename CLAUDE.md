@@ -125,7 +125,7 @@ not a stale doc.
 | Contract | Semantics | Shape |
 |---|---|---|
 | Cluster API (backend ↔ controller) | `docs/contracts/cluster-api.md` | `api/cluster/v1/openapi.yaml` |
-| `AgentRun` CRD (controller ↔ k8s) | `docs/contracts/agentrun-crd.md` | `api/agentrun/v1alpha1` |
+| `AgentRun` and `AgentRole` CRDs (controller ↔ k8s) | `docs/contracts/agentrun-crd.md` | `api/agentrun/v1alpha1` |
 | Agent runtime (controller ↔ pod) | `docs/contracts/agent-runtime.md` | `api/runtime/v1`, `api/run/v1` |
 | State store | `docs/contracts/run-store.md` | `db/migrations`, `db/queries` |
 | Docker host runtime (controller ↔ Docker, the host's network) | `docs/contracts/docker-host.md` | `dockerhost/state`, `dockerhost/launcher`, `deploy/dockerhost` |
@@ -141,7 +141,7 @@ Naming convention across the wire: machine contracts (Cluster API, CRD, pod webh
 ### Generated artifacts, never hand-edited
 
 `api/**/zz_generated.deepcopy.go`, `config/crd/bases/`, `config/rbac/role.yaml`, and the
-runtime chart's `templates/crd.yaml` + `templates/rbac-controller.yaml`. Change the Go types
+runtime chart's `templates/crd.yaml`, `templates/crd-agentroles.yaml` + `templates/rbac-controller.yaml`. Change the Go types
 or the `+kubebuilder:` markers, then `make generate chart-gen`, and commit the results —
 `make verify` is what catches a miss.
 
@@ -316,6 +316,19 @@ limited token never reaches a run without a role. `runs.allowed_roles` is writte
 refuses any change; a per-run token is held to its run's value (`app.AccessOf`), so an agent cannot
 start a role its team cannot. A schedule's fires use `schedules.allowed_roles`, the limit of whoever
 last saved it. Never filter `SetLock`'s answer by role: the later of two locks must see the earlier.
+
+**Only an admin writes a role, or the one cluster an admin named.** There is no
+`roles:write` scope: a role names plugins, an image and secrets, so editing any
+part of it is running code with them. `AgentRole` manifests are the other way in
+(`controller/rolemanifest`, `app/rolemanifests.go`, `cluster-api.md` §10c).
+`clusters.role_source` is set only by `SetRoleSource`, never from a controller's
+word. `roles.revision` is raised only by its trigger. When both sides changed the
+API wins, but only over a revision that is not the manifest's own
+(`manifest_revision`). The controller reads an `AgentRole` as a document, never
+through the Go type, and dry-runs the write back: a dropped key would be sent up
+as a change. Never log a role's spec. A repository chooses plugins only under
+`trustRepositorySources: true`, and the backend writes that decision into every
+lease.
 
 **In the image, `persist` runs right after the result exists** — what has been paid for is made
 durable before anything else allowed to fail, so a retry never pays for the model twice.

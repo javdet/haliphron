@@ -7,6 +7,7 @@ import {
   useCreateBootstrapToken,
   useDeleteCluster,
   useRevokeCluster,
+  useSetRoleSource,
 } from '../api/hooks'
 import { ClusterBadge } from '../components/StatusBadge'
 import { Card, CopyButton, Dialog, Empty, ErrorBanner, Field, Spinner, Time } from '../components/ui'
@@ -66,6 +67,51 @@ function RevokeDialog({ cluster, onClose }: { cluster: Cluster; onClose: () => v
       <Field label="Reason" hint="Recorded in the audit log.">
         <input value={reason} onChange={(e) => setReason(e.target.value)} />
       </Field>
+    </Dialog>
+  )
+}
+
+function RoleSourceDialog({ cluster, onClose }: { cluster: Cluster; onClose: () => void }) {
+  const set = useSetRoleSource()
+  const on = !cluster.role_source
+  return (
+    <Dialog
+      title={on ? `Take roles from ${cluster.name}` : `Stop taking roles from ${cluster.name}`}
+      onClose={onClose}
+      footer={
+        <>
+          <button className="ghost" onClick={onClose}>
+            Cancel
+          </button>
+          <button
+            className={on ? 'danger' : 'primary'}
+            disabled={set.isPending}
+            onClick={() => set.mutate({ id: cluster.cluster_id, on }, { onSuccess: onClose })}
+          >
+            {set.isPending ? 'Saving…' : on ? 'Make it the role source' : 'Stop'}
+          </button>
+        </>
+      }
+    >
+      <ErrorBanner error={set.error} what="change the role source" />
+      {on ? (
+        <>
+          <p className="small muted" style={{ margin: 0 }}>
+            AgentRole manifests in the controller's namespace will create, change and delete the
+            installation's roles. A role can hand an agent any secret stored here, so whoever may
+            write agentroles in that namespace becomes an admin as far as roles go.
+          </p>
+          <p className="small muted" style={{ margin: 0 }}>
+            The controller also needs <span className="mono">roleManifests.enabled</span> in its Helm
+            release. Only one cluster can be the source.
+          </p>
+        </>
+      ) : (
+        <p className="small muted" style={{ margin: 0 }}>
+          Its roles stay as they are and are managed here from now on. The manifests stay in the
+          cluster and have no effect.
+        </p>
+      )}
     </Dialog>
   )
 }
@@ -196,6 +242,7 @@ export function ClustersPage() {
   const bootstrap = useBootstrapTokens()
   const [revoking, setRevoking] = useState<Cluster | null>(null)
   const [deleting, setDeleting] = useState<Cluster | null>(null)
+  const [sourcing, setSourcing] = useState<Cluster | null>(null)
   const [minting, setMinting] = useState(false)
 
   return (
@@ -240,7 +287,10 @@ export function ClustersPage() {
                       {cluster.quota_exhausted && <div className="badge warn">quota</div>}
                     </td>
                     <td>
-                      <div>{cluster.name}</div>
+                      <div>
+                        {cluster.name}{' '}
+                        {cluster.role_source && <span className="badge idle">role source</span>}
+                      </div>
                       <div className="mono small faint">{cluster.cluster_id}</div>
                       {cluster.revoked_reason && (
                         <div className="small muted">{cluster.revoked_reason}</div>
@@ -267,15 +317,22 @@ export function ClustersPage() {
                     <td className="small muted">
                       <Time at={cluster.last_heartbeat_at} />
                     </td>
-                    <td className="nowrap">
+                    <td>
                       {cluster.status === 'Revoked' ? (
                         <button className="sm ghost" onClick={() => setDeleting(cluster)}>
                           Delete
                         </button>
                       ) : (
-                        <button className="sm danger" onClick={() => setRevoking(cluster)}>
-                          Revoke
-                        </button>
+                        <>
+                          {!isDocker(cluster) && (
+                            <button className="sm ghost" onClick={() => setSourcing(cluster)}>
+                              {cluster.role_source ? 'Stop role source' : 'Role source'}
+                            </button>
+                          )}
+                          <button className="sm danger" onClick={() => setRevoking(cluster)}>
+                            Revoke
+                          </button>
+                        </>
                       )}
                     </td>
                   </tr>
@@ -334,6 +391,7 @@ export function ClustersPage() {
       </div>
 
       {revoking && <RevokeDialog cluster={revoking} onClose={() => setRevoking(null)} />}
+      {sourcing && <RoleSourceDialog cluster={sourcing} onClose={() => setSourcing(null)} />}
       {deleting && <DeleteDialog cluster={deleting} onClose={() => setDeleting(null)} />}
       {minting && <NewBootstrapTokenDialog onClose={() => setMinting(false)} />}
     </>

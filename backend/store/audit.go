@@ -41,6 +41,7 @@ const (
 	AuditClusterRevoked    = "cluster.revoked"
 	AuditClusterStale      = "cluster.unreachable"
 	AuditClusterDeleted    = "cluster.deleted"
+	AuditClusterRoleSource = "cluster.role_source_changed"
 
 	AuditTokenRemoved      = "token.removed"
 	AuditTokenRolesChanged = "token.roles_changed"
@@ -68,7 +69,10 @@ const (
 
 	AuditChatIntegrationSaved = "chat_integration.saved"
 	AuditRoleSeeded           = "role.seeded"
-	AuditRoleEdited           = "role.edited"
+	AuditRoleSaved            = "role.saved"
+	AuditRoleDeleted          = "role.deleted"
+	AuditRoleManifestApplied  = "role.manifest_applied"
+	AuditRoleManifestReleased = "role.manifest_released"
 	AuditRunRetentionSaved    = "run_retention.saved"
 	AuditTokenRetentionSaved  = "token_retention.saved"
 	AuditRunLimitsSaved       = "run_limits.saved"

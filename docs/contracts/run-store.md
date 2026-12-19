@@ -611,17 +611,31 @@ The limit is the only thing about a token that changes after it is issued.
 the same transaction. A `run-mcp` row stores no limit of its own and cannot be
 changed.
 
-**A role edited without `admin` is replaced only over the spec it was checked
-against.** The scopes `roles:read` and `roles:write` reach the roles of the
-token's limit; they are values of `api_tokens.scopes` and need no column.
-`roles:write` edits an existing role and may not change its `secretEnv` or
-`modelCredential` (`app.EditRole`). That check is made against the row it
-replaces: `EditRole` (`backend/store/roles.go`) is `UPDATE roles … WHERE name =
-$1 AND deleted_at IS NULL AND spec = <the spec read>`, and a statement that
-changes no row is `ErrRoleChanged` while the role is live and `ErrNotFound`
-once it is not. It never inserts, so an editor never brings a deleted role back,
-and it writes the `role.edited` audit record (the role's name, never its spec)
-in the same transaction. An admin's `UpsertRole` is not fenced.
+**Only `admin` writes a role through the API.** `roles:read` is a value of
+`api_tokens.scopes` and reaches the roles of the token's limit. `roles:write`
+(0.8.2) is no longer one: 0034 turned it into `roles:read` on every token. Every
+save and deletion writes its audit record (`role.saved`, `role.deleted`) in the
+same transaction, with the role's name and revision and never its spec.
+
+**A role has a revision, and a manifest records the one it agreed with** (0035).
+`roles.revision` comes from one sequence for the whole table and is raised by the
+trigger `roles_revision` when the spec or `deleted_at` changes, whichever
+statement writes; saving an equal spec does not move it. It is never repeated,
+not even by a role deleted and created again, so two equal revisions are one
+state. `manifest_cluster_id` is the cluster whose `AgentRole` manifest describes
+the role, and `manifest_revision` the revision the two last agreed on:
+`revision <> manifest_revision` is "changed through the API since". Only
+`ApplyRoleManifest` and `WithdrawRoleManifest` (`backend/store/rolemanifests.go`)
+set them, each fenced on the revision the decision was made against
+(`ErrRoleChanged` decides again).
+
+**At most one cluster writes roles from manifests, and an admin names it.**
+`clusters.role_source` is held to one row by `clusters_one_role_source`, is never
+true for a Docker host or a revoked cluster, and is never set from anything a
+controller says. Both manifest writes read it under `FOR SHARE` in their own
+transaction, which `SetRoleSource` and `RevokeCluster` wait for: a cluster turned
+off writes nothing afterwards. Turning it off clears `manifest_cluster_id` and
+`manifest_revision` and leaves the roles.
 
 `runs.allowed_roles` is the limit of the caller that admitted the run, and it is
 what the run's own `run-mcp` token is held to. Like `lineage`, it is written
@@ -1533,6 +1547,15 @@ The Slack adapter is exercised end to end in the same suite
 - [x] the same event handled by two replicas starts one run
 - [x] the integration keeps both tokens write-only
 - [x] the default roles are seeded once and stay deleted when deleted
+
+Role manifests are store and `app` together
+(`rolemanifests_test.go` there, `role_manifests_test.go` for the migrations):
+
+- [x] only the cluster an admin named writes roles, and there is at most one
+- [x] a role changed through the API wins over its manifest, changed or not; a revision that is the manifest's own is no conflict
+- [x] a manifest the rules refuse leaves the role as it was
+- [x] deleting a manifest deletes only a role it held, unless it is orphaned or the API changed it
+- [x] `roles:write` becomes `roles:read`, and every role gets a revision of its own
 - [x] an integration configured by the environment cannot be saved from the UI, and its tokens are never returned
 
 The Telegram adapter is exercised end to end in the same suite

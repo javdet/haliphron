@@ -149,6 +149,14 @@ func (s *Service) Heartbeat(ctx context.Context, cluster store.Cluster,
 		resp.UnknownRuns = lost
 	}
 
+	if cluster.RoleSource {
+		revisions, err := s.store.ManifestRoleRevisions(ctx, cluster.ID)
+		if err != nil {
+			return clusterv1.HeartbeatResponse{}, err
+		}
+		resp.RoleRevisions = &revisions
+	}
+
 	return resp, nil
 }
 

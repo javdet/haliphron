@@ -123,7 +123,7 @@ export function split(spec: RoleSpec | undefined): RoleFormState {
     openCodePlugins: s.plugins?.opencode ?? [],
     // Unset means true. The default is the product decision and the form must
     // not turn "the role never said" into "the role said no".
-    trustRepositorySources: s.plugins?.trustRepositorySources ?? true,
+    trustRepositorySources: s.plugins?.trustRepositorySources ?? false,
     mcpServers: s.mcpServers ?? [],
     env: s.env ?? [],
     secretEnv: s.secretEnv ?? [],
@@ -184,7 +184,7 @@ export function merge(form: RoleFormState): RoleSpec {
     ...(form.openCodePlugins.length ? { opencode: form.openCodePlugins } : {}),
     // Only sent when it is not the default, so a role that never had an opinion
     // does not acquire one by being opened in this form.
-    ...(form.trustRepositorySources ? {} : { trustRepositorySources: false }),
+    ...(form.trustRepositorySources ? { trustRepositorySources: true } : {}),
   }
   set('plugins', plugins, Object.keys(plugins).length > 0)
 
@@ -507,11 +507,12 @@ export function RoleForm({
           Let a repository choose its own plugins
         </label>
         <span className="hint">
-          When on, a repository's own <span className="mono">.claude/settings.&lt;role&gt;.json</span>{' '}
+          Off unless you turn it on. When on, a repository's own <span className="mono">.claude/settings.&lt;role&gt;.json</span>{' '}
           overrides the list above, and an opencode run loads the repository's{' '}
-          <span className="mono">opencode.json</span> and <span className="mono">.opencode/</span>. That
-          is convenient, and it lets a repository decide which code runs beside the agent — turn it off
-          for roles that run against code you do not control.
+          <span className="mono">opencode.json</span> and <span className="mono">.opencode/</span>{' '}
+          (off, it also skips the repository's <span className="mono">AGENTS.md</span>). Whoever starts
+          a run names the repository, so this lets them decide which code runs beside the agent, with
+          the role's secrets.
         </span>
       </Section>
 

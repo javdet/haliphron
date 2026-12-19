@@ -312,7 +312,7 @@ func TestTheDefaultRolesAreSeededOnceAndStayDeletedWhenDeleted(t *testing.T) {
 	if again, err := h.App.EnsureDefaultRoles(ctx); err != nil || len(again) != 0 {
 		t.Errorf("a second start seeded %v, %v", again, err)
 	}
-	if err := h.Store.DeleteRole(ctx, app.DefaultChatRole); err != nil {
+	if err := h.Store.DeleteRole(ctx, app.DefaultChatRole, "test"); err != nil {
 		t.Fatal(err)
 	}
 	if again, err := h.App.EnsureDefaultRoles(ctx); err != nil || len(again) != 0 {

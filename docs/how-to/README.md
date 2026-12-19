@@ -37,6 +37,8 @@ What callers do, whether that caller is a person, a script or another agent.
   — one run, a working repository and others beside it.
 - [Define a role](define-a-role.md) — reusable configuration, so the same
   settings stop travelling with every request.
+- [Manage roles through pull requests](manage-roles-through-pull-requests.md) —
+  roles as `AgentRole` manifests in a reviewed repository.
 - [Give runs a git token and a model key](provide-run-credentials.md) — the
   two credentials every real run needs, and how to keep them out of prompts.
 - [Connect a Mattermost bot](connect-a-mattermost-bot.md) — mentions of a bot

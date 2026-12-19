@@ -402,7 +402,7 @@ export interface PluginSpec {
    * installed with `opencode plugin add`. Read by opencode runs only.
    */
   opencode?: string[]
-  /** Unset means true: the repository's own settings may choose plugins. */
+  /** Unset means false: only a role that says true lets the repository choose plugins. */
   trustRepositorySources?: boolean
 }
 
@@ -492,7 +492,16 @@ export interface Role {
   /** Stored and replaced whole; unknown keys survive a round trip. */
   spec: RoleSpec
   created_by: string
+  updated_by?: string
   updated_at: string
+  revision?: number
+  /** Set for a role an AgentRole manifest describes, in the cluster named here. */
+  manifest?: {
+    cluster_id: string
+    cluster: string
+    /** False until the controller has rewritten the manifest after a save here. */
+    synced: boolean
+  }
 }
 
 export type RuntimeKind = 'kubernetes' | 'docker'
@@ -523,6 +532,8 @@ export interface Cluster {
   registered_at: string
   last_heartbeat_at?: string
   revoked_reason?: string
+  /** The one cluster whose AgentRole manifests write the installation's roles. */
+  role_source?: boolean
 }
 
 /** A p50 and a p95, in seconds; null when nothing in the window was measured. */
@@ -616,13 +627,12 @@ export interface BootstrapTokenSecret {
 }
 
 /**
- * roles:read reads the roles of the token's limit (every role without one);
- * roles:write also edits them, but neither creates nor deletes a role, nor
- * changes its secretEnv or modelCredential. admin implies every scope.
+ * roles:read reads the roles of the token's limit (every role without one).
+ * Only admin, which implies every scope, changes a role.
  */
-export type Scope = 'runs:read' | 'runs:write' | 'roles:read' | 'roles:write' | 'admin'
+export type Scope = 'runs:read' | 'runs:write' | 'roles:read' | 'admin'
 
-export const SCOPES: Scope[] = ['runs:read', 'runs:write', 'roles:read', 'roles:write', 'admin']
+export const SCOPES: Scope[] = ['runs:read', 'runs:write', 'roles:read', 'admin']
 
 /** user and service tokens are minted by hand; run-mcp is minted for each run. */
 export type TokenKind = 'user' | 'service' | 'run-mcp'

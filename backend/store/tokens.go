@@ -27,21 +27,21 @@ const (
 	TokenKindRunMCP  = "run-mcp"
 )
 
-// Scopes. Three matching the three platform roles in v1, and two that hand a
+// Scopes. Three matching the three platform roles in v1, and one that shows a
 // team its own roles without admin; a fine-grained model is phase 4 and gets a
 // table rather than more strings.
 //
-// roles:read and roles:write reach the roles of the token's role limit, every
-// role without one, as everything else a limited token does. roles:write
-// edits an existing role and implies roles:read; creating and deleting a
-// role, and the fields that hand a run an installation credential, stay
-// admin's (app.EditRole).
+// roles:read reaches the roles of the token's role limit, every role without
+// one, as everything else a limited token does. Nothing short of admin writes a
+// role: a role names the plugins, the image and the secrets an agent runs with,
+// so whoever can edit one can run any code with them. There was a roles:write
+// scope in 0.8.2; migration 0034 turned it into roles:read, and a team proposes
+// changes through an AgentRole manifest in a reviewed repository instead.
 const (
-	ScopeRunsRead   = "runs:read"
-	ScopeRunsWrite  = "runs:write"
-	ScopeRolesRead  = "roles:read"
-	ScopeRolesWrite = "roles:write"
-	ScopeAdmin      = "admin"
+	ScopeRunsRead  = "runs:read"
+	ScopeRunsWrite = "runs:write"
+	ScopeRolesRead = "roles:read"
+	ScopeAdmin     = "admin"
 )
 
 // TokenPrefix tells a platform token from a cluster JWT at a glance, in a log
@@ -80,12 +80,8 @@ func (t Token) Allows(scope string) bool {
 // does, as it did before the role scopes: whoever starts runs under a role may
 // see what it configures.
 func (t Token) MayReadRoles() bool {
-	return t.Allows(ScopeRunsRead) || t.Allows(ScopeRolesRead) || t.Allows(ScopeRolesWrite)
+	return t.Allows(ScopeRunsRead) || t.Allows(ScopeRolesRead)
 }
-
-// MayEditRoles reports whether the token may change a role: admin without
-// bounds, roles:write within app.EditRole's.
-func (t Token) MayEditRoles() bool { return t.Allows(ScopeRolesWrite) }
 
 // RoleAllowed reports whether a role limit reaches a role. A nil limit reaches
 // every role and the runs without one; a limit that is set reaches only the

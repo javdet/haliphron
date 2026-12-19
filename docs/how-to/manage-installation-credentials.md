@@ -106,32 +106,15 @@ the limit they were started under. In the UI, the same choice is under
 **Settings → API tokens**: when you mint a token, or with **Roles** on an
 existing token.
 
-## Let a team read or edit its own roles
+## Let a team read its own roles
 
-Add `roles:read` to let the token read the whole spec of its roles, or
-`roles:write` to let it edit them too, over REST (`PUT /api/v1/roles/{name}`) or
-MCP (`put_role`). They act on the roles in `allowed_roles`, or every role
-without a limit.
+Add `roles:read` to let the token read the whole spec of its roles, over REST
+(`GET /api/v1/roles/{name}`) or MCP (`get_role`). It acts on the roles in
+`allowed_roles`, or every role without a limit. Alone, it does not reach runs.
 
-```sh
-curl -sX POST https://haliphron.example.com/api/v1/tokens \
-  -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' \
-  -d '{"name":"payments-team","scopes":["runs:read","runs:write","roles:write"],
-       "allowed_roles":["payments-coder","payments-reviewer"]}'
-```
-
-`roles:write` is not a lesser `admin`:
-
-- It edits a role that exists. Creating and deleting roles stays with `admin`.
-- It cannot change `secretEnv` or `modelCredential`. Wire the managed secrets
-  and the model key into the role yourself; the team then changes the prompt,
-  model, tools, plugins and files around them.
-- Everything else it may change reaches only the runs of those roles, which the
-  team could start anyway. That includes `permissionMode`, `image` and
-  `mcpServers`: grant `roles:write` to a team you would let choose them.
-
-Each edit made this way is in the audit log as `role.edited`. For read-only
-access, `roles:read` alone reads roles without reaching runs.
+Only `admin` changes a role. To let a team change its own, have it propose the
+change as a pull request: [manage roles through pull
+requests](manage-roles-through-pull-requests.md).
 
 ## Install a fresh bootstrap token
 

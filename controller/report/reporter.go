@@ -70,6 +70,10 @@ type Reporter struct {
 	// messages command. Nil ignores such commands; a controller without it
 	// does not declare sessions.
 	Messages agentrun.MessageFetcher
+	// Roles hears the role revisions of every heartbeat that carried them, so
+	// that a role changed through the API reaches its manifest. Nil for a
+	// controller that does not watch role manifests.
+	Roles RoleRevisions
 
 	Clock func() time.Time
 	Log   *slog.Logger
@@ -113,8 +117,16 @@ type Config struct {
 	Environments EnvironmentLister
 	// Messages is optional; see Reporter.Messages.
 	Messages agentrun.MessageFetcher
-	Clock    func() time.Time
-	Log      *slog.Logger
+	// Roles is optional; see Reporter.Roles.
+	Roles RoleRevisions
+	Clock func() time.Time
+	Log   *slog.Logger
+}
+
+// RoleRevisions takes what a heartbeat said about the roles this cluster's
+// manifests describe.
+type RoleRevisions interface {
+	ObserveRevisions(ctx context.Context, revisions map[string]int64)
 }
 
 // EnvironmentLister is what the heartbeat asks for the environments this
@@ -154,6 +166,7 @@ func New(cfg Config) (*Reporter, error) {
 		Clock:        cfg.Clock,
 		Environments: cfg.Environments,
 		Messages:     cfg.Messages,
+		Roles:        cfg.Roles,
 		Log:          cfg.Log,
 		wake:         make(chan struct{}, 1),
 	}, nil
@@ -440,6 +453,9 @@ func (r *Reporter) Beat(ctx context.Context) error {
 	r.applyResults(ctx, resp.Observations, runs)
 	r.recordCommands(ctx, resp.Commands)
 	r.checkUnknown(ctx, resp.UnknownRuns)
+	if r.Roles != nil && resp.RoleRevisions != nil {
+		r.Roles.ObserveRevisions(ctx, *resp.RoleRevisions)
+	}
 
 	// A run the backend did not renew is a run it no longer regards as ours.
 	// That is information, not an instruction: the abandon command is how it

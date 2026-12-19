@@ -54,12 +54,13 @@ type PluginSpec struct {
 	// TrustRepositorySources decides whether the cloned repository's own
 	// settings may choose marketplaces and plugins.
 	//
-	// It defaults to true, which is what makes the repository the first source
-	// in the resolution chain. Setting it false is the switch for an
-	// installation that does not want a repository — untrusted input, by this
-	// system's own reckoning — selecting code that then runs beside the agent
-	// with its privileges. Nil means unset, so that "the role never said" and
-	// "the role said false" stay distinguishable across a round trip.
+	// It defaults to false. A repository is untrusted input, and whoever may
+	// start a run names the repository: by default true, any holder of
+	// runs:write chose the code that runs beside the agent, with the role's
+	// secrets, without being able to edit the role. Setting it true is the
+	// role's decision to make the repository the first source of the chain.
+	// Nil means unset, so that "the role never said" and "the role said false"
+	// stay distinguishable across a round trip.
 	TrustRepositorySources *bool `json:"trustRepositorySources,omitempty"`
 }
 
@@ -85,15 +86,14 @@ func (p *PluginSpec) IsEmpty() bool {
 	return p == nil || (len(p.Marketplaces) == 0 && len(p.Enabled) == 0 && len(p.OpenCode) == 0)
 }
 
-// Declares reports whether the role said anything about plugins at all,
-// including only that the repository may not choose them.
+// Declares reports whether the role used its plugins field at all, including
+// only to say whether the repository may choose plugins.
 //
 // Distinct from IsEmpty, and the difference is load-bearing. IsEmpty answers
 // the resolution chain's question — "has this source any plugins to offer" —
-// and a role that only forbids the repository has none. Declares answers the
-// backend's question, "is there a document to send", and there is: without it
-// the pod finds no file, applies the default, and the one switch that turns the
-// repository off silently turns it back on.
+// and a role that only speaks about the repository has none. Declares answers
+// the backend's: a role that declares its plugins is not read for a
+// settings.json among its files as well.
 func (p *PluginSpec) Declares() bool {
 	if p == nil {
 		return false
@@ -104,7 +104,7 @@ func (p *PluginSpec) Declares() bool {
 // TrustsRepository applies the default.
 func (p *PluginSpec) TrustsRepository() bool {
 	if p == nil || p.TrustRepositorySources == nil {
-		return true
+		return false
 	}
 	return *p.TrustRepositorySources
 }

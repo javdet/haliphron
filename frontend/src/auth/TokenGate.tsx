@@ -113,7 +113,7 @@ export function TokenGate({ children }: { children: ReactNode }) {
           <p className="small muted" style={{ margin: 0 }}>
             Sign in with it, mint a token of your own under Tokens, and revoke it.
           </p>
-          <Field label="API token" error={error} hint="Scopes: runs:read, runs:write, roles:read, roles:write, admin.">
+          <Field label="API token" error={error} hint="Scopes: runs:read, runs:write, roles:read, admin.">
             <input
               type="password"
               value={value}

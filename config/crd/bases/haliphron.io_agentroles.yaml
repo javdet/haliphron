@@ -1,0 +1,502 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.19.0
+  name: agentroles.haliphron.io
+spec:
+  group: haliphron.io
+  names:
+    categories:
+    - haliphron
+    kind: AgentRole
+    listKind: AgentRoleList
+    plural: agentroles
+    shortNames:
+    - arole
+    singular: agentrole
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.agent
+      name: Agent
+      type: string
+    - jsonPath: .spec.model
+      name: Model
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="Synced")].status
+      name: Synced
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="Synced")].reason
+      name: Reason
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          AgentRole is a role of the installation, described by a manifest. The object's
+          name is the role's name.
+
+          It is read only in the controller's own namespace, and only in the one cluster
+          an admin named as the role source. Whoever may write agentroles there is an
+          admin as far as roles go: a role names the plugins, the image and the managed
+          secrets an agent runs with.
+
+          The spec is the object PUT /api/v1/roles/{name} takes. It is atomic: applied
+          server-side, a manifest replaces the whole spec, so a field added through the
+          API does not outlive the next apply from the repository.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: |-
+              RoleSpec is a role: a reusable set of defaults for a run.
+
+              It is one shape on three carriers — the body of PUT /api/v1/roles/{name}, the
+              roles table, and the spec of an AgentRole manifest — and it lives here so that
+              the manifest's schema is generated from the type the backend reads.
+
+              The wire shape is deliberately close to RenderedRunSpec's own fields:
+              inventing a second vocabulary for the same settings is how "the role says
+              memory 4Gi and the run got 2Gi" becomes a support conversation. Keys a build
+              does not understand are ignored rather than refused, by the rule the wire
+              contracts follow.
+
+              No field has a default marker. The API server would write a default into the
+              manifest's spec, and that would read as somebody's edit of the role.
+            properties:
+              agent:
+                description: |-
+                  AgentType selects the runtime inside the agent image. One image serves all
+                  three; the variable switches authentication, MCP config rendering, the
+                  command line and the output parser.
+                enum:
+                - claude-code
+                - codex
+                - opencode
+                maxLength: 32
+                type: string
+              clusterSelector:
+                additionalProperties:
+                  type: string
+                description: ClusterSelector is stored and not applied by placement.
+                type: object
+              configFiles:
+                additionalProperties:
+                  type: string
+                description: |-
+                  ConfigFiles are the fallback role files, by flat file name. They become
+                  a ConfigMap's data keys verbatim, so a key with a separator is refused
+                  when the role is saved rather than rewritten.
+                type: object
+              description:
+                description: |-
+                  Description says what the role is for, in words written for whoever is
+                  choosing between roles. It configures nothing.
+                type: string
+              env:
+                items:
+                  properties:
+                    name:
+                      maxLength: 128
+                      pattern: ^[A-Za-z_][A-Za-z0-9_]*$
+                      type: string
+                    value:
+                      maxLength: 4096
+                      type: string
+                  required:
+                  - name
+                  - value
+                  type: object
+                type: array
+              environments:
+                description: |-
+                  Environments name the prepared toolchains every run under the role
+                  mounts read-only at /opt/env/<name>. Only the name is the role's: what
+                  it is — a PVC, an image — is each cluster's configuration, and a run is
+                  placed only on a cluster that reported all of them.
+                items:
+                  type: string
+                type: array
+              image:
+                type: string
+              maxTurns:
+                format: int32
+                type: integer
+              mcpServers:
+                items:
+                  properties:
+                    args:
+                      items:
+                        maxLength: 1024
+                        type: string
+                      maxItems: 64
+                      type: array
+                    command:
+                      maxLength: 512
+                      type: string
+                    name:
+                      maxLength: 128
+                      minLength: 1
+                      type: string
+                    transport:
+                      enum:
+                      - stdio
+                      - http
+                      - sse
+                      maxLength: 16
+                      type: string
+                    url:
+                      maxLength: 2048
+                      type: string
+                  required:
+                  - name
+                  - transport
+                  type: object
+                type: array
+              model:
+                type: string
+              modelCredential:
+                description: |-
+                  ModelCredential names the model key the role's runs use, instead of the
+                  default key of their agent. A role that names one names its agent too.
+                type: string
+              nodeSelector:
+                additionalProperties:
+                  description: |-
+                    LabelValue is a Kubernetes label value. It is a named type only so that the
+                    schema can bound it: an unbounded map is the one shape whose comparison cost
+                    the API server cannot estimate, and the immutability rule on the spec is
+                    priced against exactly that estimate.
+                  maxLength: 63
+                  pattern: ^(|[A-Za-z0-9]([-A-Za-z0-9_.]{0,61}[A-Za-z0-9])?)$
+                  type: string
+                type: object
+              permissionMode:
+                description: |-
+                  PermissionMode is the agent CLI permission level, already reconciled with the
+                  policy ceiling by the backend. The controller does not recompute it.
+                enum:
+                - default
+                - acceptEdits
+                - bypassPermissions
+                - plan
+                maxLength: 32
+                type: string
+              plugins:
+                description: |-
+                  Plugins are the marketplaces to register and the plugins to install
+                  before the agent starts.
+                properties:
+                  enabled:
+                    description: |-
+                      Enabled are the plugins to install, as `plugin@marketplace`. The
+                      marketplace half is the name the catalogue declares for itself, which is
+                      not derivable from the repository that carries it: `acme/claude-plugin`
+                      may well declare itself `acme`.
+                    items:
+                      type: string
+                    type: array
+                  marketplaces:
+                    description: |-
+                      Marketplaces are catalogues to register before installing. Each is
+                      fetched by the entrypoint with the run's own git credential and then
+                      handed to the runtime as a local path — see the plugins phase for why
+                      the CLI is never asked to do the clone itself.
+                    items:
+                      description: PluginMarketplace is one catalogue.
+                      properties:
+                        name:
+                          description: |-
+                            Name is optional and informational: the catalogue names itself, and the
+                            entrypoint reports what it actually registered. It is carried so the UI
+                            can offer the `@suffix` completions without a round trip to a clone.
+                          type: string
+                        ref:
+                          description: |-
+                            Ref is a branch, a tag or a full commit SHA (40 hex digits, or 64 for a
+                            SHA-256 repository). Empty means the default branch. A SHA pins the
+                            catalogue: a branch or a tag can be moved under a role that names it, a
+                            commit cannot — see IsCommitSHA.
+                          type: string
+                        url:
+                          description: URL is `owner/repo` or an https git URL.
+                          type: string
+                      required:
+                      - url
+                      type: object
+                    type: array
+                  opencode:
+                    description: |-
+                      OpenCode are opencode's own plugins: npm packages (`name`,
+                      `@scope/name`, either with `@version`) or git packages
+                      (`github:owner/repo#ref`, `git+https://host/path#ref`), installed with
+                      `opencode plugin add`. Only opencode runs read it — a claude-code or
+                      codex run ignores it, as an opencode run ignores nothing else here.
+
+                      It is not a resolution source of its own. The chain picks one source
+                      and this list travels in the role's document, so it is installed when
+                      the role's document is the source that wins.
+                    items:
+                      type: string
+                    type: array
+                  trustRepositorySources:
+                    description: |-
+                      TrustRepositorySources decides whether the cloned repository's own
+                      settings may choose marketplaces and plugins.
+
+                      It defaults to false. A repository is untrusted input, and whoever may
+                      start a run names the repository: by default true, any holder of
+                      runs:write chose the code that runs beside the agent, with the role's
+                      secrets, without being able to edit the role. Setting it true is the
+                      role's decision to make the repository the first source of the chain.
+                      Nil means unset, so that "the role never said" and "the role said false"
+                      stay distinguishable across a round trip.
+                    type: boolean
+                type: object
+                x-kubernetes-preserve-unknown-fields: true
+              resources:
+                description: |-
+                  Resources are container limits, and optionally lower requests. A resource
+                  whose request is not stated is requested at its limit, so a spec that states
+                  no requests at all puts the pod in the Guaranteed QoS class: an agent evicted
+                  halfway through under node pressure costs an hour of work and a second LLM
+                  bill. Stating a lower request is the role's explicit choice of Burstable —
+                  denser packing, paid for with the eviction risk.
+
+                  The values are Kubernetes quantity strings, kept as strings so that this
+                  package stays free of apimachinery. The controller parses them; a malformed
+                  value is a config failure, reported before the Job is created.
+                properties:
+                  cpu:
+                    maxLength: 32
+                    pattern: ^[0-9]+(\.[0-9]+)?(m)?$
+                    type: string
+                  ephemeralStorage:
+                    description: |-
+                      EphemeralStorage is not decorative. A clone plus dependencies plus logs
+                      fills the node's disk, and an unbounded agent pod shows up as random
+                      other pods being evicted.
+                    maxLength: 32
+                    pattern: ^[0-9]+(\.[0-9]+)?(Ki|Mi|Gi|Ti|k|M|G|T)?$
+                    type: string
+                  memory:
+                    maxLength: 32
+                    pattern: ^[0-9]+(\.[0-9]+)?(Ki|Mi|Gi|Ti|k|M|G|T)?$
+                    type: string
+                  requests:
+                    description: |-
+                      Requests are what the scheduler reserves, where they should be less
+                      than the limits above. A request may not exceed its limit; the
+                      controller refuses the spec rather than raising the limit to match.
+                    properties:
+                      cpu:
+                        maxLength: 32
+                        pattern: ^[0-9]+(\.[0-9]+)?(m)?$
+                        type: string
+                      ephemeralStorage:
+                        maxLength: 32
+                        pattern: ^[0-9]+(\.[0-9]+)?(Ki|Mi|Gi|Ti|k|M|G|T)?$
+                        type: string
+                      memory:
+                        maxLength: 32
+                        pattern: ^[0-9]+(\.[0-9]+)?(Ki|Mi|Gi|Ti|k|M|G|T)?$
+                        type: string
+                    type: object
+                type: object
+                x-kubernetes-preserve-unknown-fields: true
+              secretEnv:
+                description: |-
+                  SecretEnv adds variables to the agent's own environment from managed
+                  secrets, named here and never valued. It is the role's decision to hand
+                  the agent that credential; see SecretKeyAgentEnv for what it may not name.
+                items:
+                  description: SecretEnvVar is one variable of a role's secretEnv.
+                  properties:
+                    name:
+                      type: string
+                    secret:
+                      description: Secret is the managed secret whose value the variable
+                        takes.
+                      type: string
+                  required:
+                  - name
+                  - secret
+                  type: object
+                type: array
+              session:
+                description: |-
+                  Session keeps the pod of the role's runs after the agent's answer, for
+                  follow-up messages. Present enables it; a bound left out is its default,
+                  held under the installation's limit when a run is admitted.
+                properties:
+                  idleTimeoutSeconds:
+                    format: int32
+                    type: integer
+                  maxLifetimeSeconds:
+                    format: int32
+                    type: integer
+                  maxTurns:
+                    format: int32
+                    type: integer
+                type: object
+                x-kubernetes-preserve-unknown-fields: true
+              systemPrompt:
+                description: |-
+                  SystemPrompt is added to the agent's system prompt — after the CLI's own
+                  and after the entrypoint's instruction, never instead of them.
+                type: string
+              tolerations:
+                items:
+                  description: |-
+                    Toleration mirrors the Kubernetes toleration rather than importing it: k8s.io/api
+                    is a large dependency to hand the backend for five fields, and an explicit
+                    struct keeps the CRD schema structural instead of preserve-unknown-fields.
+                  properties:
+                    effect:
+                      enum:
+                      - NoSchedule
+                      - PreferNoSchedule
+                      - NoExecute
+                      maxLength: 32
+                      type: string
+                    key:
+                      maxLength: 253
+                      type: string
+                    operator:
+                      enum:
+                      - Exists
+                      - Equal
+                      maxLength: 16
+                      type: string
+                    tolerationSeconds:
+                      format: int64
+                      type: integer
+                    value:
+                      maxLength: 253
+                      type: string
+                  type: object
+                type: array
+              toolPolicy:
+                description: |-
+                  ToolPolicy is already intersected with the policy ceiling. The controller
+                  passes it through and never recomputes it.
+                properties:
+                  allow:
+                    items:
+                      maxLength: 256
+                      type: string
+                    maxItems: 256
+                    type: array
+                  deny:
+                    items:
+                      maxLength: 256
+                      type: string
+                    maxItems: 256
+                    type: array
+                type: object
+                x-kubernetes-preserve-unknown-fields: true
+            type: object
+            x-kubernetes-map-type: atomic
+            x-kubernetes-preserve-unknown-fields: true
+          status:
+            description: AgentRoleStatus is what came of the last sync.
+            properties:
+              conditions:
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              observedGeneration:
+                description: ObservedGeneration is the generation the conditions speak
+                  of.
+                format: int64
+                type: integer
+              revision:
+                description: |-
+                  Revision is the role's revision in the control plane the spec last agreed
+                  with, 0 before the first agreement. It is how a change made through the
+                  API is told from a change of the manifest.
+                format: int64
+                type: integer
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

@@ -1,5 +1,6 @@
-// Package v1alpha1 contains the AgentRun custom resource: the controller's
-// durable record of one leased run.
+// Package v1alpha1 contains the custom resources of haliphron.io: AgentRun, the
+// controller's durable record of one leased run, and AgentRole, a role described
+// by a manifest (agentrole_types.go).
 //
 // AgentRun is not the system of record. PostgreSQL is. The CR exists so that
 // the controller survives its own restart without a local store, so that pod
@@ -36,7 +37,7 @@ var (
 )
 
 func addKnownTypes(s *runtime.Scheme) error {
-	s.AddKnownTypes(GroupVersion, &AgentRun{}, &AgentRunList{})
+	s.AddKnownTypes(GroupVersion, &AgentRun{}, &AgentRunList{}, &AgentRole{}, &AgentRoleList{})
 	metav1.AddToGroupVersion(s, GroupVersion)
 	return nil
 }

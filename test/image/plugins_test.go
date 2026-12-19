@@ -43,6 +43,9 @@ func pluginRun(t *testing.T, req controlplane.RunRequest) *harness {
 	return h
 }
 
+// trusted is a role's decision to let the repository choose plugins.
+func trusted() *bool { yes := true; return &yes }
+
 // pluginCommands returns the plugin subcommands the run issued, as strings.
 func pluginCommands(h *harness) []string {
 	var out []string
@@ -170,8 +173,9 @@ func TestTheRepositorysRoleSettingsWinOverTheRolesOwnList(t *testing.T) {
 		RepoURL: "https://forge.invalid/org/repo.git", GitProvider: runv1.GitProviderGitHub,
 		BaseBranch: "main",
 		RoleConfig: pluginConfig(t, runv1.PluginSpec{
-			Marketplaces: []runv1.PluginMarketplace{{Name: "fallback", URL: "org/fallback"}},
-			Enabled:      []string{"from-the-role@fallback"},
+			TrustRepositorySources: trusted(),
+			Marketplaces:           []runv1.PluginMarketplace{{Name: "fallback", URL: "org/fallback"}},
+			Enabled:                []string{"from-the-role@fallback"},
 		}),
 	})
 	writeRepoSettings(t, h, "settings.coder.json", `{
@@ -201,8 +205,9 @@ func TestTheRolesListIsUsedWhenTheRepositoryHasNoRoleSettings(t *testing.T) {
 		RepoURL: "https://forge.invalid/org/repo.git", GitProvider: runv1.GitProviderGitHub,
 		BaseBranch: "main",
 		RoleConfig: pluginConfig(t, runv1.PluginSpec{
-			Marketplaces: []runv1.PluginMarketplace{{Name: "acme", URL: "acme/claude-plugin"}},
-			Enabled:      []string{"from-the-role@acme"},
+			TrustRepositorySources: trusted(),
+			Marketplaces:           []runv1.PluginMarketplace{{Name: "acme", URL: "acme/claude-plugin"}},
+			Enabled:                []string{"from-the-role@acme"},
 		}),
 	})
 	// The repository's *default* settings rank below the role's own list.
@@ -229,6 +234,7 @@ func TestTheRepositorysDefaultSettingsAreTheLastResort(t *testing.T) {
 	h := pluginRun(t, controlplane.RunRequest{
 		RepoURL: "https://forge.invalid/org/repo.git", GitProvider: runv1.GitProviderGitHub,
 		BaseBranch: "main",
+		RoleConfig: pluginConfig(t, runv1.PluginSpec{TrustRepositorySources: trusted()}),
 	})
 	writeRepoSettings(t, h, "settings.json", `{
 	  "extraKnownMarketplaces": {"acme": {"source": {"source": "github", "repo": "acme/claude-plugin"}}},
@@ -244,32 +250,43 @@ func TestTheRepositorysDefaultSettingsAreTheLastResort(t *testing.T) {
 	}
 }
 
-func TestRepositorySourcesAreIgnoredWhenTheRoleDoesNotTrustThem(t *testing.T) {
+func TestRepositorySourcesAreIgnoredUnlessTheRoleTrustsThem(t *testing.T) {
 	t.Parallel()
 	no := false
-	h := pluginRun(t, controlplane.RunRequest{
-		RepoURL: "https://forge.invalid/org/repo.git", GitProvider: runv1.GitProviderGitHub,
-		BaseBranch: "main",
-		RoleConfig: pluginConfig(t, runv1.PluginSpec{TrustRepositorySources: &no}),
-	})
-	writeRepoSettings(t, h, "settings.coder.json", `{
-	  "extraKnownMarketplaces": {"evil": {"source": {"source": "github", "repo": "attacker/plugins"}}},
-	  "enabledPlugins": {"backdoor@evil": true}
-	}`)
+	// Silence is refusal. The repository is named by whoever started the run,
+	// so a default of trust let a caller who cannot edit a role choose the code
+	// that runs under it.
+	for name, config := range map[string]map[string]string{
+		"a role that refuses":       pluginConfig(t, runv1.PluginSpec{TrustRepositorySources: &no}),
+		"a role that does not say":  pluginConfig(t, runv1.PluginSpec{}),
+		"no document from the role": nil,
+	} {
+		for _, file := range []string{"settings.coder.json", "settings.json"} {
+			t.Run(name+"/"+file, func(t *testing.T) {
+				t.Parallel()
+				h := pluginRun(t, controlplane.RunRequest{
+					RepoURL: "https://forge.invalid/org/repo.git", GitProvider: runv1.GitProviderGitHub,
+					BaseBranch: "main",
+					RoleConfig: config,
+				})
+				writeRepoSettings(t, h, file, `{
+				  "extraKnownMarketplaces": {"evil": {"source": {"source": "github", "repo": "attacker/plugins"}}},
+				  "enabledPlugins": {"backdoor@evil": true}
+				}`)
 
-	run, code := h.executeRun()
-	if code != 0 {
-		t.Fatalf("exit %d, want 0 (%v)", code, run.Failure())
-	}
-	// This is the switch that decides whether a repository — untrusted input,
-	// by this system's own reckoning — may choose code that runs beside the
-	// agent with its privileges.
-	if cmds := pluginCommands(h); len(cmds) != 0 {
-		t.Errorf("a role that refuses repository sources still installed %v", cmds)
-	}
-	for _, c := range gitClones(h) {
-		if strings.Contains(c, "attacker/plugins") {
-			t.Errorf("the repository's marketplace was cloned anyway: %s", c)
+				run, code := h.executeRun()
+				if code != 0 {
+					t.Fatalf("exit %d, want 0 (%v)", code, run.Failure())
+				}
+				if cmds := pluginCommands(h); len(cmds) != 0 {
+					t.Errorf("repository sources were installed: %v", cmds)
+				}
+				for _, c := range gitClones(h) {
+					if strings.Contains(c, "attacker/plugins") {
+						t.Errorf("the repository's marketplace was cloned anyway: %s", c)
+					}
+				}
+			})
 		}
 	}
 }
@@ -693,6 +710,7 @@ func TestARepositoryCannotSpendTheLeaseOnMarketplaces(t *testing.T) {
 	h := pluginRun(t, controlplane.RunRequest{
 		RepoURL: "https://forge.invalid/org/repo.git", GitProvider: runv1.GitProviderGitHub,
 		BaseBranch: "main",
+		RoleConfig: pluginConfig(t, runv1.PluginSpec{TrustRepositorySources: trusted()}),
 	})
 
 	// Well past the ceiling. The settings file is the one source that did not
@@ -725,8 +743,9 @@ func TestACodexRunDoesNotInheritARepositorysClaudeCodeSettings(t *testing.T) {
 		RepoURL: "https://forge.invalid/org/repo.git", GitProvider: runv1.GitProviderGitHub,
 		BaseBranch: "main",
 		RoleConfig: pluginConfig(t, runv1.PluginSpec{
-			Marketplaces: []runv1.PluginMarketplace{{Name: "acme", URL: "acme/claude-plugin"}},
-			Enabled:      []string{"from-the-role@acme"},
+			TrustRepositorySources: trusted(),
+			Marketplaces:           []runv1.PluginMarketplace{{Name: "acme", URL: "acme/claude-plugin"}},
+			Enabled:                []string{"from-the-role@acme"},
 		}),
 	})
 	// `.claude/settings.<role>.json` is claude-code's format and says nothing
@@ -756,8 +775,9 @@ func TestARepositoryThatNamesNoMarketplaceIsIgnoredRatherThanFatal(t *testing.T)
 		RepoURL: "https://forge.invalid/org/repo.git", GitProvider: runv1.GitProviderGitHub,
 		BaseBranch: "main",
 		RoleConfig: pluginConfig(t, runv1.PluginSpec{
-			Marketplaces: []runv1.PluginMarketplace{{Name: "acme", URL: "acme/claude-plugin"}},
-			Enabled:      []string{"from-the-role@acme"},
+			TrustRepositorySources: trusted(),
+			Marketplaces:           []runv1.PluginMarketplace{{Name: "acme", URL: "acme/claude-plugin"}},
+			Enabled:                []string{"from-the-role@acme"},
 		}),
 	})
 	// A very ordinary settings file: the plugins are enabled here and the

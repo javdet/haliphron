@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useDeleteRole, usePutRole, useRoles } from '../api/hooks'
-import { Card, Dialog, Empty, ErrorBanner, Field, Spinner, Time } from '../components/ui'
+import { Card, CopyButton, Dialog, Empty, ErrorBanner, Field, Spinner, Time } from '../components/ui'
 import { merge, RawSpecEditor, RoleForm, split, useRoleForm } from '../components/RoleForm'
 import type { Role, RoleSpec } from '../api/types'
 
@@ -82,6 +82,7 @@ function RoleDialog({ role, onClose }: { role: Role | null; onClose: () => void 
       }
     >
       <ErrorBanner error={put.error} what="save the role" />
+      {role && <ManifestNotice role={role} />}
       <Field label="Name" hint={role ? 'Renaming creates a second role.' : 'Referenced by runs as role=…'}>
         <input value={name} onChange={(e) => setName(e.target.value)} disabled={!!role} />
       </Field>
@@ -91,6 +92,40 @@ function RoleDialog({ role, onClose }: { role: Role | null; onClose: () => void 
         <RoleForm form={form} set={set} />
       )}
     </Dialog>
+  )
+}
+
+/** What saving or deleting here does to a role a manifest describes. */
+function ManifestNotice({ role, deleting }: { role: Role; deleting?: boolean }) {
+  if (!role.manifest) return null
+  return (
+    <div className="banner warn">
+      <div>
+        <div className="banner-title">
+          Described by a manifest in {role.manifest.cluster || 'a cluster'}
+        </div>
+        <div className="small">
+          {deleting
+            ? 'Its AgentRole manifest is deleted too. '
+            : 'Its AgentRole manifest is rewritten to match what you save. '}
+          If a GitOps tool applies that manifest from a repository, it will put its own version
+          back: change the repository too.
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/**
+ * The role as an AgentRole manifest, to start a repository of them from. JSON,
+ * which kubectl and every GitOps tool read as they read YAML, and which needs
+ * no quoting rules of our own for a system prompt.
+ */
+function asManifest(role: Role): string {
+  return JSON.stringify(
+    { apiVersion: 'haliphron.io/v1alpha1', kind: 'AgentRole', metadata: { name: role.name }, spec: role.spec },
+    null,
+    2,
   )
 }
 
@@ -130,6 +165,7 @@ function DeleteDialog({ role, onClose }: { role: Role; onClose: () => void }) {
       }
     >
       <ErrorBanner error={remove.error} what="delete the role" />
+      <ManifestNotice role={role} deleting />
       <p className="small muted" style={{ margin: 0 }}>
         A soft delete. Runs admitted under this role keep naming it: their specs are frozen, and
         the role is part of what they froze.
@@ -175,7 +211,12 @@ export function RolesPage() {
                 {(roles.data ?? []).map((role) => (
                   <tr key={role.name}>
                     <td>
-                      {role.name}
+                      {role.name}{' '}
+                      {role.manifest && (
+                        <span className={role.manifest.synced ? 'badge idle' : 'badge warn'}>
+                          {role.manifest.synced ? 'manifest' : 'manifest: rewriting'}
+                        </span>
+                      )}
                       {role.spec.description && (
                         <div className="small muted">{role.spec.description}</div>
                       )}
@@ -192,9 +233,13 @@ export function RolesPage() {
                     </td>
                     <td className="small muted">
                       <Time at={role.updated_at} />
-                      <div className="faint">{role.created_by}</div>
+                      <div className="faint">{role.updated_by || role.created_by}</div>
                     </td>
                     <td className="nowrap">
+                      {/* A name with "_" is no Kubernetes object name. */}
+                      {!role.name.includes('_') && (
+                        <CopyButton value={asManifest(role)} label="Copy as manifest" />
+                      )}
                       <button className="sm ghost" onClick={() => setEditing(role)}>
                         Edit
                       </button>

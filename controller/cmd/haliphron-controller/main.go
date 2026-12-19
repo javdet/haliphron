@@ -41,6 +41,7 @@ import (
 	"github.com/automagicops/haliphron/controller/lease"
 	"github.com/automagicops/haliphron/controller/materialize"
 	"github.com/automagicops/haliphron/controller/report"
+	"github.com/automagicops/haliphron/controller/rolemanifest"
 	"github.com/automagicops/haliphron/controller/session"
 	"github.com/automagicops/haliphron/controller/spool"
 	"github.com/automagicops/haliphron/controller/version"
@@ -181,6 +182,21 @@ func run(ctx context.Context) error {
 	// read back by the pod's poll, whichever replica it reaches.
 	messages := &session.Fetcher{API: api, Spool: artifactSpool, Log: log}
 
+	// Role manifests. The reconciler is told of changes made through the API by
+	// the heartbeat, which is why it exists before the reporter does.
+	var roleRevisions report.RoleRevisions
+	if cfg.RoleManifests {
+		roles := rolemanifest.New(rolemanifest.Config{
+			Client: mgr.GetClient(), API: api, Namespace: cfg.OwnNamespace,
+			Recorder: mgr.GetEventRecorderFor("haliphron-controller"), Log: log,
+		})
+		if err := roles.SetupWithManager(mgr); err != nil {
+			return fmt.Errorf("wire the AgentRole controller: %w", err)
+		}
+		roleRevisions = roles
+		log.Info("watching role manifests", "namespace", cfg.OwnNamespace)
+	}
+
 	reporter, err := report.New(report.Config{
 		API:          api,
 		K8s:          mgr.GetClient(),
@@ -192,6 +208,7 @@ func run(ctx context.Context) error {
 		Spool:        artifactSpool,
 		Environments: environmentLister,
 		Messages:     messages,
+		Roles:        roleRevisions,
 		Log:          log,
 	})
 	if err != nil {

@@ -338,11 +338,26 @@ rbac:
   scope: namespaced
 
 # -----------------------------------------------------------------------------
-# The CRD
+# Roles as manifests
+# -----------------------------------------------------------------------------
+roleManifests:
+  # Watch AgentRole objects in this release's namespace and write the
+  # installation's roles from them. It takes two decisions: this one, and an
+  # admin naming the cluster as the role source in the control plane (Clusters
+  # in the UI). At most one cluster is.
+  #
+  # Whoever may write agentroles in this namespace is then an admin as far as
+  # roles go — a role can hand an agent any managed secret — so grant it to the
+  # GitOps tool that applies a reviewed repository, and to nobody else.
+  enabled: false
+
+# -----------------------------------------------------------------------------
+# The CRDs: AgentRun and AgentRole
 # -----------------------------------------------------------------------------
 crd:
-  # Installed as a template with helm.sh/resource-policy: keep, so it upgrades
-  # with the release and an uninstall does not take every AgentRun with it.
+  # Installed as templates with helm.sh/resource-policy: keep, so they upgrade
+  # with the release and an uninstall does not take every AgentRun, and every
+  # role described by a manifest, with it.
   install: true
 
   # Off, and deliberately: the controller does not serve /convert yet. Turning

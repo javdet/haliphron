@@ -19,6 +19,8 @@ func (b *Backend) routes() http.Handler {
 	mux.HandleFunc("POST "+p+"/register", b.handleRegister)
 	mux.HandleFunc("POST "+p+"/clusters/{clusterID}/leases", b.handleLeases)
 	mux.HandleFunc("POST "+p+"/clusters/{clusterID}/heartbeat", b.handleHeartbeat)
+	mux.HandleFunc("PUT "+p+"/clusters/{clusterID}/roles/{name}", b.handleSyncRole)
+	mux.HandleFunc("POST "+p+"/clusters/{clusterID}/roles/{name}/withdraw", b.handleWithdrawRole)
 	mux.HandleFunc("POST "+p+"/leases/{runID}/ack", b.handleAck)
 	mux.HandleFunc("POST "+p+"/leases/{runID}/artifacts", b.handleArtifacts)
 	mux.HandleFunc("GET "+p+"/leases/{runID}/inputs/{file}", b.handleInput)

@@ -6,7 +6,7 @@ divergence between them is a normal state.
 | Chart | Installed | What it installs |
 |---|---|---|
 | [`haliphron`](#the-control-plane-chart) | once | the backend, its Service and ingresses, optionally the frontend, PostgreSQL and MinIO |
-| [`haliphron-runtime`](#the-runtime-chart) | in every target cluster | the controller, the `AgentRun` CRD, the agents' namespace and the RBAC for both |
+| [`haliphron-runtime`](#the-runtime-chart) | in every target cluster | the controller, the `AgentRun` and `AgentRole` CRDs, the agents' namespace and the RBAC for both |
 
 Sources: [`deploy/charts/haliphron/values.yaml`](../../deploy/charts/haliphron/values.yaml)
 and [`deploy/charts/haliphron-runtime/values.yaml`](../../deploy/charts/haliphron-runtime/values.yaml).
@@ -641,7 +641,8 @@ root filesystem, all capabilities dropped, `RuntimeDefault` seccomp.
 | `serviceAccount.name`, `.annotations` | `""` / `{}` | |
 | `rbac.create` | `true` | |
 | `rbac.scope` | `namespaced` | `namespaced` binds the controller's ClusterRole with a RoleBinding in each of its two namespaces; `cluster` binds it cluster-wide. Anything else is a render failure |
-| `crd.install` | `true` | |
+| `roleManifests.enabled` | `false` | watch `AgentRole` manifests in the release's namespace; takes effect once an admin names the cluster as the role source. See [manage roles through pull requests](../how-to/manage-roles-through-pull-requests.md) |
+| `crd.install` | `true` | both CRDs, `agentruns` and `agentroles` |
 | `crd.conversionWebhook.enabled` | `false` | needs `crd.install` |
 | `crd.conversionWebhook.issuerRef` | `{}` | |
 | `metrics.serviceMonitor.enabled` | `false` | |

@@ -24,6 +24,7 @@ reports that queue during an outage) is what it costs.
 | `environments/` | this cluster's catalogue of agent environments (a PVC or an image volume per name), and which of them can be mounted now |
 | `agentrun/` | the reconciler: the phase table, retries, cancellation, the finalizer, the TTL |
 | `launcher/` | section 11 of the CRD contract, executable: the Job |
+| `rolemanifest/` | `AgentRole` manifests and the installation's roles, kept saying the same thing (section 10c of the Cluster API) |
 | `report/` | the outbound queue, the ingest path and the heartbeat |
 | `callback/` | the endpoint the agent pod posts its report to, and reads its input files from (`GET /inputs`) |
 | `spool/` | what a pod handed this controller until the backend has it, and, apart, the inputs fetched for a run until its pod has read them |

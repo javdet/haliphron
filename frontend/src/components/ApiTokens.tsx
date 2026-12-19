@@ -51,7 +51,7 @@ function RoleLimitField({
   return (
     <Field
       label="Roles"
-      hint="A limited token sees and starts only runs of these roles, and never a run without a role. roles:read and roles:write reach these roles only."
+      hint="A limited token sees and starts only runs of these roles, and never a run without a role. roles:read reaches these roles only."
     >
       <div className="checks">
         <label className={value === null ? 'check on' : 'check'}>
@@ -159,7 +159,7 @@ function NewTokenDialog({ onClose }: { onClose: () => void }) {
       </Field>
       <Field
         label="Scopes"
-        hint="admin implies the others. roles:read reads the roles below; roles:write also edits them, but does not create or delete a role or change its secrets and model credential."
+        hint="admin implies the others. roles:read reads the roles below. Only admin changes a role."
       >
         <div className="checks">
           {SCOPES.map((scope) => (

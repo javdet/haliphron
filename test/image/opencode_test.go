@@ -588,7 +588,7 @@ func TestAnOpenCodeServerThatIsNotConnectedStopsTheRunBeforeTheModel(t *testing.
 	}
 }
 
-func TestARepositoryIsKeptOutOfOpenCodesConfigurationOnlyWhenTheRoleSaysSo(t *testing.T) {
+func TestARepositoryIsKeptOutOfOpenCodesConfigurationUnlessTheRoleTrustsIt(t *testing.T) {
 	t.Parallel()
 	no := false
 	for _, tc := range []struct {
@@ -596,7 +596,8 @@ func TestARepositoryIsKeptOutOfOpenCodesConfigurationOnlyWhenTheRoleSaysSo(t *te
 		spec *runv1.PluginSpec
 		want string
 	}{
-		{"silent role", nil, ""},
+		{"silent role", nil, "1"},
+		{"trusting role", &runv1.PluginSpec{TrustRepositorySources: trusted()}, ""},
 		{"distrusting role", &runv1.PluginSpec{TrustRepositorySources: &no}, "1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

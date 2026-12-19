@@ -5,102 +5,22 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
-	"slices"
 
 	runv1 "github.com/automagicops/haliphron/api/run/v1"
 	"github.com/automagicops/haliphron/backend/run"
 	"github.com/automagicops/haliphron/backend/store"
 )
 
-// A role's stored spec, decoded.
-//
-// The wire shape is deliberately close to RenderedRunSpec's own fields: a role
-// is a set of defaults for a run, and inventing a second vocabulary for the
-// same settings is how "the role says memory 4Gi and the run got 2Gi" becomes
-// a support conversation. The parts this build does not understand are ignored
-// rather than refused, by the same rule the wire contracts follow, so a role
-// written for a newer control plane still runs here.
-type roleSpec struct {
-	// Description says what the role is for, in words written for whoever is
-	// choosing between roles — an agent reading list_roles as much as a person
-	// reading the UI. It configures nothing: parseRole does not carry it into
-	// the run, and no run behaves differently because of it.
-	Description string `json:"description,omitempty"`
-
-	Agent runv1.AgentType `json:"agent,omitempty"`
-	Model string          `json:"model,omitempty"`
-	Image string          `json:"image,omitempty"`
-
-	PermissionMode runv1.PermissionMode `json:"permissionMode,omitempty"`
-	MaxTurns       int32                `json:"maxTurns,omitempty"`
-	Env            []runv1.EnvVar       `json:"env,omitempty"`
-	Resources      runv1.Resources      `json:"resources,omitempty"`
-	MCPServers     []runv1.MCPServer    `json:"mcpServers,omitempty"`
-
-	NodeSelector map[string]runv1.LabelValue `json:"nodeSelector,omitempty"`
-	Tolerations  []runv1.Toleration          `json:"tolerations,omitempty"`
-
-	ToolPolicy *runv1.ToolPolicy `json:"toolPolicy,omitempty"`
-
-	// Environments name the prepared toolchains every run under the role
-	// mounts read-only at /opt/env/<name>. Only the name is the role's: what
-	// it is — a PVC, an image — is each cluster's configuration, and a run is
-	// placed only on a cluster that reported all of them.
-	Environments []string `json:"environments,omitempty"`
-
-	// ConfigFiles are the fallback role files: settings.<role>.json and
-	// whatever else the entrypoint's resolution chain looks for when the
-	// repository does not carry its own. They become a ConfigMap in the
-	// cluster, which is why they are here and not in the spec.
-	//
-	// The keys are flat file names, not paths. They become ConfigMap data keys
-	// verbatim and a ConfigMap key may not contain a separator, so a role
-	// written with ".claude/settings.json" in it would be accepted here and
-	// fail materialisation in the cluster. PutRole refuses such a key rather
-	// than rewriting it, by the rule ArtifactKey follows.
-	ConfigFiles map[string]string `json:"configFiles,omitempty"`
-
-	ClusterSelector map[string]string `json:"clusterSelector,omitempty"`
-
-	// Plugins are the marketplaces to register and the plugins to install
-	// before the agent starts. Material, not spec: they are rendered into the
-	// per-run ConfigMap beside ConfigFiles, under RoleConfigKeyPlugins.
-	Plugins *runv1.PluginSpec `json:"plugins,omitempty"`
-
-	// SystemPrompt is added to the agent's system prompt — after the CLI's own
-	// and after the entrypoint's instruction, never instead of them. Material
-	// by the same argument as Plugins, under RoleConfigKeySystemPrompt.
-	SystemPrompt string `json:"systemPrompt,omitempty"`
-
-	// SecretEnv adds variables to the agent's own environment from managed
-	// secrets — the credential a plugin's MCP server expands from ${NAME}. It
-	// is the role's decision to hand the agent that credential; see
-	// SecretKeyAgentEnv for why it is an exception and what it may not name.
-	SecretEnv []run.SecretEnvVar `json:"secretEnv,omitempty"`
-
-	// ModelCredential names the model key the role's runs use, instead of the
-	// default key of their agent. A role that names one names its agent too,
-	// and the key must be one for that agent.
-	ModelCredential string `json:"modelCredential,omitempty"`
-
-	// Session keeps the pod of the role's runs after the agent's answer, for
-	// follow-up messages over REST and MCP. Present enables it; each bound
-	// left out is its default, and every one is held under the
-	// installation's limit when a run is admitted.
-	Session *roleSession `json:"session,omitempty"`
-}
-
-// roleSession is a role's session block, in the role spec's camelCase.
-type roleSession struct {
-	IdleTimeoutSeconds int32 `json:"idleTimeoutSeconds,omitempty"`
-	MaxLifetimeSeconds int32 `json:"maxLifetimeSeconds,omitempty"`
-	MaxTurns           int32 `json:"maxTurns,omitempty"`
-}
+// roleSpec is a role's stored spec, decoded. The type is shared with the
+// AgentRole manifest, whose schema is generated from it. The parts this build
+// does not understand are ignored rather than refused, so a role written for a
+// newer control plane still runs here.
+type roleSpec = runv1.RoleSpec
 
 // validateRoleSession refuses a bound outside the schema's range. The
 // installation's limits are applied at admission instead: they can change
 // after the role is saved, and a role is not invalidated by that.
-func validateRoleSession(rs *roleSession) error {
+func validateRoleSession(rs *runv1.RoleSessionSpec) error {
 	if rs == nil {
 		return nil
 	}
@@ -156,11 +76,11 @@ func parseRole(r store.Role) (*run.Role, error) {
 		SystemPrompt:    spec.SystemPrompt,
 		SecretEnv:       spec.SecretEnv,
 		ModelCredential: spec.ModelCredential,
-		Session:         spec.Session.toRun(),
+		Session:         roleSession(spec.Session),
 	}, nil
 }
 
-func (rs *roleSession) toRun() *run.RoleSession {
+func roleSession(rs *runv1.RoleSessionSpec) *run.RoleSession {
 	if rs == nil {
 		return nil
 	}
@@ -213,9 +133,12 @@ func RoleDescription(r store.Role) string {
 // PutRole validates a role's spec and stores it.
 //
 // It is here rather than in the REST handler for the reason the package comment
-// of service.go gives: a role admitted over one listener and a role admitted
-// over another must be admitted by the same rules. Today only REST writes
-// roles; the moment anything else does, the rules travel with it.
+// of service.go gives: REST, MCP and an AgentRole manifest (SyncRoleManifest)
+// must admit roles by the same rules.
+//
+// The caller is an admin; the listeners see to that. A role names the plugins,
+// the image and the secrets an agent runs with, and there is no part of it
+// that is safe to leave to anyone else.
 //
 // Validation is deliberately narrow. Unknown keys are still ignored — a role
 // written for a newer control plane must keep working here — so this checks
@@ -230,58 +153,8 @@ func (s *Service) PutRole(ctx context.Context, name string, spec json.RawMessage
 	return s.store.UpsertRole(ctx, name, spec, by)
 }
 
-// EditRole replaces an existing role's spec for a caller that may edit roles
-// without being an admin: a token with roles:write.
-//
-// Such an editor reaches only the roles of its limit — a role outside it is
-// not found, as everywhere else — and only edits: creating and deleting a role
-// stay admin's, so a team cannot mint the role its limit names after an admin
-// deleted it under a different meaning. It cannot change secretEnv or
-// modelCredential either. Those are the two fields through which a role hands
-// its runs an installation credential, and an editor who could name any
-// managed secret in a role it can then start a run under would read every
-// secret in the installation; the rest of a role reaches only the runs the
-// editor could start anyway. They must come back exactly as get_role gave them.
-//
-// The check is made against the row being replaced: the store refuses the
-// write when the spec changed after it was read (store.ErrRoleChanged), so an
-// admin's change in between is not undone by an edit checked against the one
-// before it.
-func (s *Service) EditRole(ctx context.Context, name string, spec json.RawMessage, access Access, by string) (store.Role, error) {
-	if !access.AllowsRole(name) {
-		return store.Role{}, store.ErrNotFound
-	}
-	current, err := s.store.RoleByName(ctx, name)
-	if err != nil {
-		return store.Role{}, err
-	}
-	var before roleSpec
-	if err := json.Unmarshal(current.Spec, &before); err != nil {
-		return store.Role{}, fmt.Errorf("decode role %s: %w", name, err)
-	}
-	// Compared before the spec is validated, which looks the names up: an
-	// editor told "no secret named X" for one name and not another would be
-	// listing the installation's secrets. A spec that does not decode is
-	// left to validateRole to describe.
-	var proposed roleSpec
-	if err := json.Unmarshal(spec, &proposed); err == nil {
-		if !slices.Equal(before.SecretEnv, proposed.SecretEnv) {
-			return store.Role{}, &run.InvalidRequestError{Field: "secretEnv", Detail: "only an admin changes " +
-				"which managed secrets a role hands its runs; send secretEnv back as get_role gave it"}
-		}
-		if before.ModelCredential != proposed.ModelCredential {
-			return store.Role{}, &run.InvalidRequestError{Field: "modelCredential", Detail: "only an admin " +
-				"changes a role's model credential; send modelCredential back as get_role gave it"}
-		}
-	}
-	if _, err := s.validateRole(ctx, name, spec); err != nil {
-		return store.Role{}, err
-	}
-	return s.store.EditRole(ctx, name, current.Spec, spec, by)
-}
-
-// validateRole checks a role's name and spec as PutRole and EditRole store
-// them, and returns the spec parsed.
+// validateRole checks a role's name and spec before either is stored, and
+// returns the spec parsed.
 func (s *Service) validateRole(ctx context.Context, name string, spec json.RawMessage) (roleSpec, error) {
 	if err := RoleName(name); err != nil {
 		return roleSpec{}, &run.InvalidRequestError{Field: "name", Detail: err.Error()}

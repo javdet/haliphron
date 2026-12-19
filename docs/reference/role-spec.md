@@ -7,11 +7,13 @@ state.
 
 Roles are created and replaced with `PUT /api/v1/roles/{name}`; see the [REST
 API reference](rest-api.md#roles). The request body is the spec object
-documented here. The MCP tool [`put_role`](mcp-tools.md#put_role) takes the same
+documented here, and so is the `spec` of an [`AgentRole`
+manifest](../how-to/manage-roles-through-pull-requests.md). The MCP tool [`put_role`](mcp-tools.md#put_role) takes the same
 object and applies the same rules.
 
 Defined in [`backend/app/role.go`](../../backend/app/role.go) and
-[`api/run/v1/runspec.go`](../../api/run/v1/runspec.go).
+[`api/run/v1/runspec.go`](../../api/run/v1/runspec.go); the type is `RoleSpec` in
+[`api/run/v1/role.go`](../../api/run/v1/role.go).
 
 ## Naming
 
@@ -84,7 +86,7 @@ Every field is optional.
 | `marketplaces` | array of [PluginMarketplace](#pluginmarketplace) | at most 16 |
 | `enabled` | array of string | `plugin@marketplace`, at most 64 |
 | `opencode` | array of string | opencode's own packages, at most 32; opencode runs only — see below |
-| `trustRepositorySources` | boolean | default **true**; see below |
+| `trustRepositorySources` | boolean | default **false**; see below |
 
 ### PluginMarketplace
 
@@ -156,9 +158,10 @@ claude-code or codex run ignores the list.
 the list above. For an opencode run it also decides whether the repository's own
 `opencode.json` and `.opencode/` (its plugins, agents and MCP servers) are
 loaded; `false` drops them, and the repository's `AGENTS.md` with them. It
-defaults to true. A plugin is arbitrary code that runs beside
-the agent, so set it to `false` for a role that runs against repositories the
-installation does not control. The full resolution order is in
+defaults to false, and is false for a run without a role. A plugin is arbitrary
+code that runs beside the agent, and whoever starts a run names the repository,
+so set it to `true` only for a role that runs against repositories the
+installation controls. The full resolution order is in
 [the agent runtime contract](../contracts/agent-runtime.md).
 
 ### `settings.json` as the role's plugins

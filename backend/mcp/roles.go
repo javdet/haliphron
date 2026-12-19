@@ -16,13 +16,11 @@ import (
 // They are the configuration tools of the "without a UI" scenario: an operator
 // pointing their own agent at this endpoint and having it set roles up. They
 // are the REST role endpoints under other names, by the same scopes, and every
-// rule is app's (PutRole, EditRole) so a role saved here and one saved from the
-// UI are admitted alike.
+// rule is app's (PutRole) so a role saved here and one saved from the UI are
+// admitted alike.
 //
-// get_role is offered to runs:read, roles:read and roles:write; put_role to
-// admin, and to roles:write as an editor of the existing roles its limit
-// reaches, which leaves secretEnv and modelCredential as they are. delete_role
-// and inspect_marketplace stay admin's.
+// get_role is offered to runs:read and roles:read. Everything that changes a
+// role, and inspect_marketplace, is admin's.
 //
 // They are never offered to a per-run token, whatever its scopes. A role is
 // what decides which tools, MCP servers, secrets and system prompt an agent
@@ -120,26 +118,6 @@ func roleToolDefinitions(c Caller) []tool {
 				},
 			},
 		)
-	} else if c.Token.MayEditRoles() {
-		tools = append(tools, tool{
-			Name:  "put_role",
-			Title: "Edit a role",
-			Description: "Replace an existing role's spec whole — nothing is merged, so a field left out is a " +
-				"field removed. Read it with get_role first and send back the changed spec. This token edits " +
-				"the roles list_roles shows; it does not create or delete roles, and secretEnv and " +
-				"modelCredential must come back exactly as get_role gave them: only an admin changes the " +
-				"credentials a role hands its runs. If someone else saved the role after your get_role, the " +
-				"edit is refused: read it again. Runs already admitted keep the spec they were admitted with. " +
-				roleSpecHint,
-			InputSchema: map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"name": map[string]any{"type": "string", "description": "The role's name, as list_roles gives it."},
-					"spec": map[string]any{"type": "object", "description": "The whole role spec."},
-				},
-				"required": []string{"name", "spec"},
-			},
-		})
 	}
 	return tools
 }
@@ -181,7 +159,7 @@ type putRoleArgs struct {
 
 func (s *Server) getRole(r *http.Request, c Caller, raw json.RawMessage) (any, *rpcError) {
 	if refused := operatorOnlyIf(c, c.Token.MayReadRoles(), "role management",
-		"this token carries none of runs:read, roles:read and roles:write"); refused != nil {
+		"this token carries neither runs:read nor roles:read"); refused != nil {
 		return *refused, nil
 	}
 	var args roleNameArgs
@@ -199,8 +177,7 @@ func (s *Server) getRole(r *http.Request, c Caller, raw json.RawMessage) (any, *
 }
 
 func (s *Server) putRole(r *http.Request, c Caller, raw json.RawMessage) (any, *rpcError) {
-	if refused := operatorOnlyIf(c, c.Token.MayEditRoles(), "role management",
-		"this token carries neither admin nor roles:write"); refused != nil {
+	if refused := operatorOnly(c, store.ScopeAdmin); refused != nil {
 		return *refused, nil
 	}
 	var args putRoleArgs
@@ -221,19 +198,17 @@ func (s *Server) putRole(r *http.Request, c Caller, raw json.RawMessage) (any, *
 		return failed("spec: not valid JSON"), nil
 	}
 
-	var (
-		role store.Role
-		err  error
-	)
-	if c.Token.Allows(store.ScopeAdmin) {
-		role, err = s.app.PutRole(r.Context(), args.Name, json.RawMessage(spec), c.Name())
-	} else {
-		role, err = s.app.EditRole(r.Context(), args.Name, json.RawMessage(spec), c.Access(), c.Name())
-	}
+	role, err := s.app.PutRole(r.Context(), args.Name, json.RawMessage(spec), c.Name())
 	if err != nil {
 		return s.roleError(args.Name, err), nil
 	}
-	return roleResult(role, "role "+role.Name+" saved"), nil
+	heading := "role " + role.Name + " saved"
+	if role.ManifestClusterID != "" {
+		heading += ". An AgentRole manifest in cluster " + role.ManifestCluster + " describes this role and will be " +
+			"rewritten to match; if a GitOps tool holds that manifest, it will put its own version back, so change " +
+			"the manifest in its repository too"
+	}
+	return roleResult(role, heading), nil
 }
 
 func (s *Server) deleteRole(r *http.Request, c Caller, raw json.RawMessage) (any, *rpcError) {
@@ -247,7 +222,7 @@ func (s *Server) deleteRole(r *http.Request, c Caller, raw json.RawMessage) (any
 	if args.Name == "" {
 		return failed("name: a role needs a name"), nil
 	}
-	if err := s.app.Store().DeleteRole(r.Context(), args.Name); err != nil {
+	if err := s.app.Store().DeleteRole(r.Context(), args.Name, c.Name()); err != nil {
 		return s.roleError(args.Name, err), nil
 	}
 	return ok("role "+args.Name+" deleted", map[string]any{"name": args.Name, "deleted": true}), nil
@@ -320,12 +295,17 @@ func roleResult(role store.Role, heading string) toolResult {
 		pretty.Reset()
 		pretty.Write(role.Spec)
 	}
-	return ok(heading+"\n\n"+pretty.String(), map[string]any{
+	body := map[string]any{
 		"name":       role.Name,
 		"spec":       json.RawMessage(role.Spec),
 		"created_by": role.CreatedBy,
 		"updated_at": role.UpdatedAt.UTC().Format(time.RFC3339),
-	})
+		"revision":   role.Revision,
+	}
+	if role.ManifestClusterID != "" {
+		body["manifest_cluster"] = role.ManifestCluster
+	}
+	return ok(heading+"\n\n"+pretty.String(), body)
 }
 
 func (s *Server) roleError(name string, err error) toolResult {
@@ -335,9 +315,6 @@ func (s *Server) roleError(name string, err error) toolResult {
 	}
 	if errorsIs(err, store.ErrNotFound) {
 		return failed(fmt.Sprintf("no role named %q", name))
-	}
-	if errorsIs(err, store.ErrRoleChanged) {
-		return failed(fmt.Sprintf("role %q was changed by someone else since it was read; get_role again and reapply the edit", name))
 	}
 	s.log.Error("MCP role tool failed", "role", name, "error", err)
 	return failed("the request could not be completed")

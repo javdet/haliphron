@@ -37,6 +37,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST "+p+"/register", s.register)
 	mux.HandleFunc("POST "+p+"/clusters/{clusterID}/leases", s.leases)
 	mux.HandleFunc("POST "+p+"/clusters/{clusterID}/heartbeat", s.heartbeat)
+	mux.HandleFunc("PUT "+p+"/clusters/{clusterID}/roles/{name}", s.syncRole)
+	mux.HandleFunc("POST "+p+"/clusters/{clusterID}/roles/{name}/withdraw", s.withdrawRole)
 	mux.HandleFunc("POST "+p+"/leases/{runID}/ack", s.ack)
 	mux.HandleFunc("POST "+p+"/leases/{runID}/artifacts", s.artifacts)
 	mux.HandleFunc("GET "+p+"/leases/{runID}/inputs/{file}", s.input)
@@ -337,6 +339,44 @@ func (s *Server) ingestTurn(w http.ResponseWriter, r *http.Request) {
 	resp, err := s.app.IngestTurn(r.Context(), cluster, req)
 	if err != nil {
 		s.fail(w, r, req.RunID, err)
+		return
+	}
+	s.write(w, http.StatusOK, resp)
+}
+
+// syncRole settles an AgentRole manifest with the role it describes. The body
+// is never logged, and neither is the answer: a role holds a system prompt and
+// env values.
+func (s *Server) syncRole(w http.ResponseWriter, r *http.Request) {
+	cluster, ok := s.authenticate(w, r, runv1.ULID(r.PathValue("clusterID")))
+	if !ok {
+		return
+	}
+	var req clusterv1.RoleSyncRequest
+	if !s.decode(w, r, &req) {
+		return
+	}
+	resp, err := s.app.SyncRoleManifest(r.Context(), cluster, r.PathValue("name"), req)
+	if err != nil {
+		s.fail(w, r, "", err)
+		return
+	}
+	s.writeSecret(w, http.StatusOK, resp)
+}
+
+// withdrawRole settles the deletion of an AgentRole manifest.
+func (s *Server) withdrawRole(w http.ResponseWriter, r *http.Request) {
+	cluster, ok := s.authenticate(w, r, runv1.ULID(r.PathValue("clusterID")))
+	if !ok {
+		return
+	}
+	var req clusterv1.RoleWithdrawRequest
+	if !s.decode(w, r, &req) {
+		return
+	}
+	resp, err := s.app.WithdrawRoleManifest(r.Context(), cluster, r.PathValue("name"), req)
+	if err != nil {
+		s.fail(w, r, "", err)
 		return
 	}
 	s.write(w, http.StatusOK, resp)

@@ -296,7 +296,7 @@ func TestAScheduleWhoseRoleWasDeletedRecordsTheRefusalAndAdvances(t *testing.T) 
 		t.Fatal(err)
 	}
 	sch := h.newSchedule(func(in *app.ScheduleInput) { in.Run.Role = "coder" })
-	if err := h.Store.DeleteRole(ctx, "coder"); err != nil {
+	if err := h.Store.DeleteRole(ctx, "coder", "test"); err != nil {
 		t.Fatal(err)
 	}
 

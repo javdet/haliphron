@@ -770,7 +770,10 @@ the pod holds an https token and no key. `enabled` is always
 knows, which is an ambiguity a role must not be able to express — and the
 marketplace half must be one the **same document** declares, since the chain
 picks a single source and nothing else will register it.
-`trustRepositorySources` defaults to **true** when absent.
+`trustRepositorySources` defaults to **false** when absent, and so does a missing
+document. The backend nevertheless writes the document, with the value stated, into
+every lease, for a run without a role too: an image from before the default
+changed reads silence as trust.
 
 `ref` is a branch, a tag, or a full commit SHA (40 or 64 hex digits,
 `IsCommitSHA` in [api/run/v1/plugins.go](../../api/run/v1/plugins.go)); absent,
@@ -961,11 +964,10 @@ do not pass through the role's `mcpServers`.
 Marketplaces named by the role are an operator's decision — `PUT /roles` is
 admin-scoped and a run request cannot name one. Step 1 of the chain is not: it
 comes from the cloned repository, which this system treats as untrusted and
-possibly prompt-injected, and it lets that repository choose what runs beside
-the agent. `trustRepositorySources: false` is the switch, and it is the right
-setting for a role that runs against code the installation does not control. A
-role that sets only that flag still ships a `plugins.json`, because a pod that
-found no document would apply the default and turn the repository back on.
+possibly prompt-injected, and which whoever starts the run names. So it is off
+unless the role sets `trustRepositorySources: true`: otherwise any holder of
+`runs:write` could choose the code that runs beside the agent, with the role's
+secrets, without being able to change the role.
 
 What a repository declares is validated exactly as a role's own list is,
 including `MaxPluginMarketplaces` and `MaxPluginsEnabled` — a repository that
@@ -1811,7 +1813,7 @@ needs a kubelet.
 - [ ] a role's MCP header value is in the agent's environment and never in `opencode.json`; a server `opencode mcp list` does not show connected → 30
 - [ ] a marketplace plugin's skills, agents, commands and MCP servers land in opencode's places; its hooks are logged as left out; a source that leaves the catalogue is refused and the agent told
 - [ ] the role's `opencode` packages are installed with `opencode plugin add` in `$HOME`; one that fails is reported to the agent and the run goes on
-- [ ] `trustRepositorySources: false` sets `OPENCODE_DISABLE_PROJECT_CONFIG=1`
+- [ ] `trustRepositorySources` false or absent sets `OPENCODE_DISABLE_PROJECT_CONFIG=1`
 
 ---
 

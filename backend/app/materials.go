@@ -84,9 +84,6 @@ func (s *Service) materials(ctx context.Context, lease leaseRef, runID runv1.ULI
 			if role, err = parseRole(stored); err != nil {
 				return nil, nil, err
 			}
-			if roleConfig, err = s.renderRoleConfig(runID, role); err != nil {
-				return nil, nil, err
-			}
 		case errors.Is(err, store.ErrNotFound):
 			// The role was deleted after the run was admitted. The spec is
 			// frozen and still describes what to run, so the run proceeds
@@ -97,6 +94,15 @@ func (s *Service) materials(ctx context.Context, lease leaseRef, runID runv1.ULI
 		default:
 			return nil, nil, fmt.Errorf("read role %s: %w", spec.Role, err)
 		}
+	}
+	// A run without a role has no files, and still has the decision about the
+	// repository's plugins to carry.
+	rendered := role
+	if rendered == nil {
+		rendered = &run.Role{Name: spec.Role}
+	}
+	if roleConfig, err = s.renderRoleConfig(runID, rendered); err != nil {
+		return nil, nil, err
 	}
 
 	if err := s.gitTokens(ctx, lease, runID, spec, role, secrets); err != nil {
@@ -215,13 +221,23 @@ func (s *Service) renderRoleConfig(runID runv1.ULID, role *run.Role) (map[string
 
 	// Rendered rather than referenced: the pod reads one file and never learns
 	// that a roles table exists.
-	if role.Plugins.Declares() {
-		encoded, err := json.Marshal(role.Plugins)
-		if err != nil {
-			return nil, fmt.Errorf("render plugins for %s: %w", runID, err)
-		}
-		rendered[runv1.RoleConfigKeyPlugins] = string(encoded)
+	//
+	// Always, and always with the repository's say written out. The pod applies
+	// a default of its own to a document that is silent, and images older than
+	// the change of that default would trust the repository: an image a role
+	// pinned months ago must not be the reason a run's caller chooses its code.
+	plugins := runv1.PluginSpec{}
+	if role.Plugins != nil {
+		plugins = *role.Plugins
 	}
+	trust := plugins.TrustsRepository()
+	plugins.TrustRepositorySources = &trust
+	encoded, err := json.Marshal(plugins)
+	if err != nil {
+		return nil, fmt.Errorf("render plugins for %s: %w", runID, err)
+	}
+	rendered[runv1.RoleConfigKeyPlugins] = string(encoded)
+
 	// Only when it says something. An empty file would tell the pod the role
 	// had an opinion, and the log line would say a prompt was appended when
 	// nothing was.
@@ -230,18 +246,12 @@ func (s *Service) renderRoleConfig(runID runv1.ULID, role *run.Role) (map[string
 	}
 
 	reserved := []string{runv1.RoleConfigKeyPlugins, runv1.RoleConfigKeySystemPrompt}
-	shadowed := false
 	for _, key := range reserved {
 		if _, ok := role.ConfigFiles[key]; ok {
-			shadowed = true
 			s.log.Warn("a role ships a file under a reserved key; it is dropped",
 				"run", runID, "role", role.Name, "key", key)
 		}
 	}
-	if !shadowed && len(rendered) == 0 {
-		return role.ConfigFiles, nil
-	}
-
 	// Copied into a fresh map: ConfigFiles came from the decoded role and is
 	// not this function's to mutate.
 	merged := make(map[string]string, len(role.ConfigFiles)+len(rendered))

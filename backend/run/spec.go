@@ -281,11 +281,7 @@ type Role struct {
 }
 
 // SecretEnvVar is one variable of a role's secretEnv.
-type SecretEnvVar struct {
-	Name string `json:"name"`
-	// Secret is the managed secret whose value the variable takes.
-	Secret string `json:"secret"`
-}
+type SecretEnvVar = runv1.SecretEnvVar
 
 var (
 	moneyPattern = regexp.MustCompile(`^[0-9]{1,12}(\.[0-9]{1,6})?$`)

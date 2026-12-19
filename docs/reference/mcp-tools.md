@@ -232,8 +232,8 @@ may be acting on a prompt injection from the repository it works in.
 
 | Tool | Scope | Offered when |
 |---|---|---|
-| `get_role` | `runs:read`, `roles:read` or `roles:write` | the token has one of them |
-| `put_role` | `admin`, or `roles:write` for an existing role | the token has one of them |
+| `get_role` | `runs:read` or `roles:read` | the token has one of them |
+| `put_role` | `admin` | the token has `admin` |
 | `delete_role` | `admin` | the token has `admin` |
 | `inspect_marketplace` | `admin` | the token has `admin` |
 
@@ -252,8 +252,12 @@ One role's whole spec.
 The structured content is the same object as `GET /api/v1/roles/{name}`:
 
 ```json
-{"name": "coder", "spec": { }, "created_by": "alice", "updated_at": "2026-11-10T10:00:00Z"}
+{"name": "coder", "spec": { }, "created_by": "alice", "updated_at": "2026-11-10T10:00:00Z", "revision": 118}
 ```
+
+`manifest_cluster` is added for a role an [`AgentRole`
+manifest](../how-to/manage-roles-through-pull-requests.md) describes: the name of
+the cluster that holds it.
 
 The text block is `role <name>`, then the spec as indented JSON. A role that
 does not exist is `no role named "<name>"`.
@@ -275,15 +279,8 @@ string that holds a JSON object is accepted as that object.
 The answer is the saved role, shaped as in `get_role`. `created_by` is the
 token's `subject`, or `token:<name>`.
 
-With `roles:write` and without `admin`, `put_role` only edits, within the
-bounds of [`PUT /api/v1/roles/{name}`](rest-api.md#editing-a-role-with-roleswrite):
-an existing role of the token's role limit (any other name is
-`no role named "<name>"`), with `secretEnv` and `modelCredential` sent back
-exactly as `get_role` gave them (a change is refused starting `secretEnv:` or
-`modelCredential:`). If the role was saved by someone else after the
-`get_role`, the call is refused and says to read it again. The tool's
-description says so too, and the `name` argument then has no pattern: it names
-a role that exists.
+For a role a manifest describes, the answer also says that the manifest will be
+rewritten, and that a GitOps tool holding it will put its own version back.
 
 ### `delete_role`
 
@@ -808,6 +805,5 @@ four [note](#run-notes) tools (`put_note`, `get_note`, `list_notes` and
 starts never keeps a session. An operator's token sees `get_messages` (with
 `runs:read`), `send_message` and `close_session` (with `runs:write`), `list_locks`, `get_role` and
 `list_schedules` (with `runs:read`), `put_schedule`, `delete_schedule` and
-`run_schedule` (with `runs:write`), `get_role` (also with `roles:read` or
-`roles:write`), `put_role` (with `admin`, or `roles:write` to edit), `delete_role`
-and `inspect_marketplace` (with `admin`), and `list_clusters`. It cannot hold a lock, defer work or have notes.
+`run_schedule` (with `runs:write`), `get_role` (also with `roles:read`),
+`put_role`, `delete_role` and `inspect_marketplace` (with `admin`), and `list_clusters`. It cannot hold a lock, defer work or have notes.

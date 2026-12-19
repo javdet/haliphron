@@ -135,7 +135,12 @@ func (s *Service) CreateToken(ctx context.Context, in TokenInput, by string) (st
 	}
 	for _, scope := range in.Scopes {
 		switch scope {
-		case store.ScopeRunsRead, store.ScopeRunsWrite, store.ScopeRolesRead, store.ScopeRolesWrite, store.ScopeAdmin:
+		case store.ScopeRunsRead, store.ScopeRunsWrite, store.ScopeRolesRead, store.ScopeAdmin:
+		case "roles:write":
+			// Named rather than "unknown": a script that minted it under
+			// 0.8.2 is owed what replaced it.
+			return store.Token{}, &run.InvalidRequestError{Field: "scopes", Detail: "roles:write was removed: " +
+				"only an admin token changes a role; propose a change through an AgentRole manifest, and use roles:read to read roles"}
 		default:
 			return store.Token{}, &run.InvalidRequestError{Field: "scopes", Detail: "unknown scope " + scope}
 		}

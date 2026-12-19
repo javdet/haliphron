@@ -247,10 +247,10 @@ chart-package: chart-lint
 
 ## chart-verify: fail if the chart's copies of the CRD and the RBAC are stale
 chart-verify: chart-gen
-	git diff --exit-code -- $(CHART_RT)/templates/crd.yaml $(CHART_RT)/templates/rbac-controller.yaml || \
+	git diff --exit-code -- $(CHART_RT)/templates/crd.yaml $(CHART_RT)/templates/crd-agentroles.yaml $(CHART_RT)/templates/rbac-controller.yaml || \
 		(echo "the chart's generated templates are stale: run make chart-gen and commit" && exit 1)
 
 ## verify: fail if the committed artifacts differ from what the types produce
 verify: generate chart-gen
-	git diff --exit-code -- config/crd config/rbac api $(CHART_RT)/templates/crd.yaml $(CHART_RT)/templates/rbac-controller.yaml || \
+	git diff --exit-code -- config/crd config/rbac api $(CHART_RT)/templates/crd.yaml $(CHART_RT)/templates/crd-agentroles.yaml $(CHART_RT)/templates/rbac-controller.yaml || \
 		(echo "generated artifacts are stale: run make generate chart-gen and commit" && exit 1)

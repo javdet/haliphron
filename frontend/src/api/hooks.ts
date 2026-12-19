@@ -589,6 +589,19 @@ export function useRevokeCluster() {
   })
 }
 
+/** Names the cluster whose AgentRole manifests write roles, or stops it. */
+export function useSetRoleSource() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, on }: { id: string; on: boolean }) =>
+      request<void>(`/clusters/${encodeURIComponent(id)}`, { method: 'PATCH', body: { role_source: on } }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: keys.clusters() })
+      void qc.invalidateQueries({ queryKey: keys.roles() })
+    },
+  })
+}
+
 export function useDeleteCluster() {
   const qc = useQueryClient()
   return useMutation({

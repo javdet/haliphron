@@ -141,16 +141,19 @@ func TestADuplicateIsRefusedRatherThanInstalledTwice(t *testing.T) {
 	}
 }
 
-func TestARoleThatSaysNothingAboutTrustAllowsTheRepository(t *testing.T) {
+func TestARoleThatSaysNothingAboutTrustDoesNotTrustTheRepository(t *testing.T) {
 	t.Parallel()
 
 	// The default is the product decision, and it is the one a round trip
 	// through JSON must not quietly change: a pointer, so that "unset" and
 	// "false" stay distinguishable.
-	if !(&runv1.PluginSpec{}).TrustsRepository() {
-		t.Error("an unset trustRepositorySources denied the repository")
+	if (&runv1.PluginSpec{}).TrustsRepository() || (*runv1.PluginSpec)(nil).TrustsRepository() {
+		t.Error("an unset trustRepositorySources trusted the repository")
 	}
-	no := false
+	yes, no := true, false
+	if !(&runv1.PluginSpec{TrustRepositorySources: &yes}).TrustsRepository() {
+		t.Error("trustRepositorySources=true was not honoured")
+	}
 	if (&runv1.PluginSpec{TrustRepositorySources: &no}).TrustsRepository() {
 		t.Error("trustRepositorySources=false was not honoured")
 	}
@@ -215,17 +218,15 @@ func TestARoleThatOnlyForbidsTheRepositoryStillSaysSomething(t *testing.T) {
 	no := false
 	only := &runv1.PluginSpec{TrustRepositorySources: &no}
 
-	// IsEmpty and Declares answer different questions, and the difference is
-	// what keeps the switch working: the chain asks "has this source plugins to
-	// offer" (it has not), the backend asks "is there a document to send" (there
-	// is). Were the backend to ask IsEmpty, no file would be sent, the pod would
-	// find none, and the default would turn the repository back on.
+	// IsEmpty and Declares answer different questions: the chain asks "has
+	// this source plugins to offer" (it has not), the backend asks whether the
+	// role's plugins field was used, or a settings.json among its files is read
+	// instead.
 	if !only.IsEmpty() {
 		t.Error("a role that only forbids the repository offers no plugins of its own")
 	}
 	if !only.Declares() {
-		t.Error("trustRepositorySources=false would not be sent to the pod, " +
-			"so the pod would apply the default and allow the repository")
+		t.Error("a role that set only trustRepositorySources does not count as having used plugins")
 	}
 	if (&runv1.PluginSpec{}).Declares() {
 		t.Error("a role that says nothing about plugins would ship an empty document")

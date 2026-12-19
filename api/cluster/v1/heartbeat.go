@@ -183,6 +183,15 @@ type HeartbeatResponse struct {
 	// accepted row would be the heartbeat's largest field and say nothing.
 	// +optional
 	Observations []StatusIngestResult `json:"observations,omitempty"`
+
+	// RoleRevisions is the current revision of every role this cluster's
+	// manifests describe, by name. Present only for the installation's role
+	// source, where {} is "none". It is how the controller learns that a role
+	// was changed or deleted through the API: a manifest whose recorded
+	// revision differs, or whose name is missing, is synced again. Absence is
+	// never itself an instruction.
+	// +optional
+	RoleRevisions *map[string]int64 `json:"roleRevisions,omitempty"`
 }
 
 // LeaseRenewal is one extended deadline.

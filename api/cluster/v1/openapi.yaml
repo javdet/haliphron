@@ -43,6 +43,8 @@ tags:
     description: Leasing work, acknowledgement, renewal, presigned bundles
   - name: heartbeat
     description: Liveness, lease renewal, the downward command channel
+  - name: roles
+    description: AgentRole manifests of the installation's role source
   - name: ingest
     description: Lifecycle reports and reports on the result's contents
 
@@ -415,6 +417,92 @@ paths:
             application/problem+json:
               schema: {$ref: '#/components/schemas/Problem'}
 
+  /clusters/{clusterID}/roles/{name}:
+    put:
+      tags: [roles]
+      operationId: syncRole
+      summary: Settle an AgentRole manifest with the role it describes
+      description: |
+        Sent by the one cluster an admin named as the role source (§10c), and
+        repeatable at any time. The backend validates the spec by the rules of
+        the public `PUT /api/v1/roles/{name}` and says which side stands when
+        both changed: the role, if it was changed through the API since the two
+        agreed. Neither body is logged: a role holds a system prompt and `env`
+        values.
+      parameters:
+        - $ref: '#/components/parameters/ClusterID'
+        - $ref: '#/components/parameters/RoleName'
+        - $ref: '#/components/parameters/ControllerVersion'
+        - $ref: '#/components/parameters/Traceparent'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RoleSyncRequest'}
+      responses:
+        '200':
+          description: What the sync came to
+          headers:
+            Cache-Control: {$ref: '#/components/headers/NoStore'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RoleSyncResponse'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403':
+          description: |
+            The token is for another cluster (code=ClusterMismatch), or the
+            cluster is not the role source (code=NotRoleSource, action=fatal).
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+        '422':
+          description: The role rules refuse the spec; detail names the field (code=InvalidRole, action=fatal).
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '500': {$ref: '#/components/responses/ServerError'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+
+  /clusters/{clusterID}/roles/{name}/withdraw:
+    post:
+      tags: [roles]
+      operationId: withdrawRole
+      summary: Settle the deletion of an AgentRole manifest
+      description: |
+        The role is deleted with its manifest, or released to the API when the
+        manifest asked for that or the role was changed there since the two
+        agreed. Every 200 lets the manifest go.
+      parameters:
+        - $ref: '#/components/parameters/ClusterID'
+        - $ref: '#/components/parameters/RoleName'
+        - $ref: '#/components/parameters/ControllerVersion'
+        - $ref: '#/components/parameters/Traceparent'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RoleWithdrawRequest'}
+      responses:
+        '200':
+          description: What became of the role
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RoleWithdrawResponse'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403':
+          description: |
+            The token is for another cluster (code=ClusterMismatch), or the
+            cluster is not the role source (code=NotRoleSource, action=fatal).
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '500': {$ref: '#/components/responses/ServerError'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+
   /clusters/{clusterID}/heartbeat:
     post:
       tags: [heartbeat]
@@ -708,6 +796,12 @@ components:
       required: true
       description: Must match `sub` in the JWT, otherwise 403
       schema: {$ref: '#/components/schemas/ULID'}
+    RoleName:
+      name: name
+      in: path
+      required: true
+      description: The role's name, which is the manifest's.
+      schema: {type: string, maxLength: 253}
     RunID:
       name: runID
       in: path
@@ -956,6 +1050,8 @@ components:
             - RunNotFound
             - InputNotFound
             - GitScopeUnknown
+            - NotRoleSource
+            - InvalidRole
             - GitCredentialUnavailable
             - EpochMismatch
             - RunLeasedByAnotherCluster
@@ -1821,6 +1917,43 @@ components:
 
     # ---------- heartbeat ----------
 
+    RoleSyncRequest:
+      type: object
+      required: [spec]
+      properties:
+        spec:
+          type: object
+          description: The manifest's spec, the role spec of docs/reference/role-spec.md.
+          additionalProperties: true
+        baseRevision:
+          type: integer
+          format: int64
+          description: The revision the manifest last agreed with; 0 or absent before the first agreement.
+    RoleSyncResponse:
+      type: object
+      required: [outcome]
+      properties:
+        outcome: {type: string, enum: [applied, unchanged, superseded, deleted]}
+        revision: {type: integer, format: int64}
+        spec:
+          type: object
+          description: The role's spec, with `superseded` only.
+          additionalProperties: true
+    RoleWithdrawRequest:
+      type: object
+      required: [spec]
+      properties:
+        spec: {type: object, additionalProperties: true}
+        baseRevision: {type: integer, format: int64}
+        orphan:
+          type: boolean
+          description: Keep the role and only end the manifest's hold on it.
+    RoleWithdrawResponse:
+      type: object
+      required: [outcome]
+      properties:
+        outcome: {type: string, enum: [deleted, released, notManaged]}
+
     HeartbeatRequest:
       type: object
       required: [freeSlots, reportComplete, runs]
@@ -1988,6 +2121,14 @@ components:
           type: array
           description: The result of applying the observations from the request. Present only if something was rejected.
           items: {$ref: '#/components/schemas/StatusIngestResult'}
+        roleRevisions:
+          type: object
+          description: |
+            The current revision of every role this cluster's `AgentRole`
+            manifests describe, by name. Present for the installation's role
+            source only, `{}` for none. A manifest whose recorded revision
+            differs, or whose name is missing, is synced again (§10c).
+          additionalProperties: {type: integer, format: int64}
 
     Command:
       type: object

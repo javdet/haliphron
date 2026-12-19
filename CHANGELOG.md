@@ -3,6 +3,33 @@
 All notable changes to Haliphron are recorded here. The version is the content
 of `VERSION`, and it is the tag of the published images.
 
+## Unreleased
+
+### Added
+
+- **Roles as manifests.** An `AgentRole` object in the controller's namespace
+  describes a role, so that a change of a role can be a reviewed pull request.
+  Off until the runtime chart has `roleManifests.enabled` and an admin names the
+  cluster as the role source (`PATCH /api/v1/clusters/{id}`, or Clusters in the
+  UI); one cluster at most. A role saved through the API wins, and its manifest is
+  rewritten to match. Deleting a manifest deletes its role, unless it is annotated
+  `haliphron.io/deletion-policy: orphan`. See "Manage roles through pull requests"
+  in the how-to guides.
+- Saving and deleting a role is audited (`role.saved`, `role.deleted`). Before,
+  an admin's changes left no record.
+
+### Changed
+
+- **Breaking: only `admin` changes a role.** The `roles:write` scope is removed.
+  Tokens that had it keep `roles:read`. It let its holder choose the plugins,
+  the image and the MCP servers that run with the role's secrets.
+- **Breaking: a repository does not choose plugins unless the role says so.**
+  `plugins.trustRepositorySources` defaults to `false`. Whoever starts a run names
+  the repository, so the old default let any `runs:write` token pick the code that
+  runs beside the agent. For opencode runs this also covers the repository's
+  `opencode.json`, `.opencode/` and `AGENTS.md`. The control plane sends the
+  decision with every lease, so older agent images follow it.
+
 ## 0.8.3 — 2026-12-18
 
 ### Fixed

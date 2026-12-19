@@ -265,3 +265,23 @@ or cannot reach the cluster entrypoint.
 Then submit one run end to end. A control plane that answers `/api/v1/runs`
 and a cluster that is `Active` still tell you nothing about whether work
 flows.
+
+## Upgrading to the release after 0.8.3
+
+Migrations `0034` and `0035` run at startup. The runtime chart and the agent
+images can follow later.
+
+- **Only `admin` changes a role.** The `roles:write` scope is gone. Migration
+  `0034` turns it into `roles:read` on every token that had it, so such a token
+  still reads roles and is refused when it saves one. Minting a token with
+  `roles:write` is a `422`. To let a team keep changing its roles, [manage them
+  through pull requests](manage-roles-through-pull-requests.md).
+- **A repository no longer chooses plugins by default.**
+  `plugins.trustRepositorySources` is now `false` when a role does not set it,
+  and for a run without a role. Set it to `true` on the roles that rely on a
+  repository's `.claude/settings*.json` for plugins, or on its `opencode.json`,
+  `.opencode/` or — for opencode runs — `AGENTS.md`. The control plane tells the
+  pod the decision in every lease, so it applies to older agent images too, from
+  the first lease after the upgrade.
+- **Roles can be manifests.** Off until you turn it on in both the runtime chart
+  and the control plane. The runtime chart installs a second CRD, `agentroles`.

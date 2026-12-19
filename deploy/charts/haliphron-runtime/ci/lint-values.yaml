@@ -6,6 +6,8 @@ cluster:
 backend:
   url: https://clusters.haliphron.example.com
   bootstrapTokenExistingSecret: haliphron-bootstrap
+roleManifests:
+  enabled: true
 metrics:
   serviceMonitor:
     enabled: true

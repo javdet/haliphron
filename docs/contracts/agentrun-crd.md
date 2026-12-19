@@ -676,3 +676,43 @@ The controller and the backend can now be written in parallel:
 | 3 | `AgentRun` as cluster-scoped | No: Secret, ConfigMap and Job are namespace-scoped, and there is no reason to separate owner from owned | — |
 | 4 | Metrics from the status via kube-state-metrics | No: the controller exposes its own metrics directly | If a cheap dashboard without our exporter is ever needed |
 | 5 | `v1alpha1` → `v1` conversion | The plumbing exists, the handler does not | At the first incompatible schema change |
+
+---
+
+## 19. The second resource: `AgentRole`
+
+`AgentRole` is the opposite of `AgentRun`. A person or a GitOps tool writes its
+`spec`, and the controller carries it up ([Cluster API](cluster-api.md), §10c).
+It shares the group, the version and the generation with `AgentRun`; its types
+are [agentrole_types.go](../../api/agentrun/v1alpha1/agentrole_types.go) and
+[role.go](../../api/run/v1/role.go), its manifest
+[haliphron.io_agentroles.yaml](../../config/crd/bases/haliphron.io_agentroles.yaml).
+
+- **The name is the role's, and one namespace is read**: the controller's own.
+  Not the agents': whoever writes a manifest there is an admin as far as roles
+  go. A manifest anywhere else is ignored.
+- **`spec` is the role spec, and keeps what it does not know.** Known fields have
+  a schema; unknown ones at the top level and inside `resources`, `toolPolicy`,
+  `plugins` and `session` are preserved and sent up. The controller reads the
+  object as a document, never through the Go type.
+- **`spec` has no defaults.** The API server would write one into the object, and
+  it would read as somebody's edit.
+- **`spec` is atomic.** A server-side apply replaces it whole, so a field written
+  back from the API does not outlive the next apply from the repository.
+- **The controller writes `spec` in one case**: the role was changed through the
+  API. It tries the write dry first. If the schema refuses the spec, or would
+  prune a key, the manifest is left alone and the status says `NotRepresentable`:
+  a manifest written back short would be sent up as a change and take the key
+  from the role.
+- **`status.revision` is the revision the two last agreed on**, and
+  `status.conditions` has one condition, `Synced`. Nothing else is remembered.
+- **The finalizer `haliphron.io/role`** is set before the first sync and removed
+  once the control plane has settled the role, or has said this cluster is not
+  the role source. The annotation `haliphron.io/deletion-policy: orphan` keeps the
+  role. A control plane that does not answer keeps the object.
+- **The CRD is kept on `helm uninstall`.** Deleting it would delete every
+  manifest, and a deleted manifest is a deleted role.
+
+The controller needs `get`, `list`, `watch`, `update`, `patch` and `delete` on
+`agentroles`, and the status and finalizer subresources. Nobody else is granted
+anything on them by the chart.

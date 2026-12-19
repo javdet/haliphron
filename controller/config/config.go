@@ -62,6 +62,11 @@ const (
 	// startup: the API server drops an image volume it does not support
 	// without an error.
 	EnvImageVolumes = "HALIPHRON_IMAGE_VOLUMES"
+
+	// EnvRoleManifests turns on the watch on AgentRole manifests in the
+	// controller's own namespace. Off by default: the watch needs the CRD, and
+	// nothing comes of it until an admin names this cluster as the role source.
+	EnvRoleManifests = "HALIPHRON_ROLE_MANIFESTS"
 )
 
 // Config is the controller's own settings.
@@ -112,6 +117,9 @@ type Config struct {
 	// Environments is the catalogue of agent environments. Never nil after
 	// Load.
 	Environments *environments.Catalog
+
+	// RoleManifests is EnvRoleManifests.
+	RoleManifests bool
 }
 
 // Load reads the environment and applies the defaults. It fails on the four
@@ -143,6 +151,7 @@ func Load(getenv func(string) string) (Config, error) {
 		DeadlineSlack:   int64(intOr(getenv(EnvDeadlineSlack), 600)),
 		StartupDeadline: time.Duration(intOr(getenv(EnvStartupDeadline), 600)) * time.Second,
 		PreflightJob:    boolOr(getenv(EnvPreflightJob), true),
+		RoleManifests:   boolOr(getenv(EnvRoleManifests), false),
 	}
 	// Range-checked before the conversion: int32 of an oversized value wraps,
 	// and a wrapped capacity is a plausible-looking number nobody set.
@@ -195,6 +204,9 @@ func Load(getenv func(string) string) (Config, error) {
 		if required.value == "" {
 			missing = append(missing, required.name)
 		}
+	}
+	if c.RoleManifests && c.OwnNamespace == "" {
+		missing = append(missing, EnvOwnNamespace)
 	}
 	if len(missing) > 0 {
 		return Config{}, fmt.Errorf("config: %s must be set", strings.Join(missing, ", "))

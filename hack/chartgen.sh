@@ -1,9 +1,10 @@
 #!/bin/sh
 # Copy the generated artifacts into the haliphron-runtime chart.
 #
-# Two files, both derived and neither edited by hand:
+# Three files, all derived and none edited by hand:
 #
 #   config/crd/bases/haliphron.io_agentruns.yaml -> templates/crd.yaml
+#   config/crd/bases/haliphron.io_agentroles.yaml -> templates/crd-agentroles.yaml
 #   config/rbac/role.yaml                        -> templates/rbac-controller.yaml
 #
 # The CRD goes into templates/ rather than crds/ on purpose. Helm installs what
@@ -50,6 +51,31 @@ HEAD
 TAIL
 } > "$chart/crd.yaml"
 
+# --- the AgentRole CRD -------------------------------------------------------
+#
+# No conversion block: it has one version, and the webhook the other CRD's wiring
+# waits for would have nothing to convert. Kept on uninstall for a reason of its
+# own: deleting the CRD deletes every manifest, and a deleted manifest is a
+# deleted role.
+{
+  cat <<'HEAD'
+{{/*
+GENERATED from config/crd/bases/haliphron.io_agentroles.yaml by hack/chartgen.sh.
+Do not edit: change the Go types in api/agentrun/v1alpha1 and api/run/v1, run
+`make generate`, then `make chart-gen`.
+*/}}
+{{- if .Values.crd.install }}
+HEAD
+
+  sed \
+    -e 's|^    controller-gen.kubebuilder.io/version: \(.*\)$|    controller-gen.kubebuilder.io/version: \1\n    helm.sh/resource-policy: keep|' \
+    config/crd/bases/haliphron.io_agentroles.yaml
+
+  cat <<'TAIL'
+{{- end }}
+TAIL
+} > "$chart/crd-agentroles.yaml"
+
 # --- the controller's rules --------------------------------------------------
 #
 # The rules are copied; the binding is not. Every resource in them is
@@ -78,4 +104,4 @@ HEAD
 TAIL
 } > "$chart/rbac-controller.yaml"
 
-echo "wrote $chart/crd.yaml $chart/rbac-controller.yaml"
+echo "wrote $chart/crd.yaml $chart/crd-agentroles.yaml $chart/rbac-controller.yaml"

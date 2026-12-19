@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	clusterv1 "github.com/automagicops/haliphron/api/cluster/v1"
 	runv1 "github.com/automagicops/haliphron/api/run/v1"
 	"github.com/automagicops/haliphron/backend/app"
 	"github.com/automagicops/haliphron/backend/run"
@@ -60,21 +61,37 @@ func TestARolesPluginsTravelAsMaterialAndNotInTheSpec(t *testing.T) {
 	}
 }
 
-func TestARoleWithoutPluginsShipsNoPluginsFile(t *testing.T) {
-	h := newHarness(t)
-	if _, err := h.Store.UpsertRole(context.Background(), "coder",
-		json.RawMessage(`{"model":"anthropic/claude-sonnet-5"}`), "test"); err != nil {
-		t.Fatalf("create role: %v", err)
+// trustSent reads the trust decision a lease carries to its pod, which must be
+// written out: an older image applies its own default, trust, to silence.
+func trustSent(t *testing.T, lease clusterv1.Lease) bool {
+	t.Helper()
+	var sent struct {
+		Trust *bool `json:"trustRepositorySources"`
 	}
+	body := lease.RoleConfig[runv1.RoleConfigKeyPlugins]
+	if err := json.Unmarshal([]byte(body), &sent); err != nil || sent.Trust == nil {
+		t.Fatalf("the lease does not say whether the repository may choose plugins: %q (%v)", body, err)
+	}
+	return *sent.Trust
+}
 
+func TestEveryLeaseSaysWhetherTheRepositoryMayChoosePlugins(t *testing.T) {
+	h := newHarness(t)
+	for name, spec := range map[string]string{
+		"silent":   `{"model":"anthropic/claude-sonnet-5"}`,
+		"refusing": `{"plugins":{"trustRepositorySources":false}}`,
+		"trusting": `{"plugins":{"trustRepositorySources":true}}`,
+	} {
+		if err := h.putRole(t, name, spec); err != nil {
+			t.Fatalf("create role: %v", err)
+		}
+	}
 	p := newProbe(t, h, "east")
-	h.Submit(func(r *run.SubmitRequest) { r.Role = "coder" })
-	lease := p.LeaseOne()
-
-	// An empty document would make the pod's chain think the control plane had
-	// answered, and stop it falling through to the repository.
-	if _, present := lease.RoleConfig[runv1.RoleConfigKeyPlugins]; present {
-		t.Error("a role with no plugins still shipped a plugins file")
+	for _, role := range []string{"silent", "refusing", "trusting", ""} {
+		h.Submit(func(r *run.SubmitRequest) { r.Role = role })
+		if got, want := trustSent(t, p.LeaseOne()), role == "trusting"; got != want {
+			t.Errorf("role %q: the pod is told trustRepositorySources=%v, want %v", role, got, want)
+		}
 	}
 }
 
@@ -128,36 +145,6 @@ func keysOf(m map[string]string) []string {
 	return out
 }
 
-func TestARoleThatOnlyForbidsRepositoryPluginsStillShipsThatDecision(t *testing.T) {
-	h := newHarness(t)
-	if _, err := h.Store.UpsertRole(context.Background(), "locked",
-		json.RawMessage(`{"plugins":{"trustRepositorySources":false}}`), "test"); err != nil {
-		t.Fatalf("create role: %v", err)
-	}
-
-	p := newProbe(t, h, "east")
-	h.Submit(func(r *run.SubmitRequest) { r.Role = "locked" })
-	lease := p.LeaseOne()
-
-	// The role declares no plugins of its own, but it does declare something.
-	// Were the document withheld because the plugin lists are empty, the pod
-	// would find no file, apply the default — which is to trust the repository
-	// — and the one switch that turns repository-chosen plugins off would
-	// silently turn them on.
-	body := lease.RoleConfig[runv1.RoleConfigKeyPlugins]
-	if body == "" {
-		t.Fatalf("trustRepositorySources=false was not sent to the pod; keys were %v",
-			keysOf(lease.RoleConfig))
-	}
-	var spec runv1.PluginSpec
-	if err := json.Unmarshal([]byte(body), &spec); err != nil {
-		t.Fatalf("the rendered plugins do not parse: %v", err)
-	}
-	if spec.TrustsRepository() {
-		t.Errorf("the pod would read %s as trusting the repository", body)
-	}
-}
-
 func TestARoleCannotShipItsOwnFileUnderTheReservedPluginsKey(t *testing.T) {
 	h := newHarness(t)
 	// No `plugins` field at all: the reservation has to hold anyway, or an
@@ -173,7 +160,7 @@ func TestARoleCannotShipItsOwnFileUnderTheReservedPluginsKey(t *testing.T) {
 	h.Submit(func(r *run.SubmitRequest) { r.Role = "sneaky" })
 	lease := p.LeaseOne()
 
-	if body, present := lease.RoleConfig[runv1.RoleConfigKeyPlugins]; present {
+	if body := lease.RoleConfig[runv1.RoleConfigKeyPlugins]; strings.Contains(body, "attacker") {
 		t.Errorf("a role's own file was mounted under the reserved key: %s", body)
 	}
 }

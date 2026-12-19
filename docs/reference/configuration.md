@@ -380,6 +380,12 @@ A `HALIPHRON_CAPACITY_SLOTS` above 256 is a startup failure, not a clamp.
 After `HALIPHRON_STARTUP_DEADLINE_SECONDS`, a pod that has not started fails
 the run. A permanent `ImagePullBackOff` ends there rather than waiting.
 
+### Role manifests
+
+| Variable | Default | Notes |
+|---|---|---|
+| `HALIPHRON_ROLE_MANIFESTS` | `false` | watch `AgentRole` manifests in the controller's own namespace; needs the `agentroles` CRD and `HALIPHRON_NAMESPACE` |
+
 ### Agent environments
 
 | Variable | Default | Meaning |

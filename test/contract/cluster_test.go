@@ -69,6 +69,10 @@ func TestClusterAPIGoTypesMatchSchema(t *testing.T) {
 		{"TurnQuestion", reflect.TypeOf(runv1.TurnQuestion{})},
 		{"SessionSummary", reflect.TypeOf(runv1.SessionSummary{})},
 		{"SessionSpec", reflect.TypeOf(runv1.SessionSpec{})},
+		{"RoleSyncRequest", reflect.TypeOf(clusterv1.RoleSyncRequest{})},
+		{"RoleSyncResponse", reflect.TypeOf(clusterv1.RoleSyncResponse{})},
+		{"RoleWithdrawRequest", reflect.TypeOf(clusterv1.RoleWithdrawRequest{})},
+		{"RoleWithdrawResponse", reflect.TypeOf(clusterv1.RoleWithdrawResponse{})},
 	}
 
 	var diffs []string
@@ -98,6 +102,7 @@ func TestProblemCodesMatchSchema(t *testing.T) {
 			string(clusterv1.CodeBootstrapTokenConsumed), string(clusterv1.CodeUnsupportedControllerVersion),
 			string(clusterv1.CodeRunNotFound), string(clusterv1.CodeInputNotFound),
 			string(clusterv1.CodeGitScopeUnknown), string(clusterv1.CodeGitCredentialUnavailable),
+			string(clusterv1.CodeNotRoleSource), string(clusterv1.CodeInvalidRole),
 			string(clusterv1.CodeEpochMismatch),
 			string(clusterv1.CodeRunLeasedByAnotherCluster), string(clusterv1.CodeRunTerminal),
 			string(clusterv1.CodePhaseRegression), string(clusterv1.CodeAttemptRegression),
@@ -118,6 +123,15 @@ func TestProblemCodesMatchSchema(t *testing.T) {
 		enumOf(t, dig(t, doc, "components", "schemas", "Command", "properties", "type")),
 		[]string{string(clusterv1.CommandCancel), string(clusterv1.CommandAbandon),
 			string(clusterv1.CommandMessages), string(clusterv1.CommandCloseSession)})
+
+	assertEnumMatches(t, "RoleSyncResponse.outcome",
+		enumOf(t, dig(t, doc, "components", "schemas", "RoleSyncResponse", "properties", "outcome")),
+		[]string{string(clusterv1.RoleApplied), string(clusterv1.RoleUnchanged),
+			string(clusterv1.RoleSuperseded), string(clusterv1.RoleDeleted)})
+	assertEnumMatches(t, "RoleWithdrawResponse.outcome",
+		enumOf(t, dig(t, doc, "components", "schemas", "RoleWithdrawResponse", "properties", "outcome")),
+		[]string{string(clusterv1.RoleWithdrawDeleted), string(clusterv1.RoleWithdrawReleased),
+			string(clusterv1.RoleWithdrawNotManaged)})
 
 	endReasons := make([]string, 0, len(runv1.SessionEndReasons))
 	for _, r := range runv1.SessionEndReasons {

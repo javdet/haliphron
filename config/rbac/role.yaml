@@ -53,9 +53,8 @@ rules:
 - apiGroups:
   - haliphron.io
   resources:
-  - agentruns
+  - agentroles
   verbs:
-  - create
   - delete
   - get
   - list
@@ -65,14 +64,28 @@ rules:
 - apiGroups:
   - haliphron.io
   resources:
+  - agentroles/finalizers
   - agentruns/finalizers
   verbs:
   - update
 - apiGroups:
   - haliphron.io
   resources:
+  - agentroles/status
   - agentruns/status
   verbs:
   - get
   - patch
   - update
+- apiGroups:
+  - haliphron.io
+  resources:
+  - agentruns
+  verbs:
+  - create
+  - delete
+  - get
+  - list
+  - patch
+  - update
+  - watch

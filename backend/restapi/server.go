@@ -154,11 +154,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST "+BasePath+"/deferred-runs/{id}/cancel", s.scoped(store.ScopeRunsWrite, s.cancelDeferred))
 
 	// Reading a role is runs:read, as before the role scopes, or roles:read;
-	// changing one is admin, or roles:write within app.EditRole's bounds.
-	roleReaders := []string{store.ScopeRunsRead, store.ScopeRolesRead, store.ScopeRolesWrite}
+	// changing one is admin and nothing less.
+	roleReaders := []string{store.ScopeRunsRead, store.ScopeRolesRead}
 	mux.HandleFunc("GET "+BasePath+"/roles", s.scopedAny(roleReaders, s.listRoles))
-	mux.HandleFunc("PUT "+BasePath+"/roles/{name}",
-		s.scopedAny([]string{store.ScopeAdmin, store.ScopeRolesWrite}, s.putRole))
+	mux.HandleFunc("PUT "+BasePath+"/roles/{name}", s.scoped(store.ScopeAdmin, s.putRole))
 	mux.HandleFunc("GET "+BasePath+"/roles/{name}", s.scopedAny(roleReaders, s.getRole))
 	mux.HandleFunc("DELETE "+BasePath+"/roles/{name}", s.scoped(store.ScopeAdmin, s.deleteRole))
 	// Admin, like the role write it serves: it spends the installation's git
@@ -170,6 +169,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST "+BasePath+"/clusters/bootstrap-tokens", s.scoped(store.ScopeAdmin, s.createBootstrapToken))
 	mux.HandleFunc("GET "+BasePath+"/clusters/bootstrap-tokens", s.scoped(store.ScopeAdmin, s.listBootstrapTokens))
 	mux.HandleFunc("POST "+BasePath+"/clusters/{id}/revoke", s.scoped(store.ScopeAdmin, s.revokeCluster))
+	mux.HandleFunc("PATCH "+BasePath+"/clusters/{id}", s.scoped(store.ScopeAdmin, s.patchCluster))
 	mux.HandleFunc("DELETE "+BasePath+"/clusters/{id}", s.scoped(store.ScopeAdmin, s.deleteCluster))
 
 	mux.HandleFunc("GET "+BasePath+"/secrets", s.scoped(store.ScopeAdmin, s.listSecrets))
@@ -264,9 +264,8 @@ func (s *Server) scoped(scope string, next func(http.ResponseWriter, *http.Reque
 	return s.scopedAny([]string{scope}, next)
 }
 
-// scopedAny is scoped for a route any of several scopes opens: the role routes,
-// which roles:read and roles:write open beside runs:read and admin. The
-// handler tells them apart where it matters.
+// scopedAny is scoped for a route any of several scopes opens: reading roles,
+// which roles:read opens beside runs:read and admin.
 func (s *Server) scopedAny(scopes []string, next func(http.ResponseWriter, *http.Request, caller)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		presented, ok := bearer(r)
@@ -361,9 +360,15 @@ func (s *Server) failFor(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, store.ErrDeferredSettled):
 		s.fail(w, http.StatusConflict, "deferred_settled",
 			"this deferred run is no longer waiting", "")
-	case errors.Is(err, store.ErrRoleChanged):
-		s.fail(w, http.StatusConflict, "role_changed",
-			"the role was changed by someone else since it was read; read it again and reapply the edit", "")
+	case errors.Is(err, store.ErrRoleSourceTaken):
+		s.fail(w, http.StatusConflict, "role_source_taken",
+			"another cluster is the role source; turn it off there first", "role_source")
+	case errors.Is(err, store.ErrRoleSourceRevoked):
+		s.fail(w, http.StatusConflict, "cluster_revoked",
+			"a revoked cluster cannot be the role source", "role_source")
+	case errors.Is(err, store.ErrRoleSourceKind):
+		s.fail(w, http.StatusUnprocessableEntity, "invalid_request",
+			"a Docker host has no AgentRole manifests; only a Kubernetes cluster can be the role source", "role_source")
 	case errors.Is(err, store.ErrNotFound):
 		s.fail(w, http.StatusNotFound, "not_found", "no such object", "")
 	case errors.Is(err, store.ErrNoKEK):

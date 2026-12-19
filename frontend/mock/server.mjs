@@ -145,7 +145,9 @@ const roles = [
       agent: 'claude-code', model: 'anthropic/claude-sonnet-5',
       permissionMode: 'plan',
       toolPolicy: { allow: ['Read', 'Grep'] } },
-    created_by: 'maria', updated_at: iso(4 * 86400000) },
+    created_by: 'cluster:prod-eu-west-1', updated_by: 'cluster:prod-eu-west-1',
+    updated_at: iso(4 * 86400000), revision: 12,
+    manifest: { cluster_id: '01JD7A0000CLUSTEREUWEST1', cluster: 'prod-eu-west-1', synced: true } },
   { name: 'sre',
     spec: { agent: 'codex', model: 'openai/gpt-5.1-codex',
       toolPolicy: { allow: ['Read', 'Bash'], deny: ['WebFetch'] } },
@@ -153,12 +155,12 @@ const roles = [
   { name: 'devsecops',
     spec: { agent: 'claude-code',
       plugins: { marketplaces: [{ name: 'acme', url: 'acme/claude-plugin' }],
-        enabled: ['security-review@acme'], trustRepositorySources: false } },
+        enabled: ['security-review@acme'] } },
     created_by: 'dmitri', updated_at: iso(86400000) },
 ]
 
 const clusters = [
-  { cluster_id: '01JD7A0000CLUSTEREUWEST1', name: 'prod-eu-west-1', status: 'Active',
+  { role_source: true, cluster_id: '01JD7A0000CLUSTEREUWEST1', name: 'prod-eu-west-1', status: 'Active',
     agent_namespace: 'haliphron-agents', controller_version: '0.1.0', runtime_kind: 'kubernetes',
     k8s_version: '1.31.4',
     runtimes: ['claude-code', 'codex', 'opencode'], capacity_slots: 12, free_slots: 9,
@@ -293,7 +295,7 @@ const apiTokens = [
   { token_id: '01JD7C0000TOKEN000000005', name: 'bootstrap', kind: 'user',
     scopes: ['admin'], created_at: iso(60 * 86400000) },
   { token_id: '01JD7C0000TOKEN000000006', name: 'platform-team', kind: 'service',
-    scopes: ['runs:read', 'runs:write', 'roles:write'], subject: 'platform',
+    scopes: ['runs:read', 'runs:write', 'roles:read'], subject: 'platform',
     allowed_roles: ['code-reviewer'], created_at: iso(3 * 86400000) },
 ]
 
@@ -698,6 +700,15 @@ const routes = [
       })),
   })],
   ['GET', /^\/api\/v1\/stats\/runs$/, (_m, url, { runs, clusters }) => runStats(url, runs, clusters)],
+  ['PATCH', /^\/api\/v1\/clusters\/([^/]+)$/, (m, _u, { clusters }, payload) => {
+    const cluster = clusters.find((c) => c.cluster_id === m[1])
+    if (!cluster) return 404
+    if (payload?.role_source && clusters.some((c) => c !== cluster && c.role_source)) {
+      return conflict('role_source_taken', 'another cluster is the role source; turn it off there first')
+    }
+    cluster.role_source = !!payload?.role_source
+    return { cluster_id: cluster.cluster_id, name: cluster.name, role_source: cluster.role_source }
+  }],
   ['DELETE', /^\/api\/v1\/clusters\/([^/]+)$/, (m, _u, { runs, clusters }) => {
     const cluster = clusters.find((c) => c.cluster_id === m[1])
     if (!cluster || deletedClusters.has(m[1])) return 404

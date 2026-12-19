@@ -47,6 +47,9 @@ type Cluster struct {
 	LastHeartbeatAt *time.Time
 	RevokedAt       *time.Time
 	RevokedReason   string
+	// RoleSource is the admin's decision that this cluster's AgentRole
+	// manifests write the installation's roles. At most one cluster has it.
+	RoleSource bool
 }
 
 // Revoked reports whether this cluster may still act. Read from the row on
@@ -313,20 +316,23 @@ func (s *Store) MarkStaleClusters(ctx context.Context, staleAfter time.Duration)
 // are the record of work that happened, and deciding what to do with the ones
 // still in flight is an operator's call, not a side effect of revocation.
 func (s *Store) RevokeCluster(ctx context.Context, id runv1.ULID, reason string) error {
-	res, err := s.db.ExecContext(ctx, `
-		UPDATE clusters SET status = 'Revoked', revoked_at = now(), revoked_reason = $2
-		WHERE id = $1 AND status <> 'Revoked'`, id, nullString(reason))
-	if err != nil {
-		return fmt.Errorf("store: revoke cluster %s: %w", id, err)
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		// Either it does not exist or it is already revoked; the caller asked
-		// for a state and the state holds.
-		if _, err := s.ClusterByID(ctx, id); err != nil {
+	return s.inTx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `
+			UPDATE clusters SET status = 'Revoked', revoked_at = now(), revoked_reason = $2,
+			                    role_source = false
+			WHERE id = $1 AND status <> 'Revoked'`, id, nullString(reason))
+		if err != nil {
+			return fmt.Errorf("store: revoke cluster %s: %w", id, err)
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			// Either it does not exist or it is already revoked; the caller
+			// asked for a state and the state holds.
+			_, err := readCluster(ctx, tx, id)
 			return err
 		}
-	}
-	return nil
+		// Its manifests say nothing any more, so its roles are the API's.
+		return releaseManifestRoles(ctx, tx, id)
+	})
 }
 
 // ErrClusterLive is a deletion asked of a cluster that has not been revoked.
@@ -500,7 +506,7 @@ const clusterColumns = `
 	       controller_version, k8s_version, runtimes::text[], crd_versions,
 	       capacity_slots, free_slots, quota_exhausted,
 	       registered_at, last_heartbeat_at, revoked_at, revoked_reason,
-	       runtime_kind, docker_version, environments`
+	       runtime_kind, docker_version, environments, role_source`
 
 type rowScanner interface {
 	Scan(dest ...any) error
@@ -535,7 +541,7 @@ func scanCluster(row rowScanner) (Cluster, error) {
 		&c.AgentNamespace, &c.ControllerVersion, &k8s, pgArray(&runtimes), pgArray(&crds),
 		&c.CapacitySlots, &c.FreeSlots, &c.QuotaExhausted,
 		&c.RegisteredAt, &heartbeat, &revokedAt, &revokedWhy,
-		&c.RuntimeKind, &docker, pgArray(&c.Environments))
+		&c.RuntimeKind, &docker, pgArray(&c.Environments), &c.RoleSource)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return Cluster{}, err

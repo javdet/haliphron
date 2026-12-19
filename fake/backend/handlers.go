@@ -438,6 +438,10 @@ func (b *Backend) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if c.id == b.roleSource {
+		resp.RoleRevisions = b.roleRevisions(c.id)
+	}
+
 	b.logf("heartbeat cluster=%s runs=%d complete=%t unknown=%d",
 		c.id, len(req.Runs), req.ReportComplete, len(resp.UnknownRuns))
 	b.writeJSON(w, http.StatusOK, resp)
