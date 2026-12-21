@@ -191,6 +191,14 @@ func (s *Service) issue(ctx context.Context, cluster store.Cluster, runtimes []r
 		return nil, nil
 	}
 
+	// Read before anything is leased: a poll that cannot tell which
+	// repositories are allowed leases nothing, rather than leasing runs it
+	// would then leave to time out.
+	policy, err := s.repoPolicy(ctx)
+	if err != nil {
+		return nil, err
+	}
+
 	leased, err := s.store.Lease(ctx, cluster.ID, runtimes, features, limit, s.ackTimeout(), s.leaseTTL())
 	if err != nil || len(leased) == 0 {
 		return nil, err
@@ -201,6 +209,20 @@ func (s *Service) issue(ctx context.Context, cluster store.Cluster, runtimes []r
 		var spec runv1.RenderedRunSpec
 		if err := json.Unmarshal(l.Spec, &spec); err != nil {
 			return nil, fmt.Errorf("decode stored spec for %s: %w", l.RunID, err)
+		}
+
+		// Before any token is minted for it. A run admitted before the list
+		// was narrowed, or put back in the queue since, is failed here rather
+		// than started: a stolen token that filled the queue ahead of the
+		// narrowing gets nothing out of it.
+		if refusal := policy.CheckSpec(spec); refusal != nil {
+			s.log.Warn("a leased run names a repository off the list of allowed repositories; run failed",
+				"run", l.RunID, "cluster", cluster.ID, "error", refusal)
+			if ferr := s.store.FailLeasedRun(ctx, l.RunID, l.Epoch, ReasonRepositoryNotAllowed,
+				refusal.Error()); ferr != nil {
+				return nil, ferr
+			}
+			continue
 		}
 
 		secrets, roleConfig, err := s.materials(ctx, leaseRef{cluster: cluster.ID, epoch: l.Epoch}, l.RunID, spec)

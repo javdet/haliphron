@@ -48,6 +48,7 @@ import {
   type Run,
   type RoleStats,
   type RunLimits,
+  type RepositoryPolicy,
   type RunList,
   type RunRetention,
   type RunStats,
@@ -101,6 +102,7 @@ export const keys = {
   roleStats: (since: string | null) => ['stats', 'roles', since ?? 'all'] as const,
   analyticsSettings: () => ['analytics-settings'] as const,
   runLimits: () => ['run-limits'] as const,
+  repositoryPolicy: () => ['repository-policy'] as const,
   chatIntegration: (platform: ChatPlatform) => ['integrations', platform] as const,
   locks: (runId?: string) => ['locks', runId ?? ''] as const,
   deferred: (filter: DeferredFilter) => ['deferred-runs', filter] as const,
@@ -977,6 +979,28 @@ export function usePutRunLimits() {
     mutationFn: (max_repos_per_run: number) =>
       request<RunLimits>('/run-limits', { method: 'PUT', body: { max_repos_per_run } }),
     onSuccess: (saved) => qc.setQueryData(keys.runLimits(), saved),
+  })
+}
+
+// ---------------------------------------------------------------------------
+// repository policy
+// ---------------------------------------------------------------------------
+
+/** Admin only: a token without admin is answered 403, so ask only with one. */
+export function useRepositoryPolicy(enabled = true) {
+  return useQuery({
+    queryKey: keys.repositoryPolicy(),
+    queryFn: ({ signal }) => request<RepositoryPolicy>('/repository-policy', { signal }),
+    enabled,
+  })
+}
+
+export function usePutRepositoryPolicy() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (body: { enabled: boolean; allowed: string[] }) =>
+      request<RepositoryPolicy>('/repository-policy', { method: 'PUT', body }),
+    onSuccess: (saved) => qc.setQueryData(keys.repositoryPolicy(), saved),
   })
 }
 

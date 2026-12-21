@@ -830,6 +830,21 @@ export interface RunLimits {
   updated_at?: string
 }
 
+/**
+ * The installation's list of allowed repositories. Off, every repository may be
+ * named; on, a run may name only repositories under an entry. Admin only.
+ */
+export interface RepositoryPolicy {
+  enabled: boolean
+  /** Entries as they are compared: host/owner or host/owner/repo, lower case, no scheme. */
+  allowed: string[]
+  max_entries: number
+  /** default: never saved, so the list is off. */
+  source: 'default' | 'database'
+  updated_by?: string
+  updated_at?: string
+}
+
 /** The error envelope every non-2xx answer carries. */
 export interface ErrorBody {
   error: { code: string; message: string; field?: string }

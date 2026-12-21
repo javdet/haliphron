@@ -189,6 +189,19 @@ func (s *Service) prepare(ctx context.Context, req run.SubmitRequest) (prepared,
 	if err != nil {
 		return prepared{}, err
 	}
+	// After rendering, so that what is checked is what will be cloned: every
+	// repository of the spec, whichever caller and whichever shape of request
+	// named it.
+	if err := s.checkRepoPolicy(ctx, spec); err != nil {
+		var refused *run.InvalidRequestError
+		if errors.As(err, &refused) {
+			// Worth a line of its own: either a typo, or a token being used
+			// to point an agent somewhere it was never meant to go.
+			s.log.Warn("a run was refused: it names a repository off the list of allowed repositories",
+				"by", req.CreatedBy, "via", req.CreatedVia, "field", refused.Field)
+		}
+		return prepared{}, err
+	}
 
 	// After rendering, because the agent is the rendered one: the request's,
 	// the role's or the installation's.

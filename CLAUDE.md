@@ -330,6 +330,16 @@ as a change. Never log a role's spec. A repository chooses plugins only under
 `trustRepositorySources: true`, and the backend writes that decision into every
 lease.
 
+**The list of allowed repositories is applied in `app`, in three places, and a list that cannot be read
+is never "off".** `repository_policy` (0036) is written only by `PutRepositoryPolicy`, with its audit
+record. Admission (`prepare`, after `Render`) checks every repository of the spec; `issue` reads the list
+before `Lease` takes any row and fails a run off it with `FailLeasedRun` (`RepositoryNotAllowed`) before
+any token is minted — that is what holds against a run queued before the list narrowed, and a retry, which
+is not an admission; `LeaseGitCredential` mints only for repositories still allowed. Matching is
+`run.RepoPolicy` (`backend/run/repopolicy.go`): https only, whole segments, case-folded, anything ambiguous
+refused, never repaired. A new path that clones a repository, or puts a run in the queue, must pass one of
+these. Refusals name the repository, never the list, and the list is readable only with `admin`.
+
 **In the image, `persist` runs right after the result exists** — what has been paid for is made
 durable before anything else allowed to fail, so a retry never pays for the model twice.
 `TestAFailureAfterTheAgentLeavesTheResultAlreadyInStorage` is what keeps that true.

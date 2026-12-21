@@ -250,6 +250,23 @@ let runRetention = { failed_retention_seconds: 3 * 86400, retention_seconds: 0, 
 // Never saved: the backend's default of ten repositories per run.
 let analyticsSettings = { retention_seconds: 180 * 86400, max_bytes: 20 * 1024 ** 3, source: 'default' }
 let runLimits = { max_repos_per_run: 10, default_max_repos_per_run: 10, max_repos_per_run_ceiling: 32, source: 'default' }
+let repositoryPolicy = { enabled: false, allowed: [], max_entries: 1000, source: 'default' }
+
+// The backend's run.AllowedRepoEntry, near enough for the UI: scheme optional
+// and https only, a host and at least one whole segment, lower case.
+function repoEntry(raw) {
+  let s = String(raw ?? '').trim()
+  if (!s) return undefined
+  if (!s.includes('://')) s = 'https://' + s
+  if (!s.startsWith('https://') || /[\s\\%?#@*]/.test(s)) return undefined
+  const rest = s.slice('https://'.length).toLowerCase().replace(/\/$/, '').replace(/:443(\/|$)/, '$1')
+  const parts = rest.split('/')
+  parts[parts.length - 1] = parts[parts.length - 1].replace(/\.git$/, '')
+  if (parts.length < 2 || parts.some((p, i) => !p || (i > 0 && (p === '.' || p === '..' || !/^[a-z0-9._-]+$/.test(p))))) {
+    return undefined
+  }
+  return parts.join('/')
+}
 
 // The rules runFields applies to a run template's repositories, and the shape a
 // stored template comes back in: repos only when there are several.
@@ -848,6 +865,22 @@ const routes = [
     }
     runLimits = { ...runLimits, max_repos_per_run: n, source: 'database', updated_by: 'maria-admin', updated_at: iso(0) }
     return runLimits
+  }],
+  ['GET', /^\/api\/v1\/repository-policy$/, () => repositoryPolicy],
+  ['PUT', /^\/api\/v1\/repository-policy$/, (_m, _url, _fx, payload) => {
+    if (typeof payload?.enabled !== 'boolean') return invalid('enabled', 'enabled is required')
+    if (!Array.isArray(payload?.allowed)) return invalid('allowed', 'allowed is required; send [] for no entries')
+    const allowed = []
+    for (const [i, raw] of payload.allowed.entries()) {
+      const entry = repoEntry(raw)
+      if (!entry) return invalid(`allowed[${i}]`, `${JSON.stringify(raw)} is not https://host/owner or host/owner/repo`)
+      if (!allowed.includes(entry)) allowed.push(entry)
+    }
+    if (payload.enabled && allowed.length === 0) {
+      return invalid('allowed', 'a list that is on needs at least one entry; an empty one would refuse every run with a repository')
+    }
+    repositoryPolicy = { ...repositoryPolicy, enabled: payload.enabled, allowed, source: 'database', updated_by: 'maria-admin', updated_at: iso(0) }
+    return repositoryPolicy
   }],
   ['GET', /^\/api\/v1\/integrations\/mattermost$/, () => mattermost],
   ['PUT', /^\/api\/v1\/integrations\/mattermost$/, (_m, _url, _fx, payload) => {

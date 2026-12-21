@@ -1,10 +1,13 @@
 import { useEffect, useState } from 'react'
 import {
   useAnalyticsSettings,
+  useCurrentToken,
   usePutAnalyticsSettings,
+  usePutRepositoryPolicy,
   usePutRunLimits,
   usePutRunRetention,
   usePutTokenRetention,
+  useRepositoryPolicy,
   useRunLimits,
   useRunRetention,
   useTokenRetention,
@@ -16,7 +19,8 @@ import { ApiTokensCard } from '../components/ApiTokens'
 /**
  * Installation-wide settings an operator changes from here rather than from the
  * deployment: how long failed runs are kept, how long ended per-run tokens
- * are, and how many repositories one run may name.
+ * are, how many repositories one run may name, and which repositories runs may
+ * name at all.
  */
 
 const HOUR = 3600
@@ -473,7 +477,135 @@ function AnalyticsCard() {
   )
 }
 
+/** One entry per line, blank lines and surrounding spaces dropped. */
+const linesOf = (text: string) =>
+  text
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean)
+
+function RepositoryPolicyCard() {
+  const current = useRepositoryPolicy()
+  const put = usePutRepositoryPolicy()
+  const [enabled, setEnabled] = useState<boolean | undefined>()
+  const [text, setText] = useState<string | undefined>()
+  const [saved, setSaved] = useState(false)
+
+  useEffect(() => {
+    if (current.data && enabled === undefined) {
+      setEnabled(current.data.enabled)
+      setText(current.data.allowed.join('\n'))
+    }
+  }, [current.data, enabled])
+
+  const p = current.data
+  if (!p || enabled === undefined || text === undefined) {
+    return (
+      <Card title="Allowed repositories">
+        <ErrorBanner error={current.error} what="read the list of allowed repositories" />
+        {current.isLoading && <Spinner />}
+      </Card>
+    )
+  }
+
+  const entries = linesOf(text)
+  const problem =
+    enabled && entries.length === 0
+      ? 'Add at least one entry, or turn the list off.'
+      : entries.length > p.max_entries
+        ? `At most ${p.max_entries} entries.`
+        : undefined
+  const changed = enabled !== p.enabled || entries.join('\n') !== p.allowed.join('\n')
+
+  const save = () =>
+    put.mutate(
+      { enabled, allowed: entries },
+      {
+        onSuccess: (next) => {
+          setEnabled(next.enabled)
+          setText(next.allowed.join('\n'))
+          setSaved(true)
+        },
+      },
+    )
+
+  return (
+    <Card title="Allowed repositories" actions={<span className="badge">{p.enabled ? 'on' : 'off'}</span>}>
+      <div className="stack">
+        <ErrorBanner error={put.error} what="save the list of allowed repositories" />
+        {saved && !put.error && (
+          <div className="banner good" role="status">
+            <div className="small">
+              Saved. New runs, schedules and alert receivers are checked against it now. A queued run it does not allow
+              fails when a cluster takes it; a run already started keeps going, and its GitHub App token is renewed only
+              for repositories still on the list.
+            </div>
+          </div>
+        )}
+
+        <label className={enabled ? 'check on' : 'check'}>
+          <input
+            type="checkbox"
+            checked={enabled}
+            onChange={(e) => {
+              setSaved(false)
+              setEnabled(e.target.checked)
+            }}
+          />
+          Only allow the repositories listed below
+        </label>
+
+        <Field
+          label="Entries"
+          error={problem}
+          hint="One per line: an owner or group (github.com/acme), or a repository (github.com/acme/app). An entry also allows what is under it, by whole path segments: github.com/acme allows github.com/acme/app, not github.com/acme-tools. With the list on, runs name repositories by their https:// URL. Runs without a repository are not affected."
+        >
+          <textarea
+            rows={6}
+            spellCheck={false}
+            className="mono"
+            value={text}
+            placeholder={'github.com/acme\ngitlab.example.com/platform/api'}
+            onChange={(e) => {
+              setSaved(false)
+              setText(e.target.value)
+            }}
+          />
+        </Field>
+
+        {enabled && (
+          <div className="banner warn" role="note">
+            <div className="small">
+              The list decides which repositories a run may name. It does not narrow a stored git token: an agent holds
+              the run&apos;s token and can use it on any repository the token opens. On GitHub, use the App, whose tokens
+              open only the run&apos;s own repositories.
+            </div>
+          </div>
+        )}
+
+        <div className="row" style={{ justifyContent: 'space-between' }}>
+          <span className="small muted">
+            {p.updated_at ? (
+              <>
+                Last saved by {p.updated_by} <Time at={p.updated_at} />
+              </>
+            ) : (
+              'Never saved: every repository may be named.'
+            )}
+          </span>
+          <button className="primary" onClick={save} disabled={!!problem || !changed || put.isPending}>
+            {put.isPending ? 'Saving…' : 'Save'}
+          </button>
+        </div>
+      </div>
+    </Card>
+  )
+}
+
 export function SettingsPage() {
+  // Only an admin reads the list: it is a map of where a token could point an
+  // agent, and the backend answers anyone else 403.
+  const admin = !!useCurrentToken().data?.scopes.includes('admin')
   return (
     <>
       <header className="topbar">
@@ -486,6 +618,7 @@ export function SettingsPage() {
         <RunRetentionCard />
         <TokenRetentionCard />
         <RunLimitsCard />
+        {admin && <RepositoryPolicyCard />}
         <AnalyticsCard />
       </div>
     </>

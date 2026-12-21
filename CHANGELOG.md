@@ -17,6 +17,15 @@ of `VERSION`, and it is the tag of the published images.
   in the how-to guides.
 - Saving and deleting a role is audited (`role.saved`, `role.deleted`). Before,
   an admin's changes left no record.
+- **A list of allowed repositories.** An admin may limit the repositories runs
+  can name to listed owners, groups and repositories (Settings → Allowed
+  repositories, or `PUT /api/v1/repository-policy`). Off by default. With it on,
+  a run, schedule or alert receiver naming another repository is refused with
+  `422`, a queued or retried run that names one fails at its lease with
+  `RepositoryNotAllowed`, and a GitHub App token is refreshed only for listed
+  repositories. Runs must then name repositories by `https://` URL. It does not
+  narrow a stored git token. See "Restrict runs to allowed repositories" in the
+  how-to guides.
 
 ### Changed
 

@@ -378,15 +378,30 @@ func (s *Service) LeaseGitCredential(ctx context.Context, cluster store.Cluster,
 		return clusterv1.LeaseGitCredentialResponse{}, unavailable(true,
 			"the GitHub App that minted this run's token is no longer configured")
 	}
-	_, owner, _ := runv1.ParseGitScope(scope)
-	token, err := app.Mint(ctx, owner, latest.Repositories, latest.Permissions)
+	host, owner, _ := runv1.ParseGitScope(scope)
+	// Only the repositories the list of allowed repositories still allows: a
+	// list narrowed while the run works stops its access at the next refresh
+	// rather than at the end of a session hours away. Never wider than the
+	// token it replaces.
+	policy, err := s.repoPolicy(ctx)
+	if err != nil {
+		return clusterv1.LeaseGitCredentialResponse{}, unavailable(false, "the list of allowed repositories could not be read")
+	}
+	repos := allowedRepositories(policy, host, owner, latest.Repositories)
+	if len(repos) == 0 {
+		s.log.Warn("a git token was not refreshed: none of its repositories is on the list of allowed repositories",
+			"run", runID, "scope", scope)
+		return clusterv1.LeaseGitCredentialResponse{}, unavailable(true,
+			"none of this token's repositories is on the installation's list of allowed repositories")
+	}
+	token, err := app.Mint(ctx, owner, repos, latest.Permissions)
 	if err != nil {
 		s.log.Warn("a git token could not be refreshed", "run", runID, "scope", scope, "error", err)
 		return clusterv1.LeaseGitCredentialResponse{}, unavailable(githubapp.IsPermanent(err), err.Error())
 	}
 	if _, err := s.store.RecordGitToken(ctx, store.GitToken{
 		RunID: runID, Epoch: epoch, Scope: scope, Kind: latest.Kind, Host: latest.Host,
-		InstallationID: token.InstallationID, Repositories: orRequested(token.Repositories, latest.Repositories),
+		InstallationID: token.InstallationID, Repositories: orRequested(token.Repositories, repos),
 		Permissions: orPerms(token.Permissions, latest.Permissions), ExpiresAt: token.ExpiresAt, Value: token.Value,
 	}, cluster.ID); err != nil {
 		if rerr := app.Revoke(ctx, token.Value); rerr != nil {
@@ -398,6 +413,21 @@ func (s *Service) LeaseGitCredential(ctx context.Context, cluster store.Cluster,
 	s.log.Info("git token refreshed", "run", runID, "epoch", epoch, "scope", scope,
 		"expiresAt", token.ExpiresAt.UTC())
 	return gitCredentialResponse(runID, scope, token.Value, token.ExpiresAt), nil
+}
+
+// allowedRepositories are the repositories of one owner's token that the list
+// allows, in their order. With the list off, all of them.
+func allowedRepositories(policy run.RepoPolicy, host, owner string, repos []string) []string {
+	if !policy.Enabled {
+		return repos
+	}
+	out := make([]string, 0, len(repos))
+	for _, name := range repos {
+		if policy.Allows("https://" + host + "/" + owner + "/" + name) {
+			out = append(out, name)
+		}
+	}
+	return out
 }
 
 func gitCredentialResponse(runID runv1.ULID, scope, token string, expires time.Time) clusterv1.LeaseGitCredentialResponse {

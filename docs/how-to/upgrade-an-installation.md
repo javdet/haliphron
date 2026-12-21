@@ -268,8 +268,8 @@ flows.
 
 ## Upgrading to the release after 0.8.3
 
-Migrations `0034` and `0035` run at startup. The runtime chart and the agent
-images can follow later.
+Migrations `0034`, `0035` and `0036` run at startup. The runtime chart and the
+agent images can follow later.
 
 - **Only `admin` changes a role.** The `roles:write` scope is gone. Migration
   `0034` turns it into `roles:read` on every token that had it, so such a token
@@ -285,3 +285,8 @@ images can follow later.
   the first lease after the upgrade.
 - **Roles can be manifests.** Off until you turn it on in both the runtime chart
   and the control plane. The runtime chart installs a second CRD, `agentroles`.
+- **A list of allowed repositories.** Migration `0036` adds it, off. Nothing
+  changes until an admin turns it on; see [restrict runs to allowed
+  repositories](restrict-runs-to-allowed-repositories.md). With it on, runs must
+  name repositories by `https://` URL, and queued runs, schedules and alert
+  receivers that name a repository off the list stop starting.

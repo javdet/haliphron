@@ -76,6 +76,9 @@ const (
 	AuditRunRetentionSaved    = "run_retention.saved"
 	AuditTokenRetentionSaved  = "token_retention.saved"
 	AuditRunLimitsSaved       = "run_limits.saved"
+	// AuditRepositoryPolicySaved is the list of allowed repositories saved,
+	// with what it was before.
+	AuditRepositoryPolicySaved = "repository_policy.saved"
 
 	AuditAnalyticsSettingsSaved = "analytics_settings.saved"
 )

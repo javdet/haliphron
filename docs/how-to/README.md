@@ -24,6 +24,9 @@ it, and then keeping it running.
 - [Upgrade an installation](upgrade-an-installation.md) — the two charts move
   independently, and the controller version range is what keeps them
   compatible.
+- [Restrict runs to allowed repositories](restrict-runs-to-allowed-repositories.md)
+  — an admin's list of the owners and repositories runs may name, and what it
+  does not stop.
 
 ## Running agents
 

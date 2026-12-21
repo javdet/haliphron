@@ -723,6 +723,67 @@ func (s *Server) putRunLimits(w http.ResponseWriter, r *http.Request, c caller) 
 	s.write(w, http.StatusOK, runLimitsBody(limits))
 }
 
+// ---------------------------------------------------------------------------
+// repository policy
+// ---------------------------------------------------------------------------
+
+type repositoryPolicyRequest struct {
+	// Pointers so that a body without them is refused rather than read as
+	// "off" and "nothing": a PUT that drops the list by omission is a list
+	// that is gone.
+	Enabled *bool     `json:"enabled"`
+	Allowed *[]string `json:"allowed"`
+}
+
+func (s *Server) getRepositoryPolicy(w http.ResponseWriter, r *http.Request, _ caller) {
+	policy, err := s.app.RepositoryPolicy(r.Context())
+	if err != nil {
+		s.failFor(w, r, err)
+		return
+	}
+	s.write(w, http.StatusOK, repositoryPolicyBody(policy))
+}
+
+func (s *Server) putRepositoryPolicy(w http.ResponseWriter, r *http.Request, c caller) {
+	var req repositoryPolicyRequest
+	if _, ok := s.decode(w, r, &req); !ok {
+		return
+	}
+	switch {
+	case req.Enabled == nil:
+		s.fail(w, http.StatusUnprocessableEntity, "invalid_request", "enabled is required", "enabled")
+		return
+	case req.Allowed == nil:
+		s.fail(w, http.StatusUnprocessableEntity, "invalid_request",
+			"allowed is required; send [] for no entries", "allowed")
+		return
+	}
+	policy, err := s.app.PutRepositoryPolicy(r.Context(), *req.Enabled, *req.Allowed, c.Name())
+	if err != nil {
+		s.failFor(w, r, err)
+		return
+	}
+	s.write(w, http.StatusOK, repositoryPolicyBody(policy))
+}
+
+func repositoryPolicyBody(p app.RepositoryPolicy) map[string]any {
+	source := "default"
+	if p.Saved {
+		source = "database"
+	}
+	body := map[string]any{
+		"enabled":     p.Enabled,
+		"allowed":     p.Allowed,
+		"max_entries": run.MaxAllowedRepoEntries,
+		"source":      source,
+	}
+	if p.UpdatedAt != nil {
+		body["updated_by"] = p.UpdatedBy
+		body["updated_at"] = p.UpdatedAt
+	}
+	return body
+}
+
 func runLimitsBody(limits app.RunLimits) map[string]any {
 	body := map[string]any{
 		"max_repos_per_run":         limits.MaxReposPerRun,

@@ -558,7 +558,9 @@ the clone before its first. The pod asks its controller (agent runtime contract
 - **Only what was minted is refreshed.** A scope the run was never minted an
   expiring token for is `GitScopeUnknown`, fatal. A refresh mints for the same
   repositories and the same permissions as the token it replaces, never more:
-  the request names a scope, not repositories.
+  the request names a scope, not repositories. With the installation's list
+  of allowed repositories on, it mints only for those of them the list still
+  allows; when it allows none, the answer is `GitCredentialUnavailable`, fatal.
 - **A burst mints once.** The newest token of the scope is handed back while it
   has more than fifteen minutes (`runv1.GitCredentialRefreshMargin`) left. A
   token replaced by a fresher one stays usable for another fifteen minutes and

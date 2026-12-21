@@ -40,7 +40,7 @@ is the one component that has to change when that arrives.
 | Roles | Create, edit and soft-delete role specs, including opencode's own packages (**Plugins → OpenCode packages**), **Environments** and **Resources** (limits and requests) |
 | Secrets | The model keys (several, and which one each agent uses by default) and the git token, each with its own card; list, add and rotate the rest. Values are never shown because the API never returns them |
 | Integrations | The Mattermost, Slack and Telegram bots: enable, credentials (write-only), allowed chats |
-| Settings | API tokens minted by hand: list, mint, limit to roles (at mint or later), revoke, remove revoked or expired ones; run and per-run token retention; run limits (how many repositories one run may name); analytics retention and size limit |
+| Settings | API tokens minted by hand: list, mint, limit to roles (at mint or later), revoke, remove revoked or expired ones; run and per-run token retention; run limits (how many repositories one run may name); the list of allowed repositories (admin only); analytics retention and size limit |
 
 Not covered, because the API has none of it: workflows (not built) and the
 audit log (the backend writes one, but no endpoint serves it). Logs are polled

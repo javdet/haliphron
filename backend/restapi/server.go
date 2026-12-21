@@ -111,6 +111,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET "+BasePath+"/analytics-settings", s.scoped(store.ScopeRunsRead, s.getAnalyticsSettings))
 	mux.HandleFunc("PUT "+BasePath+"/analytics-settings", s.scoped(store.ScopeAdmin, s.putAnalyticsSettings))
 	mux.HandleFunc("PUT "+BasePath+"/run-limits", s.scoped(store.ScopeAdmin, s.putRunLimits))
+	// Admin for reading too, unlike the run limits: the list is a map of where
+	// a token could point an agent, and a caller refused by it is told which
+	// repository was refused, not what would have been allowed.
+	mux.HandleFunc("GET "+BasePath+"/repository-policy", s.scoped(store.ScopeAdmin, s.getRepositoryPolicy))
+	mux.HandleFunc("PUT "+BasePath+"/repository-policy", s.scoped(store.ScopeAdmin, s.putRepositoryPolicy))
 
 	// runs:write, like starting a run, and refused to a run's own token in
 	// app: a schedule outlives the run that would have created it.

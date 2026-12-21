@@ -1122,6 +1122,67 @@ is no environment variable or Helm value for it.
 
 ---
 
+## Repository policy
+
+The installation's list of allowed repositories. Off, a run may name any
+repository. On, admission refuses a run, schedule, deferred run or alert
+receiver that names a repository not under an entry, with `422 invalid_request`
+on the field that named it (`repo`, `repos[N].url`, `run.repo`, …) and a message
+that names the repository but not the list. See
+[Restrict runs to allowed repositories](../how-to/restrict-runs-to-allowed-repositories.md).
+
+### `GET /api/v1/repository-policy`
+
+Scope: `admin`. Unlike the run limits, reading the list needs `admin` too: it is
+a map of where a token could point an agent.
+
+```json
+{
+  "enabled": true,
+  "allowed": ["github.com/acme", "gitlab.example.com/platform/api"],
+  "max_entries": 1000,
+  "source": "database",
+  "updated_by": "maria",
+  "updated_at": "2026-12-21T10:00:00Z"
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `enabled` | whether the list is applied |
+| `allowed` | the entries, as they are compared: `host/owner` or `host/owner/repo…`, lower case, no scheme |
+| `max_entries` | the most entries a list may have |
+| `source` | `default` (never saved: the list is off) or `database` |
+| `updated_by`, `updated_at` | who saved it last, and when; absent while `source` is `default` |
+
+### `PUT /api/v1/repository-policy`
+
+Scope: `admin`. Body: `{"enabled": true, "allowed": ["github.com/acme"]}`. Both
+fields are required; send `"allowed": []` for no entries. Returns the object
+`GET` returns, with the entries as they are stored. Every save appends a
+`repository_policy.saved` audit record with the list before and after.
+
+An entry is `host/path` or `https://host/path`: an owner, a group or a
+repository, at least one path segment below the host. It covers itself and
+everything under it by whole segments (`github.com/acme` covers
+`github.com/acme/app` and not `github.com/acme-tools`). Case, a trailing `/`,
+`.git` and port `443` do not matter. There are no wildcards. Refused with `422`
+on `allowed[N]`: a bare host, a scheme other than `https`, whitespace, `\`, `%`,
+`?`, `#`, `@`, an empty or dot segment. Refused on `allowed`: a list that is on
+with no entries, or more than `max_entries`.
+
+While the list is on, a run's repositories are compared by their URL, which must
+then be `https://host/owner/repo` with the same characters allowed; an
+`ssh://` or `git@` URL is refused even for a listed repository.
+
+The list applies to the next admission on every replica. A queued run that it
+no longer allows is failed when a cluster leases it, with `status_reason`
+`RepositoryNotAllowed`; a retried run is checked the same way. A run already
+started is not stopped, but its GitHub App token is renewed only for the
+repositories still on the list.
+
+---
+
 ## Analytics settings
 
 ### `GET /api/v1/analytics-settings`

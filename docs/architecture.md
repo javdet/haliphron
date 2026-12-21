@@ -719,7 +719,7 @@ audit_log(id, at, actor, actor_kind, action, subject_kind, subject_id, payload j
 
 -- added after this inventory was written; the store contract has each:
 -- chat_integrations, chat_triggers, chat_journal (the chat bots); run_retention,
--- token_retention, run_limits; resource_locks, deferred_runs; run_inputs,
+-- token_retention, run_limits, repository_policy; resource_locks, deferred_runs; run_inputs,
 -- run_input_uploads; run_notes; alert_receivers, alert_fingerprints,
 -- alert_deliveries; model_credentials, model_credential_defaults; run_analytics,
 -- analytics_settings, analytics_state, analytics_totals, analytics_durations.
@@ -1376,6 +1376,8 @@ For GitHub it is delivered when an installation configures a GitHub App (`backen
 Everything else — GitLab, and GitHub without an App, and any other forge — still goes through `StoredGitToken` in `backend/app/materials.go`, which hands out the token an operator stored, as wide and as long-lived as that token is. There the bound above is whatever scope and expiry the operator gave that token; the same holds wherever this document leans on "hour-long, repo-scoped" tokens. A GitLab equivalent — a project access token per run, revoked at its end — is planned (`git-ephemeral-tokens-plan.md`).
 
 **Whatever the token, the agent holds it.** The agent makes its own branches, commits, pushes and pull requests (ADR 41), so the run's git credential reaches it through the credential helper and the `gh`/`glab` wrappers, a stored token as much as a minted one. A stored token is therefore a token a prompt injection can talk the agent into leaking, for as long and as wide as it was made. The operator decides that when storing it, and is told so: a fine-grained token limited to the repositories the agents work in, with the least permissions and a short expiry, or — on GitHub — an App instead.
+
+**Which repositories a run may name is an admin's list, when there is one.** The repository is chosen by whoever starts the run, and the agent reads and acts on what it finds there, so a stolen `runs:write` token used to be enough to point an agent, with a role's secrets and the run's git token, at code of the thief's choosing. An installation may keep a list of allowed owners and repositories (`repository_policy`, run store contract). With it on, admission refuses a repository off the list, a lease fails a queued or retried run that names one, and a GitHub App token is refreshed only for repositories still on it. Matching is by whole path segments of an `https` URL, and anything that could be read two ways is refused, not normalised. The list narrows what a run may *name*; it does not narrow a stored token the agent holds, which is why the App remains the recommendation.
 
 ### Credentials in the agent's environment
 

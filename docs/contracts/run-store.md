@@ -554,6 +554,30 @@ cache, so a value saved on one replica applies to the next admission on all of
 them. A lower limit does not touch runs already admitted: their spec is frozen.
 A save appends a `run_limits.saved` audit record in its own transaction.
 
+**The list of allowed repositories is data too** (0036). `repository_policy` holds
+one row per tenant: `enabled` and `allowed`, the entries as
+`run.AllowedRepoEntry` returns them (`host/path`, case-folded, no scheme), saved
+by an admin from the UI's Settings page or `PUT /api/v1/repository-policy` and
+nowhere else. No row is the list off. Two `CHECK`s are the last word on its
+shape: a list that is on has an entry, and no list has more than 1000. A save
+appends `repository_policy.saved`, with the list before and after, in its own
+transaction. The row is read with no cache in three places, all in
+`backend/app`:
+
+- admission (`prepare`), for every request that names a repository, after the
+  spec is rendered: each of the spec's repositories must be under an entry, or
+  the request is refused on the field that named it;
+- every poll that leases, before `Lease` takes any row: a run of the batch that
+  names a repository the list no longer allows is failed by `FailLeasedRun`
+  with `status_reason` `RepositoryNotAllowed`, before any token is minted for
+  it. That is what holds the list against a run queued before it was narrowed,
+  and against a retry, which is not an admission;
+- a GitHub App token's refresh, which mints only for the token's repositories
+  the list still allows, and for none if it allows none.
+
+A list that cannot be read is never read as off: admission fails, and the poll
+leases nothing.
+
 **Run analytics outlive their run** (0026). `run_analytics` holds one row per
 ended run, copied from `runs` about once a minute and again whenever
 `runs.updated_at` differs from the copy. The rules:
@@ -1334,7 +1358,9 @@ runs the pass every thirty seconds, without a leader and without claiming rows:
 a second revocation of one token is a no-op GitHub answers 401 to, and the
 second `MarkGitTokenRevoked` changes no row and records nothing.
 
-**A lease the forge refuses for good fails the run** in `FailLeasedRun`: under
+**A lease the forge refuses for good fails the run** in `FailLeasedRun`, and so
+does a lease whose run names a repository off the list of allowed repositories
+(`status_reason` `RepositoryNotAllowed`, above): under
 the row lock, only while the run is still `Leased` at the lease's epoch, the
 epoch rises, the status turns `Failed` with `status_reason`
 `GitCredentialUnavailable` and `failure_class` `config`, and `run.lease_failed`

@@ -268,8 +268,10 @@ func (s *Store) EraseExpiredGitTokens(ctx context.Context, keep time.Duration) (
 	return erased, deleted, nil
 }
 
-// FailLeasedRun ends a run the backend leased and then could not equip: the
-// forge refused its git token for a reason no repeat changes. The lease is
+// FailLeasedRun ends a run the backend leased and then would not or could not
+// equip: the forge refused its git token for a reason no repeat changes, or
+// the list of allowed repositories no longer allows one of its repositories
+// (RepositoryNotAllowed). The lease is
 // fenced like any other transition — the epoch rises, so the controller that
 // may have received it is told to abandon — and nothing ever started, because
 // nothing starts before the ack.
