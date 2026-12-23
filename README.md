@@ -2,6 +2,13 @@
   <img src="docs/assets/haliphron.png" alt="Haliphron: an octopus holding four small robots at work" width="360">
 </p>
 
+<p align="center">
+  <a href="https://github.com/javdet/haliphron/actions/workflows/build.yml?query=branch%3Amain"><img src="https://img.shields.io/github/actions/workflow/status/javdet/haliphron/build.yml?branch=main&amp;label=build" alt="Build status of main"></a>
+  <a href="https://github.com/javdet/haliphron/releases/latest"><img src="https://img.shields.io/github/v/release/javdet/haliphron" alt="Latest release"></a>
+  <a href="https://hub.docker.com/r/javdet/haliphron-backend"><img src="https://img.shields.io/docker/pulls/javdet/haliphron-backend" alt="Docker pulls of the backend image"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/javdet/haliphron" alt="License"></a>
+</p>
+
 # Haliphron
 
 Run headless coding agents — claude-code, codex, opencode — as one-shot Kubernetes Jobs,
