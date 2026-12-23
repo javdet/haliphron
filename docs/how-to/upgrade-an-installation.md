@@ -264,6 +264,19 @@ agent images can follow later.
   name repositories by `https://` URL, and queued runs, schedules and alert
   receivers that name a repository off the list stop starting.
 
+## Upgrading to 0.8.5
+
+No migration. The change is in the agent image: rebuild role images built on it.
+The control plane, the runtime chart and Docker hosts can stay on 0.8.4 as long
+as the agent image they start is 0.8.5.
+
+- **The values of a role's `env` are no longer masked in run logs.** Only the
+  values of its `secretEnv` are. Before you upgrade, look for credentials in the
+  `env` of your roles and move them to
+  [`secretEnv`](../reference/role-spec.md#secretenv).
+- A connected MCP server whose name is also a masked value no longer fails the
+  run with `MCPServersUnavailable`.
+
 ## Roll back
 
 ```sh
