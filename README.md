@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/assets/haliphron.png" alt="Haliphron: an octopus holding four small robots at work" width="360">
+</p>
+
 # Haliphron
 
 Run headless coding agents — claude-code, codex, opencode — as one-shot Kubernetes Jobs,
