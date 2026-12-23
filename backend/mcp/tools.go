@@ -95,7 +95,7 @@ func toolDefinitions(c Caller, tasks bool) []tool {
 		{
 			Name:        "get_run_result",
 			Title:       "Read a run",
-			Description: "The state of a run, and its result when it has one.",
+			Description: "The state of a run, the latest progress line it reported, and its result when it has one.",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -147,7 +147,8 @@ func toolDefinitions(c Caller, tasks bool) []tool {
 		// its own notes, and nothing about the platform's configuration.
 		// list_clusters exists for an operator without a UI, not for a pod.
 		tools = append(tools, lockToolDefinitions(c)...)
-		return append(tools, noteToolDefinitions(c)...)
+		tools = append(tools, noteToolDefinitions(c)...)
+		return append(tools, progressToolDefinitions(c)...)
 	}
 	if c.Token.Allows(store.ScopeRunsRead) {
 		// An operator may look at the locks; holding one takes a run.
@@ -258,6 +259,8 @@ func (s *Server) call(r *http.Request, c Caller, raw json.RawMessage) (any, *rpc
 		return s.listNotes(r, c, args)
 	case "delete_note":
 		return s.deleteNote(r, c, args)
+	case "report_progress":
+		return s.reportProgress(r, c, args)
 	case "send_message":
 		return s.sendMessage(r, c, args)
 	case "get_messages":
@@ -469,6 +472,9 @@ func (s *Server) getRunResult(r *http.Request, c Caller, raw json.RawMessage) (a
 // has one. A pull request the agent opened is in the summary, in its words.
 func runText(item store.Run) string {
 	text := fmt.Sprintf("run %s is %s", item.ID, item.ReportedStatus())
+	if progress := progressText(item); progress != "" {
+		text += "\n" + progress
+	}
 	if item.ResultSummary != "" {
 		text += "\n\n" + item.ResultSummary
 	}

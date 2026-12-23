@@ -171,6 +171,10 @@ type runResponse struct {
 	OutputTokens int64  `json:"output_tokens"`
 	NumTurns     int32  `json:"num_turns"`
 
+	// Progress is the latest status line the agent reported, absent before the
+	// first.
+	Progress *progressView `json:"progress,omitempty"`
+
 	// Session is the run's session, absent for a one-shot run.
 	Session *sessionView `json:"session,omitempty"`
 
@@ -185,6 +189,19 @@ type runResponse struct {
 	CreatedAt  time.Time  `json:"created_at"`
 	StartedAt  *time.Time `json:"started_at,omitempty"`
 	FinishedAt *time.Time `json:"finished_at,omitempty"`
+}
+
+// progressView is what a run said it was doing, and when.
+type progressView struct {
+	Message    string    `json:"message"`
+	ReportedAt time.Time `json:"reported_at"`
+}
+
+func progressViewOf(r store.Run) *progressView {
+	if r.Progress == nil {
+		return nil
+	}
+	return &progressView{Message: r.Progress.Message, ReportedAt: r.Progress.ReportedAt}
 }
 
 // repoView is one repository of a run with several.
@@ -248,6 +265,7 @@ func RunView(r store.Run) runResponse {
 		InputTokens:     r.InputTokens,
 		OutputTokens:    r.OutputTokens,
 		NumTurns:        r.NumTurns,
+		Progress:        progressViewOf(r),
 		Session:         sessionViewOf(r),
 		ParentRunID:     string(r.ParentRunID),
 		Depth:           r.Depth,

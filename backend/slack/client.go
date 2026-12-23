@@ -482,17 +482,8 @@ func (c *Client) Post(ctx context.Context, p app.ChatPost) (string, error) {
 		}
 		form.Set("thread_ts", ts)
 	}
-	// Only values this process chose are put into metadata. Nothing the agent
-	// wrote goes here.
-	if p.RunID != "" || p.Kind != "" {
-		metadata, err := json.Marshal(map[string]any{
-			"event_type":    postEventType,
-			"event_payload": map[string]string{"run_id": string(p.RunID), "kind": p.Kind},
-		})
-		if err != nil {
-			return "", err
-		}
-		form.Set("metadata", string(metadata))
+	if err := setMetadata(form, p); err != nil {
+		return "", err
 	}
 	var out struct {
 		Channel string `json:"channel"`
@@ -505,6 +496,37 @@ func (c *Client) Post(ctx context.Context, p app.ChatPost) (string, error) {
 		out.Channel = p.ChannelID
 	}
 	return postID(out.Channel, out.TS), nil
+}
+
+// setMetadata says which run a message belongs to. Only values this process
+// chose are put there. Nothing the agent wrote is.
+func setMetadata(form url.Values, p app.ChatPost) error {
+	if p.RunID == "" && p.Kind == "" {
+		return nil
+	}
+	metadata, err := json.Marshal(map[string]any{
+		"event_type":    postEventType,
+		"event_payload": map[string]string{"run_id": string(p.RunID), "kind": p.Kind},
+	})
+	if err != nil {
+		return err
+	}
+	form.Set("metadata", string(metadata))
+	return nil
+}
+
+// Edit implements app.ChatPlatform. chat.update needs no scope beyond the
+// chat:write that posting needs.
+func (c *Client) Edit(ctx context.Context, postID string, p app.ChatPost) error {
+	ch, ts, err := splitID(postID)
+	if err != nil {
+		return err
+	}
+	form := url.Values{"channel": {ch}, "ts": {ts}, "text": {toMrkdwn(p.Text)}}
+	if err := setMetadata(form, p); err != nil {
+		return err
+	}
+	return c.call(ctx, c.botToken, "chat.update", form, nil)
 }
 
 // React implements app.ChatPlatform.

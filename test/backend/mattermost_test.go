@@ -174,6 +174,27 @@ func newFakeMattermost(t *testing.T) *fakeMattermost {
 		// connection included.
 		f.broadcast(p, "O", nil)
 	}))
+	mux.HandleFunc("PUT /api/v4/posts/{id}/patch", f.authorised(func(w http.ResponseWriter, r *http.Request) {
+		var patch struct {
+			Message string `json:"message"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&patch)
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		p, ok := f.posts[r.PathValue("id")]
+		if !ok {
+			writeMM(w, http.StatusNotFound, map[string]string{"id": "app.post.get.app_error"})
+			return
+		}
+		p.Message = patch.Message
+		f.posts[p.ID] = p
+		for i := range f.botPosts {
+			if f.botPosts[i].ID == p.ID {
+				f.botPosts[i] = p
+			}
+		}
+		writeMM(w, http.StatusOK, p)
+	}))
 	mux.HandleFunc("POST /api/v4/reactions", f.authorised(func(w http.ResponseWriter, r *http.Request) {
 		var reaction mmReaction
 		_ = json.NewDecoder(r.Body).Decode(&reaction)

@@ -3,6 +3,18 @@
 All notable changes to Haliphron are recorded here. The version is the content
 of `VERSION`, and it is the tag of the published images.
 
+## Unreleased
+
+### Added
+
+- **Progress of a run that is still working.** A run can say what it is doing
+  with the new MCP tool `report_progress`, one short line. A run from chat shows
+  it in the thread, in one post that is edited as the work moves on. Every run
+  has it as `progress` in `get_run_result`, `get_messages`, `list_runs` and the
+  REST API. An agent reports only if it calls the tool, so for roles with long
+  runs say so in the role's instructions. Needs only the control plane; adds
+  migration 0037.
+
 ## 0.8.5 — 2026-12-23
 
 ### Changed

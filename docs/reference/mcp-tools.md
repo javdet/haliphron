@@ -143,7 +143,9 @@ A per-run token reaches only its own run and the runs it started; any other
 is refused with `this token does not reach that run`. Any other token needs
 `runs:read`.
 
-The text is the run's status and its result summary. A pull request the agent
+The text is the run's status, the latest line it reported with
+[`report_progress`](#report_progress) while it is still working, and its result
+summary. A pull request the agent
 opened is in the summary, in the agent's own words; the platform records none.
 A deferred run started with
 `schedule_agent` works in the same repositories as the run that deferred it.
@@ -633,6 +635,30 @@ below you, write your own under the same key.
 
 ---
 
+## `report_progress`
+
+Say what the calling run is doing now. Needs a per-run token, and an operator's
+token is not offered it. The token decides which run reports.
+
+| Argument | Type | Required | Notes |
+|---|---|---|---|
+| `message` | string | yes | one line, at most 500 characters; line breaks become spaces |
+
+Only the latest line is kept. Where it is shown depends on where the run was
+started, and the agent does not choose:
+
+- a run from chat, or one started below it, has it in the thread, in one post
+  that is edited at most every 15 seconds;
+- every run has it as `progress` (`message` and `reported_at`) in
+  `get_run_result`, `list_runs`, `get_messages` and the REST reads, and in a
+  task's `statusMessage`.
+
+Nothing is reported unless the agent calls the tool. To have a role report
+regularly, say so in its instructions. The line is not the answer: that is still
+the final message. A report from a run that has ended is refused.
+
+---
+
 ## Sessions
 
 A run whose role keeps a session waits after the agent's answer for a message,
@@ -669,7 +695,9 @@ Scope: `runs:read`.
 | `wait_seconds` | integer | no | at most 25: wait for a message after `after`, or for the run to end |
 
 The text lists each message with the agent's questions spelled out, and the
-session's state; the structured content is the REST read's body.
+session's state, with the latest [progress](#report_progress) of a run still
+working; the structured content is the REST read's body. New progress does not
+end a wait.
 
 ### `close_session`
 
@@ -801,9 +829,9 @@ Such a caller does not see `list_clusters`, any of the
 [schedule](#schedules) tools, and does see the four lock
 tools (`set_lock`, `unset_lock`, `list_locks` and `schedule_agent`) and the
 four [note](#run-notes) tools (`put_note`, `get_note`, `list_notes` and
-`delete_note`), and none of the [session](#sessions) tools. A run an agent
+`delete_note`) and [`report_progress`](#report_progress), and none of the [session](#sessions) tools. A run an agent
 starts never keeps a session. An operator's token sees `get_messages` (with
 `runs:read`), `send_message` and `close_session` (with `runs:write`), `list_locks`, `get_role` and
 `list_schedules` (with `runs:read`), `put_schedule`, `delete_schedule` and
 `run_schedule` (with `runs:write`), `get_role` (also with `roles:read`),
-`put_role`, `delete_role` and `inspect_marketplace` (with `admin`), and `list_clusters`. It cannot hold a lock, defer work or have notes.
+`put_role`, `delete_role` and `inspect_marketplace` (with `admin`), and `list_clusters`. It cannot hold a lock, defer work, have notes or report progress.

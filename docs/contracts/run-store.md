@@ -722,7 +722,8 @@ is in 0006: the constraint is dropped and re-added with the whole list written
 out.
 
 **The reply is the agent's answer and nothing else** (0013). The bot reacts to
-the message when the run is admitted and posts nothing else until a run ends.
+the message when the run is admitted and, apart from the progress an agent
+reports (below), posts nothing else until a run ends.
 Then the reply loop posts the run's summary, the agent's final answer, as it
 was written: no run identifier, status, cost or link. A run that did not reach
 `Succeeded`, one whose report never arrived, and one whose summary is empty or
@@ -758,6 +759,25 @@ the platform, the channel and the sender, and carries no identifiers: what ties
 the child to the thread is this row, not anything the agent repeats back. A follow-up is never written from anywhere but
 `InsertRun`: a child committed without one is a child whose failure nobody is
 told about.
+
+**A run's progress is the one thing the bot posts before the run ends**
+(0037), and only if the agent reports it. `run_progress` holds the latest line a
+run reported with `report_progress`, one row per run, overwritten; `seq` counts
+its reports. It is written only under the identity of the per-run token, only
+while the run is not terminal, and cascades with the run. A reader of the run
+gets it from every read of the run.
+
+For a run with a `chat_triggers` row the reply loop shows the line in the
+thread, in one post: the first report creates it (`progress_post_id`) and the
+later ones edit it. A row is selected when its run is still working, its thread
+is known and `run_progress.seq` is above `progress_seq`, the last report shown.
+`next_progress_at` is both the loop's lease and the pause between two edits, 15
+seconds, so several reports in that time are shown as the latest one. This is
+separate from the reply's own columns, so a status post that fails never counts
+against the reply's attempts. A refused edit, which usually means that the post
+was deleted, forgets the post; only a new report makes another. A child run has
+a row of its own and so a status post of its own. The post stays in the thread
+after the answer, and prompts built from the thread leave it out.
 
 `channel_name` and `channel_type` are what a prompt says about where a message
 came from, kept so a child run can be told the same. `user_full_name` and

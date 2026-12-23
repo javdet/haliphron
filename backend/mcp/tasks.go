@@ -104,7 +104,11 @@ func (s *Server) taskStatus(item store.Run) (status, message string) {
 		if item.ObservedPhase.IsTerminal() {
 			return taskWorking, "the run has ended and its result is being collected"
 		}
-		return taskWorking, "run is " + item.ReportedStatus()
+		message = "run is " + item.ReportedStatus()
+		if item.Progress != nil {
+			message += ": " + item.Progress.Message
+		}
+		return taskWorking, message
 	}
 	if item.Status == clusterv1.StatusSucceeded {
 		// Not "the task was solved": exit code 0 is what Succeeded means.

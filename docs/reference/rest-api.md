@@ -403,7 +403,8 @@ person's messages and the agent's answer to each turn, turn 1's included.
 | `after` | a `message_id`; only later messages are returned |
 | `wait_seconds` | at most 25: wait this long for a message after `after`, or for the run to end, before answering with none |
 
-Returns `{run_id, status, session, messages}`, `session` as in the
+Returns `{run_id, status, session, progress, messages}`, `progress` as in the
+run and absent before the first report, `session` as in the
 [run object](#the-run-object). A client reading the agent's answer to what it
 sent passes the `message_id` it got back as `after` with a wait, and repeats.
 
@@ -477,6 +478,7 @@ when it is set.
 | `repos` | array | only for a run with more than one repository: the working one first, then the others, each `{url, path, base_branch}`. `path` is `/workspace` or `/repos/<name>` |
 | `cost_usd` | string | decimal |
 | `input_tokens`, `output_tokens`, `num_turns` | integer | |
+| `progress` | object | the latest line the agent reported with [`report_progress`](mcp-tools.md#report_progress): `message` and `reported_at`; absent before the first |
 | `session` | object | a run with a [session](#sessions) only: `state` (`starting`, `working`, `awaiting` the person, `closing` or `ended`), `turn`, `unanswered_messages`, `idle_timeout_seconds`, `max_lifetime_seconds`, `max_turns`, `end_reason`, `close_requested_at` |
 | `parent_run_id` | ULID | omitted when the run has no parent |
 | `depth` | integer | 0 for a run with no parent |
