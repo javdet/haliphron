@@ -158,6 +158,10 @@ type Config struct {
 	// admits, as NAME=value, sorted. They come from the role's env, or from an
 	// image built on this one.
 	ClaudeSettings []string
+
+	// container is the container's whole environment. LoadSecrets compares the
+	// role's variables with it: one that is here as well is not a secret.
+	container map[string]string
 }
 
 // HasRepo reports whether this run has a repository at all. A run without one
@@ -193,6 +197,7 @@ func LoadConfig(environ []string) (*Config, error) {
 			}
 		}
 	}
+	c.container = vars
 	env := func(name string) string { return vars[name] }
 
 	raw := env(runv1.EnvContract)
@@ -471,9 +476,13 @@ type Secrets struct {
 	LLMBaseURL string
 	MCPConfig  []byte
 	// AgentEnv is what the role adds to the agent's environment, from
-	// SecretKeyAgentEnv. Every value is redacted: some of them are credentials,
-	// and the file does not say which.
+	// SecretKeyAgentEnv: its literal env and the values of its secretEnv.
 	AgentEnv map[string]string
+	// plainEnv names the variables of AgentEnv that are the role's literal env,
+	// whose values are not redacted. The file does not say which those are; the
+	// container does, because the controller sets the literal env on it and
+	// never a secretEnv. Anything not proven literal is a secret.
+	plainEnv map[string]bool
 	// Bundle is object-store mode only, and nil in relay mode. A pointer rather
 	// than a zero value so that "there is no bundle" and "there is an empty
 	// bundle" are different states: the second is a defect and would otherwise
@@ -607,12 +616,18 @@ func LoadSecrets(dir string, c *Config) (*Secrets, error) {
 			return nil, failWrap(runv1.ExitConfig, "MalformedSecret", err,
 				"%s is not an object of variable names to values", runv1.SecretKeyAgentEnv)
 		}
+		s.plainEnv = make(map[string]bool, len(s.AgentEnv))
 		// The backend refuses these names when the role is saved. Refused here
 		// as well rather than dropped: a name one side accepts and the other
 		// discards is a variable the role believes it set.
-		for name := range s.AgentEnv {
+		for name, value := range s.AgentEnv {
 			if err := runv1.AgentEnvName(name); err != nil {
 				return nil, fail(runv1.ExitConfig, "MalformedSecret", "%s: %s", runv1.SecretKeyAgentEnv, err)
+			}
+			// The value too, not the name alone: a secretEnv that replaces a
+			// literal of the same name leaves the literal on the container.
+			if literal, ok := c.container[name]; ok && literal == value {
+				s.plainEnv[name] = true
 			}
 		}
 	}
@@ -691,13 +706,19 @@ func isSHA256Hex(s string) bool {
 // The prompt is deliberately not in it. It is the customer's text and not a
 // credential, redacting it would empty the log of the one thing that explains
 // what the agent was asked to do, and it is going into result.md anyway.
+//
+// Nor is the role's literal env. It is in the pod spec for anyone to read, and
+// it is ordinary words — an environment's name, a team's — whose masking would
+// blank them everywhere else they appear.
 func (s *Secrets) Values() []string {
 	values := []string{s.GitToken, s.LLMAPIKey, s.CallbackToken}
 	for _, entry := range s.GitTokens {
 		values = append(values, entry.Token)
 	}
-	for _, v := range s.AgentEnv {
-		values = append(values, v)
+	for name, v := range s.AgentEnv {
+		if !s.plainEnv[name] {
+			values = append(values, v)
+		}
 	}
 	if s.Bundle == nil {
 		return values

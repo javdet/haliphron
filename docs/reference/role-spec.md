@@ -335,6 +335,10 @@ agent runs, and exits 30 when they did not.
 | `name` | string | `^[A-Za-z_][A-Za-z0-9_]*$`, at most 128 characters |
 | `value` | string | at most 4096 characters |
 
+Never put a credential here: the values are readable in the role, the run and
+the pod, and they are **not redacted** from the run's logs. A credential goes in
+[`secretEnv`](#secretenv).
+
 The variables are set on the container. Those whose names are not
 [reserved](#reserved-names) are also passed to the agent's own environment,
 through the per-run Secret's `agent-env.json`. A reserved one reaches the
@@ -373,7 +377,8 @@ The secret must exist when the role is saved, or the role is refused with a 422
 naming the entry. The value is read when each lease is cut, into the per-run
 Secret under `agent-env.json`, and never appears in the run spec or the CR. A
 secret deleted since is left out with a warning in the backend's log; the run
-proceeds without the variable. Every value is redacted from the run's logs.
+proceeds without the variable. Every value at least eight characters long is
+redacted from the run's logs.
 
 **The agent can read these.** This is the one deliberate exception to keeping
 credentials out of the agent's environment (ADR 39 in the

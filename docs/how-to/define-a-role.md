@@ -270,11 +270,13 @@ mounts none. See [`environments`](../reference/role-spec.md#environments).
 is reserved (`ANTHROPIC_*`, `CLAUDE_*`, `OPENAI_*`, `GIT_*`, `PATH`, …). A
 claude-code agent also gets the Claude Code settings, `CLAUDE_CODE_*`, except
 those that choose a credential, a provider or an endpoint. The form warns about
-a variable the agent will not see.
+a variable the agent will not see. The values are not masked in run logs, so do
+not put a credential here.
 
 `secretEnv` gives the agent the value of a stored secret, for a plugin's MCP
 server that expands `${GRAFANA_TOKEN}`. The secret must exist when the role is
-saved. The agent can read it, so give it a narrow token. The rules and the full
+saved. Its value is masked in run logs. The agent can read it, so give it a
+narrow token. The rules and the full
 reserved list are in [`env`](../reference/role-spec.md#env) and
 [`secretEnv`](../reference/role-spec.md#secretenv).
 

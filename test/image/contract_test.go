@@ -1500,6 +1500,54 @@ func TestAnMCPServerListedAsFailedStopsTheRunEvenThoughTheListExitedZero(t *test
 	}
 }
 
+func TestAConnectedMCPServerNamedLikeAMaskedValueIsNotReportedDown(t *testing.T) {
+	t.Parallel()
+	const name = "haliphron"
+	for _, tc := range []struct {
+		agent runv1.AgentType
+		row   string
+	}{
+		{runv1.AgentClaudeCode, name + ": https://mcp.invalid/mcp (HTTP) - ✔ Connected"},
+		{runv1.AgentOpenCode, "✓ " + name + "  connected"},
+	} {
+		t.Run(string(tc.agent), func(t *testing.T) {
+			t.Parallel()
+			h := newHarness(t, controlplane.RunRequest{
+				Prompt: "use your tools",
+				Agent:  tc.agent,
+				Secrets: map[string]string{
+					runv1.SecretKeyMCPConfig: `{"mcpServers":{"` + name + `":{"type":"http","url":"https://mcp.invalid/mcp"}}}`,
+					// Not on the container, so a secret, and masked.
+					runv1.SecretKeyAgentEnv: `{"SOME_SECRET":"` + name + `"}`,
+				},
+			})
+			inner := agentScript(h, "done", "")
+			if tc.agent == runv1.AgentOpenCode {
+				inner = openCodeScript(h)
+			}
+			h.commander.handle = func(c entrypoint.Command) (entrypoint.CommandResult, error) {
+				if len(c.Args) > 1 && c.Args[0] == "mcp" && c.Args[1] == "list" {
+					fmt.Fprintln(c.Stdout, tc.row)
+					return entrypoint.CommandResult{}, nil
+				}
+				return inner(c)
+			}
+
+			run, code := h.executeRun()
+			if code != runv1.ExitSuccess {
+				t.Fatalf("exit %d, want 0 (%v)", code, run.Failure())
+			}
+			chunks := h.chunkBodies()
+			if containsAny(chunks, tc.row) {
+				t.Error("the check's output reached the log unmasked")
+			}
+			if !containsAny(chunks, strings.ReplaceAll(tc.row, name, entrypoint.Mask)) {
+				t.Error("the log does not have the masked row")
+			}
+		})
+	}
+}
+
 func TestMCPServersAreCheckedInAConfigOfTheirOwnWithTheirSecretsByReference(t *testing.T) {
 	t.Parallel()
 	const secret = "mcp-header-secret-value"
