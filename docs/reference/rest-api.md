@@ -1382,6 +1382,7 @@ Scope: `runs:read`.
 | `roles` | the roles that use this key |
 | `secret_name` | the stored secret that holds the value |
 | `kind`, `type`, `ref`, `base_url`, `problem` | as for `GET /api/v1/model-credential` below |
+| `limits` | for a Claude subscription key that a run has used: how much of each window is used, as in [`get_usage_limits`](mcp-tools.md#get_usage_limits) without `credential`; absent otherwise |
 | `defaults` | for each agent that has a default key, that key's name |
 
 The first time this list is read on an installation that had a single key,

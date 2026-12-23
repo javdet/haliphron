@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -382,7 +383,10 @@ func (claudeCode) InstallPlugin(r *Run, id string) Command {
 func (claudeCode) Launch(r *Run) Command {
 	args := []string{
 		"-p",
-		"--output-format", "json",
+		// The stream, and not the single result object, is where the CLI says
+		// how much of a subscription is used; see claudestream.go. With -p it
+		// needs --verbose.
+		"--output-format", "stream-json", "--verbose",
 		"--append-system-prompt", systemPrompt(r),
 	}
 	if model := r.modelID(); model != "" {
@@ -440,7 +444,8 @@ func (r *Run) claudeAllowedTools() []string {
 	return append(slices.Clone(allowed), platformToolsRule)
 }
 
-// claudeResult is the shape of `claude -p --output-format json`.
+// claudeResult is the shape of the CLI's result object, the last event of
+// `claude -p --output-format stream-json`.
 type claudeResult struct {
 	Result     string  `json:"result"`
 	IsError    bool    `json:"is_error"`
@@ -456,6 +461,9 @@ type claudeResult struct {
 		CacheCreationInputTokens int64 `json:"cache_creation_input_tokens"`
 	} `json:"usage"`
 }
+
+// FilterOutput implements outputFilter.
+func (claudeCode) FilterOutput(out io.Writer) agentOutput { return &claudeStream{out: out} }
 
 func (claudeCode) Parse(stdout []byte) AgentResult {
 	var parsed claudeResult

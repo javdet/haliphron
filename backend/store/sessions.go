@@ -312,7 +312,7 @@ func (s *Store) RecordTurn(ctx context.Context, runID, clusterID runv1.ULID, epo
 			WHERE id = $1`, runID, t.Turn, t.ConsumedSeq); err != nil {
 			return fmt.Errorf("store: advance the turn of %s: %w", runID, err)
 		}
-		return nil
+		return recordRateLimits(ctx, tx, runID, t.Usage)
 	})
 	return duplicate, err
 }

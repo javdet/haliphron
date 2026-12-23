@@ -204,7 +204,7 @@ func (in *AgentRunStatus) DeepCopyInto(out *AgentRunStatus) {
 	if in.Usage != nil {
 		in, out := &in.Usage, &out.Usage
 		*out = new(runv1.Usage)
-		**out = **in
+		(*in).DeepCopyInto(*out)
 	}
 	in.Reported.DeepCopyInto(&out.Reported)
 	if in.Session != nil {

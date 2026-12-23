@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net/url"
 	"os"
@@ -53,6 +54,21 @@ type Runtime interface {
 	Launch(r *Run) Command
 	// Parse normalises this CLI's own output format into text and usage.
 	Parse(stdout []byte) AgentResult
+}
+
+// outputFilter is a runtime whose CLI prints more than its result. What it
+// returns stands between the CLI and everything that reads its stdout.
+type outputFilter interface {
+	FilterOutput(out io.Writer) agentOutput
+}
+
+// agentOutput is a CLI's stdout on its way to the log and the parser.
+type agentOutput interface {
+	io.Writer
+	// Flush passes on what is held back once the CLI has exited.
+	Flush()
+	// Limits is what the output said about the model subscription.
+	Limits() []runv1.RateLimit
 }
 
 // PluginInstaller is the part of a runtime that knows how to register a plugin
@@ -616,6 +632,11 @@ func phaseRun(ctx context.Context, r *Run) error {
 	// here is a torn read of the one buffer holding a paid-for result.
 	captured := &syncBuffer{}
 	cmd.Stdout = multiWriter(captured, r.log)
+	var filter agentOutput
+	if f, ok := rt.(outputFilter); ok {
+		filter = f.FilterOutput(cmd.Stdout)
+		cmd.Stdout = filter
+	}
 	// stderr is not the answer, and it is where a CLI that crashed says why.
 	// The whole of it goes to the log as before; the tail is kept for the one
 	// case where it has to go further.
@@ -631,6 +652,9 @@ func phaseRun(ctx context.Context, r *Run) error {
 	result, runErr := r.commander.Run(budget, cmd)
 	elapsed := r.clock().Sub(started)
 
+	if filter != nil {
+		filter.Flush()
+	}
 	r.agent = rt.Parse(captured.Bytes())
 	r.agent.ExitCode = result.ExitCode
 	if r.agent.Usage == nil {
@@ -643,6 +667,9 @@ func phaseRun(ctx context.Context, r *Run) error {
 	r.agent.Usage.DurationMs = elapsed.Milliseconds()
 	if r.agent.SessionID != "" {
 		r.agent.Usage.SessionID = r.agent.SessionID
+	}
+	if filter != nil {
+		r.agent.Usage.RateLimits = filter.Limits()
 	}
 	switch {
 	case errors.Is(budget.Err(), context.DeadlineExceeded):

@@ -67,13 +67,14 @@ curl -sX POST https://mcp.haliphron.example.com/mcp \
 ```
 
 Which tools come back depends on the token. A `runs:read` + `runs:write`
-token gets twelve: `run_agent`, `get_run_result`, `cancel_run`, `list_runs`,
-`list_roles`, `list_locks`, `get_role`, `list_schedules`, `put_schedule`,
+token gets thirteen: `run_agent`, `get_run_result`, `cancel_run`, `list_runs`,
+`list_roles`, `list_locks`, `get_usage_limits`, `get_role`, `list_schedules`, `put_schedule`,
 `delete_schedule`, `run_schedule` and `list_clusters`. An `admin` token
 gets `put_role`, `delete_role` and `inspect_marketplace` as well. A per-run
 token gets the first five, the four lock tools (`list_locks`, `set_lock`,
 `unset_lock`, `schedule_agent`), the four note tools (`put_note`,
-`get_note`, `list_notes`, `delete_note`) and `report_progress`. `initialize` and `ping` need no
+`get_note`, `list_notes`, `delete_note`), `report_progress` and
+`get_usage_limits`. `initialize` and `ping` need no
 token; everything else does.
 
 ## Start a run

@@ -470,6 +470,9 @@ func (s *Store) ApplyCompletion(ctx context.Context, c Completion) (CompletionOu
 		if err := endSession(ctx, tx, c.RunID, c.Report.Session); err != nil {
 			return err
 		}
+		if err := recordRateLimits(ctx, tx, c.RunID, c.Report.Usage); err != nil {
+			return err
+		}
 
 		out.Status = run.StatusFor(locked.Phase, true)
 		if !locked.Phase.IsTerminal() {

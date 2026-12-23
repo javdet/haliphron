@@ -205,6 +205,24 @@ only those roles.
 
 Pass the chosen `name` as `run_agent`'s `role`.
 
+## `get_usage_limits`
+
+How much of each Claude subscription key is used and left. Takes no arguments.
+
+Scope: `runs:read`. A per-run token sees only the key its run uses.
+
+```json
+{"limits": [{"credential": "team", "window": "five_hour", "used_percent": 42, "remaining_percent": 58,
+  "resets_at": "2026-12-23T18:00:00Z", "observed_at": "2026-12-23T16:10:04Z", "reset": false}]}
+```
+
+claude-code is told the numbers with each model call, and a run passes on the
+last ones: after each turn of a session, and when the run ends. So they are as
+old as `observed_at`, and use of the same subscription elsewhere shows only after
+the next run. `reset: true` means that the window has started again since; the
+percentages are then of the one before. A key billed per token has no such
+allowance and is not listed.
+
 ## `list_clusters`
 
 The clusters registered with this control plane, their capacity, and the
@@ -829,9 +847,10 @@ Such a caller does not see `list_clusters`, any of the
 [schedule](#schedules) tools, and does see the four lock
 tools (`set_lock`, `unset_lock`, `list_locks` and `schedule_agent`) and the
 four [note](#run-notes) tools (`put_note`, `get_note`, `list_notes` and
-`delete_note`) and [`report_progress`](#report_progress), and none of the [session](#sessions) tools. A run an agent
+`delete_note`), [`report_progress`](#report_progress) and
+[`get_usage_limits`](#get_usage_limits), and none of the [session](#sessions) tools. A run an agent
 starts never keeps a session. An operator's token sees `get_messages` (with
-`runs:read`), `send_message` and `close_session` (with `runs:write`), `list_locks`, `get_role` and
+`runs:read`), `send_message` and `close_session` (with `runs:write`), `list_locks`, `get_usage_limits`, `get_role` and
 `list_schedules` (with `runs:read`), `put_schedule`, `delete_schedule` and
 `run_schedule` (with `runs:write`), `get_role` (also with `roles:read`),
 `put_role`, `delete_role` and `inspect_marketplace` (with `admin`), and `list_clusters`. It cannot hold a lock, defer work, have notes or report progress.

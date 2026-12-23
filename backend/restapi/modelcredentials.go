@@ -38,6 +38,37 @@ type modelCredentialResponse struct {
 	Problem    string    `json:"problem,omitempty"`
 	CreatedBy  string    `json:"created_by"`
 	UpdatedAt  time.Time `json:"updated_at"`
+	// Limits is how much of a subscription is used, as the last run with the
+	// key saw it. Absent until a run has reported it.
+	Limits []modelLimitView `json:"limits,omitempty"`
+}
+
+// modelLimitView is one window of a subscription.
+type modelLimitView struct {
+	Credential       string     `json:"credential,omitempty"`
+	Window           string     `json:"window"`
+	UsedPercent      int32      `json:"used_percent"`
+	RemainingPercent int32      `json:"remaining_percent"`
+	ResetsAt         *time.Time `json:"resets_at,omitempty"`
+	ObservedAt       time.Time  `json:"observed_at"`
+	// Reset is a window that has started again since: the percentages are of
+	// the one before.
+	Reset bool `json:"reset"`
+}
+
+// ModelLimitViews renders limits, each with its key's name when named is set;
+// exported for the MCP listener.
+func ModelLimitViews(limits []app.ModelLimit, named bool) []modelLimitView {
+	out := make([]modelLimitView, 0, len(limits))
+	for _, l := range limits {
+		v := modelLimitView{Window: l.Window, UsedPercent: l.UsedPercent, RemainingPercent: l.RemainingPercent(),
+			ResetsAt: l.ResetsAt, ObservedAt: l.ObservedAt, Reset: l.Reset}
+		if named {
+			v.Credential = l.Credential
+		}
+		out = append(out, v)
+	}
+	return out
 }
 
 type modelCredentialsResponse struct {
@@ -84,12 +115,23 @@ func (s *Server) listModelCredentials(w http.ResponseWriter, r *http.Request, _ 
 		s.failFor(w, r, err)
 		return
 	}
+	limits, err := s.app.ModelLimits(r.Context(), "")
+	if err != nil {
+		s.failFor(w, r, err)
+		return
+	}
+	byName := map[string][]app.ModelLimit{}
+	for _, l := range limits {
+		byName[l.Credential] = append(byName[l.Credential], l)
+	}
 	out := modelCredentialsResponse{
 		Credentials: make([]modelCredentialResponse, 0, len(creds.Credentials)),
 		Defaults:    map[string]string{},
 	}
 	for _, c := range creds.Credentials {
-		out.Credentials = append(out.Credentials, modelCredentialView(c))
+		view := modelCredentialView(c)
+		view.Limits = ModelLimitViews(byName[c.Name], false)
+		out.Credentials = append(out.Credentials, view)
 	}
 	for agent, name := range creds.Defaults {
 		out.Defaults[string(agent)] = name

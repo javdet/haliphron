@@ -2469,6 +2469,26 @@ components:
         cacheReadTokens: {type: integer, format: int64}
         cacheWriteTokens: {type: integer, format: int64}
         sessionID: {type: string, maxLength: 256}
+        rateLimits:
+          type: array
+          maxItems: 8
+          description: >
+            How much of a model subscription's allowance was used at the agent's
+            last model call, one entry per window. Absent for a key billed per
+            token.
+          items: {$ref: '#/components/schemas/RateLimit'}
+
+    RateLimit:
+      type: object
+      required: [window, usedPercent]
+      properties:
+        window: {type: string, minLength: 1, maxLength: 64, pattern: '^[a-z0-9_]+$'}
+        usedPercent: {type: integer, format: int32, minimum: 0, maximum: 1000}
+        resetsAt:
+          type: integer
+          format: int64
+          minimum: 0
+          description: When the window starts again, in seconds since the epoch.
 
     CompletionIngestResponse:
       type: object

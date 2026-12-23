@@ -1786,6 +1786,8 @@ needs a kubelet.
 - [ ] no schema and no file → success, `data: {}`
 - [ ] the agent produced no text → `result.md` exists and contains the stub
 - [ ] `usage` is normalized: claude-code gives cost, codex gives tokens, opencode gives both per step and they are summed, and the fields are present for all three
+- [ ] `usage.rateLimits` holds the last reading of each window of a Claude subscription, and is absent for a key billed per token
+- [ ] claude-code runs with `--output-format stream-json --verbose`; of the stream only the result object and lines that are not events reach the log, so the conversation does not
 
 **Timeout and signals:**
 

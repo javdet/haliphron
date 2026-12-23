@@ -14,6 +14,14 @@ of `VERSION`, and it is the tag of the published images.
   REST API. An agent reports only if it calls the tool, so for roles with long
   runs say so in the role's instructions. Needs only the control plane; adds
   migration 0037.
+- **How much of a Claude subscription is left.** claude-code runs now pass on how
+  much of the five-hour and weekly allowance is used and when each window resets.
+  The control plane keeps the last reading of each model key and shows it in the
+  new MCP tool `get_usage_limits` and as `limits` in `GET /api/v1/model-credentials`.
+  The numbers are as old as the last run with the key. To read them the agent image
+  runs the CLI with `--output-format stream-json --verbose`; the run log still holds
+  only the result. Needs the agent image, the controller with its CRD, and the
+  control plane; adds migration 0038.
 
 ## 0.8.5 — 2026-12-23
 

@@ -1029,6 +1029,42 @@ func TestAFileTheAgentKeptIsStoredAndNamedInTheEnvelopeInEitherMode(t *testing.T
 	}
 }
 
+// claude-code says how much of the subscription is used only in its event
+// stream, and the stream is also the whole conversation: the first must reach
+// the report and the second must not reach the log.
+func TestASubscriptionsLimitsAreReportedAndTheConversationStaysOutOfTheLog(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, controlplane.RunRequest{Prompt: "hello", Agent: runv1.AgentClaudeCode})
+	h.commander.handle = func(c entrypoint.Command) (entrypoint.CommandResult, error) {
+		if c.Path == "claude" && len(c.Args) > 0 && c.Args[0] == "-p" {
+			if !containsPair(c.Args, "--output-format", "stream-json") || !slices.Contains(c.Args, "--verbose") {
+				t.Errorf("claude was launched with %v", c.Args)
+			}
+			fmt.Fprintln(c.Stdout, `{"type":"user","message":{"content":"a line of a private file"}}`)
+			fmt.Fprintln(c.Stdout, `{"type":"rate_limit_event","rate_limit_info":{"unifiedWindows":{`+
+				`"five_hour":{"utilization":0.42,"resetsAt":1798037970},"seven_day":{"utilization":0.7,"resetsAt":1798330770}}}}`)
+			fmt.Fprintln(c.Stdout, claudeSummary("done"))
+		}
+		return entrypoint.CommandResult{}, nil
+	}
+	run, code := h.executeRun()
+	if code != runv1.ExitSuccess {
+		t.Fatalf("exit %d (%v)", code, run.Failure())
+	}
+	usage := run.Report().Usage
+	if usage == nil || usage.TotalCostUSD != "0.423100" {
+		t.Fatalf("the result was not read from the stream: %+v", usage)
+	}
+	want := []runv1.RateLimit{{Window: "five_hour", UsedPercent: 42, ResetsAt: 1798037970},
+		{Window: "seven_day", UsedPercent: 70, ResetsAt: 1798330770}}
+	if !slices.Equal(usage.RateLimits, want) {
+		t.Errorf("limits %+v", usage.RateLimits)
+	}
+	if log := string(run.Log().Bytes()); strings.Contains(log, "private file") || !strings.Contains(log, "total_cost_usd") {
+		t.Errorf("the run log holds %q", log)
+	}
+}
+
 func TestUsageIsNormalisedForBothRuntimes(t *testing.T) {
 	t.Parallel()
 

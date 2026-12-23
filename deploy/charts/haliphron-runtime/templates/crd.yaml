@@ -1116,6 +1116,43 @@ spec:
                   outputTokens:
                     format: int64
                     type: integer
+                  rateLimits:
+                    description: |-
+                      RateLimits is how much of a model subscription's allowance was used at
+                      the agent's last model call, one entry per window. Empty for a key billed
+                      per token, and for a CLI that does not say.
+                    items:
+                      description: |-
+                        RateLimit is how much of one window of a model subscription's allowance had
+                        been used when the agent last called the model.
+                      properties:
+                        resetsAt:
+                          description: ResetsAt is when the window starts again, in
+                            seconds since the epoch.
+                          format: int64
+                          minimum: 0
+                          type: integer
+                        usedPercent:
+                          description: UsedPercent is the share of the window's allowance
+                            that is used.
+                          format: int32
+                          maximum: 1000
+                          minimum: 0
+                          type: integer
+                        window:
+                          description: |-
+                            Window is the provider's own name for it, for example five_hour or
+                            seven_day.
+                          maxLength: 64
+                          minLength: 1
+                          pattern: ^[a-z0-9_]+$
+                          type: string
+                      required:
+                      - usedPercent
+                      - window
+                      type: object
+                    maxItems: 8
+                    type: array
                   sessionID:
                     maxLength: 256
                     type: string

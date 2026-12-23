@@ -431,6 +431,10 @@ func addUsage(sum *runv1.Usage, u *runv1.Usage) {
 	if u.SessionID != "" {
 		sum.SessionID = u.SessionID
 	}
+	// A reading, not an amount: the latest one stands.
+	if len(u.RateLimits) > 0 {
+		sum.RateLimits = u.RateLimits
+	}
 }
 
 // addMoney adds two decimal amounts exactly: a float would drift across a
