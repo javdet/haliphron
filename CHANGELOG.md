@@ -3,6 +3,24 @@
 All notable changes to Haliphron are recorded here. The version is the content
 of `VERSION`, and it is the tag of the published images.
 
+## Unreleased
+
+### Changed
+
+- **The values of a role's `env` are no longer masked in run logs**; the values
+  of its `secretEnv` still are. The `env` values are readable in the role and the
+  pod anyway, and masking them blanked ordinary words, such as an environment's
+  name, wherever a log had them. If a role keeps a credential in `env`, move it to
+  `secretEnv` before you update the agent image. Needs only the agent image.
+
+### Fixed
+
+- A run no longer fails with `MCPServersUnavailable` (exit 30) when an MCP server
+  that is connected has the same name as a masked value, for example a server
+  `haliphron` in a role with `PUB_ENVIRONMENT=haliphron`. The check read the
+  output after masking, for claude-code and opencode alike. Needs only the agent
+  image.
+
 ## 0.8.4 — 2026-12-21
 
 ### Added

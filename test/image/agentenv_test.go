@@ -50,6 +50,49 @@ func TestARolesVariablesReachTheAgentAndTheirValuesNeverReachTheLog(t *testing.T
 	}
 }
 
+// The role's literal env is on the container in the clear, and that is how the
+// pod tells it from a secretEnv: the file names both alike.
+func TestOnlyTheRolesSecretVariablesAreMaskedInTheLog(t *testing.T) {
+	t.Parallel()
+	const (
+		literal  = "staging-eu-west"
+		secret   = "grafana-token-for-this-test-77ab"
+		replaced = "the-literal-a-secret-replaced"
+		winner   = "the-secret-that-replaced-it-51cd"
+	)
+	h := newHarness(t, controlplane.RunRequest{
+		Prompt: "print your environment",
+		Agent:  runv1.AgentClaudeCode,
+		Env:    map[string]string{"PUB_ENVIRONMENT": literal, "SHARED_NAME": replaced},
+		Secrets: map[string]string{
+			runv1.SecretKeyAgentEnv: `{"PUB_ENVIRONMENT":"` + literal + `","GRAFANA_TOKEN":"` + secret +
+				`","SHARED_NAME":"` + winner + `"}`,
+		},
+	})
+	script := agentScript(h, "done", "")
+	h.commander.handle = func(c entrypoint.Command) (entrypoint.CommandResult, error) {
+		if c.Path == "claude" && len(c.Args) > 0 && c.Args[0] == "-p" {
+			fmt.Fprintln(c.Stderr, "printed:", literal, secret, winner)
+		}
+		return script(c)
+	}
+
+	run, code := h.executeRun()
+	if code != runv1.ExitSuccess {
+		t.Fatalf("exit %d (%v)", code, run.Failure())
+	}
+	chunks := h.chunkBodies()
+	if !containsAny(chunks, "printed: "+literal) {
+		t.Error("the value of the role's literal env was masked")
+	}
+	if containsAny(chunks, secret) {
+		t.Error("the value of a secretEnv reached the log")
+	}
+	if containsAny(chunks, winner) {
+		t.Error("a secretEnv that replaces a literal of the same name reached the log")
+	}
+}
+
 func TestARoleVariableThatWouldReplaceTheEntrypointsOwnIsRefused(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, controlplane.RunRequest{

@@ -533,11 +533,18 @@ type MCPCheck struct {
 	// List is the check itself. Exiting non-zero fails the phase.
 	List Command
 	// Down names the declared servers List's output does not show connected,
-	// or is nil when the exit code is the whole verdict.
+	// or is nil when the exit code is the whole verdict. The output it gets is
+	// not redacted: it returns names, and never a piece of the output.
 	Down func(output string) []string
 }
 
-// runMCPCheck runs one command of an MCPCheck and returns what it printed.
+// runMCPCheck runs one command of an MCPCheck and returns what it printed,
+// unredacted.
+//
+// The verdict is read from this text by server name, and a server may share its
+// name with a value the redactor masks: a masked row is a connected server
+// reported as down. Only the log gets the redacted copy, so the caller must not
+// log or report what this returns.
 func runMCPCheck(ctx context.Context, r *Run, cmd Command) (string, error) {
 	var out bytes.Buffer
 	cmd.Stdout = &out
@@ -547,8 +554,8 @@ func runMCPCheck(ctx context.Context, r *Run, cmd Command) (string, error) {
 		return "", failWrap(runv1.ExitConfig, "MCPServersUnavailable", err,
 			"could not check the MCP servers")
 	}
-	printed := r.redactor.String(out.String())
-	r.logf("mcp check: %s", strings.TrimSpace(printed))
+	printed := out.String()
+	r.logf("mcp check: %s", strings.TrimSpace(r.redactor.String(printed)))
 	if result.ExitCode != 0 {
 		return "", fail(runv1.ExitConfig, "MCPServersUnavailable",
 			"the MCP servers did not come up (%s %s exited %d); refusing to start an agent "+

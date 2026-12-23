@@ -71,7 +71,8 @@ const (
 	// SecretKeyAgentEnv holds the variables a role adds to the agent's own
 	// environment, as a JSON object of name to value: the role's literal env
 	// and the values of the managed secrets its secretEnv names. Absent when the
-	// role adds none.
+	// role adds none. The pod redacts every value the container's environment
+	// does not hold under the same name, which is where the literal env also is.
 	//
 	// The one deliberate exception to ADR 33. A plugin's MCP server that needs
 	// a credential — a chat bot's token, say — can only be given one through

@@ -227,8 +227,12 @@ Two rules keep the exception from reaching anything else:
   the model key to a host of its choosing. The pod refuses rather than drops,
   because a name one side accepts and the other discards is a variable the role
   believes it set. A file that is not an object of strings is exit 30 as well.
-- **Every value is redacted.** The file does not say which values are
-  credentials, so all of them are treated as one (section 11).
+- **Every value that is not the role's literal `env` is redacted.** The file does
+  not say which values are credentials, and the container does: the controller
+  sets the literal `env` on it, and never a `secretEnv`. A variable the
+  container holds under the same name with the same value is not a secret and is
+  not redacted. Every other one is redacted (section 11), including a
+  `secretEnv` that replaces a literal of the same name.
 
 The variables are appended after the runtime's own, and the log names them
 without their values.
@@ -1287,7 +1291,13 @@ downstream of the kubelet redacts.
 **Redaction is mandatory** (R14). The entrypoint builds a set from every secret
 value at least eight characters long and passes **every byte it uploads**
 through the filter: the chunks, `agent.log`, `result.md`, and `summary` in the
-report. A match is replaced with `***`.
+report. A match is replaced with `***`. The role's literal `env` is not in the
+set (section 2.2).
+
+**A decision is never taken on redacted MCP output.** `mcp-verify` looks for each
+server by name in what the CLI printed, and a name that is also a redacted value
+would read as a server that is down. It reads the original output, and the log
+gets the redacted copy.
 
 The reason is simple. A secret that lands in the log becomes durable and travels
 to storage with a thirty-day retention policy, and it gets there through normal
@@ -1787,7 +1797,9 @@ needs a kubelet.
 
 - [ ] the agent prints the contents of `/haliphron/secrets/` → not one log chunk contains the values
 - [ ] a secret in `result.md` → absent from the report's `summary` as well
-- [ ] the variables in `agent-env.json` reach the agent's environment, and none of their values reaches a log chunk
+- [ ] the variables in `agent-env.json` reach the agent's environment, and no value of a `secretEnv` reaches a log chunk
+- [ ] a variable that is in `agent-env.json` and on the container with the same value is not redacted; one whose values differ is
+- [ ] a server whose name is also a redacted value, shown connected → `mcp-verify` passes, and the log has the row with `***`
 - [ ] `agent-env.json` naming a reserved variable → 30, `MalformedSecret`, before the model is started
 - [ ] a container variable `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS` reaches a claude-code agent; `CLAUDE_CODE_OAUTH_TOKEN` and `CLAUDE_CODE_USE_BEDROCK` from the container do not
 
