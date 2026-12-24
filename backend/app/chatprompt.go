@@ -266,6 +266,11 @@ func contextPosts(thread []ChatThreadPost, trigger ChatMessage) []ChatThreadPost
 		if p.ID == trigger.ID || p.System || (strings.TrimSpace(p.Text) == "" && len(p.Files) == 0) {
 			continue
 		}
+		// What an earlier run was in the middle of is not part of what was
+		// said: its answer is.
+		if p.FromSelf && p.Kind == ChatPostProgress {
+			continue
+		}
 		if !trigger.CreatedAt.IsZero() && p.CreatedAt.After(trigger.CreatedAt) {
 			continue
 		}

@@ -278,6 +278,10 @@ type Role struct {
 	// the per-run Secret. Material: neither the names' values nor the secrets'
 	// names appear in the CR.
 	SecretEnv []SecretEnvVar
+
+	// ReportProgress offers the role's runs report_progress. Material: the
+	// backend reads it when a run lists its tools and when it reports.
+	ReportProgress bool
 }
 
 // SecretEnvVar is one variable of a role's secretEnv.

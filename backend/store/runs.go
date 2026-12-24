@@ -323,6 +323,10 @@ type Run struct {
 	CacheWriteTokens int64
 	NumTurns         int32
 
+	// Progress is the latest status line the run reported, nil before the
+	// first.
+	Progress *RunProgress
+
 	CompletionReceivedAt *time.Time
 	CreatedAt            time.Time
 	QueuedAt             time.Time
@@ -358,7 +362,9 @@ const runColumns = `
 	       cost_usd, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, num_turns,
 	       completion_received_at, created_at, queued_at, started_at, finished_at, updated_at,
 	       spec -> 'session', session_user_seq, session_answered_seq, session_turn, session_state,
-	       session_end_reason, session_close_requested_at, session_close_requested_by`
+	       session_end_reason, session_close_requested_at, session_close_requested_by,
+	       (SELECT p.message FROM run_progress p WHERE p.run_id = runs.id),
+	       (SELECT p.reported_at FROM run_progress p WHERE p.run_id = runs.id)`
 
 // RunByID reads one run.
 func (s *Store) RunByID(ctx context.Context, id runv1.ULID) (Run, error) {
@@ -892,6 +898,8 @@ func scanRun(row rowScanner) (Run, error) {
 		startedAt  sql.NullTime
 		finishedAt sql.NullTime
 		sess       sessionColumns
+		progress   sql.NullString
+		progressAt sql.NullTime
 	)
 	err := row.Scan(&r.ID, &parent, &r.Depth, &r.CreatedBy, &r.CreatedVia, &r.Priority, &schedule,
 		&alertRecv, &r.Spec, &r.PromptSHA256, &r.Agent, &r.Model, &role,
@@ -904,7 +912,8 @@ func scanRun(row rowScanner) (Run, error) {
 		&r.CostUSD, &r.InputTokens, &r.OutputTokens, &r.CacheReadTokens, &r.CacheWriteTokens, &r.NumTurns,
 		&completed, &r.CreatedAt, &r.QueuedAt, &startedAt, &finishedAt, &r.UpdatedAt,
 		&sess.spec, &sess.userSeq, &sess.answeredSeq, &sess.turn, &sess.state,
-		&sess.endReason, &sess.closeAt, &sess.closeBy)
+		&sess.endReason, &sess.closeAt, &sess.closeBy,
+		&progress, &progressAt)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return Run{}, err
@@ -937,6 +946,9 @@ func scanRun(row rowScanner) (Run, error) {
 	r.CompletionReceivedAt = timePtr(completed)
 	r.StartedAt = timePtr(startedAt)
 	r.FinishedAt = timePtr(finishedAt)
+	if progress.Valid && progressAt.Valid {
+		r.Progress = &RunProgress{Message: progress.String, ReportedAt: progressAt.Time}
+	}
 	return r, nil
 }
 

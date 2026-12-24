@@ -59,6 +59,9 @@ type ChatPlatform interface {
 	Thread(ctx context.Context, rootID string) ([]ChatThreadPost, error)
 	// Post publishes a post and returns its identifier.
 	Post(ctx context.Context, p ChatPost) (string, error)
+	// Edit replaces the text of one of the bot's own posts. p describes the
+	// post as Post was given it, with the new text.
+	Edit(ctx context.Context, postID string, p ChatPost) error
 	// React adds the bot's reaction to a post.
 	React(ctx context.Context, postID, emoji string) error
 	// MaxPostRunes is the longest post the server accepts.
@@ -166,6 +169,9 @@ type ChatPost struct {
 const (
 	ChatPostResult  = "result"
 	ChatPostRefusal = "refusal"
+	// ChatPostProgress is the one post that shows what a run is doing, edited
+	// as the run reports.
+	ChatPostProgress = "progress"
 )
 
 // ChatConfig is how the installation's bot runs what it is asked.
@@ -489,6 +495,9 @@ func (c *Chat) RunReplier(ctx context.Context, interval time.Duration) {
 		}
 		if _, err := c.Deliver(ctx); err != nil && !ctxDone(ctx) {
 			c.log.Error("chat reply pass failed", "error", err)
+		}
+		if _, err := c.DeliverProgress(ctx); err != nil && !ctxDone(ctx) {
+			c.log.Error("chat progress pass failed", "error", err)
 		}
 	}
 }

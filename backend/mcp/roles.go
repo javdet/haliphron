@@ -42,6 +42,7 @@ const roleSpecHint = `The spec is the role spec object, camelCase, every field o
 	`at /opt/env/<name>, bin on PATH; a run waits for a cluster that has them), ` +
 	`session {idleTimeoutSeconds (900), maxLifetimeSeconds (7200), maxTurns (20)} (present keeps the pod ` +
 	`after the answer for follow-up messages over send_message; each bound is held under the installation's), ` +
+	`reportProgress (true offers its runs report_progress, to say what they are doing while they work), ` +
 	`toolPolicy {allow, deny}, plugins {marketplaces [{name, url, ` +
 	`ref}], enabled ["plugin@marketplace"], opencode ["npm-package@version" or "github:owner/repo#ref"] ` +
 	`(opencode runs only)}, configFiles {flat file name: contents}, clusterSelector. ` +

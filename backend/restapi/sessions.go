@@ -150,12 +150,14 @@ type conversationView struct {
 	RunID    runv1.ULID    `json:"run_id"`
 	Status   string        `json:"status"`
 	Session  *sessionView  `json:"session"`
+	Progress *progressView `json:"progress,omitempty"`
 	Messages []messageView `json:"messages"`
 }
 
 // ConversationView renders a page of a session; exported for the MCP listener.
 func ConversationView(c app.Conversation) conversationView {
 	out := conversationView{RunID: c.Run.ID, Status: c.Run.ReportedStatus(), Session: sessionViewOf(c.Run),
+		Progress: progressViewOf(c.Run),
 		Messages: make([]messageView, 0, len(c.Messages))}
 	for _, m := range c.Messages {
 		out.Messages = append(out.Messages, MessageView(m))

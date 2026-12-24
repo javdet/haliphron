@@ -465,6 +465,8 @@ export interface RoleSpec {
    */
   environments?: string[]
   resources?: RoleResources
+  /** Offers the role's runs report_progress: a status line while they work. */
+  reportProgress?: boolean
 
   [key: string]: unknown
 }

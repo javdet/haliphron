@@ -93,6 +93,11 @@ type RoleSpec struct {
 	// +optional
 	// +kubebuilder:pruning:PreserveUnknownFields
 	Session *RoleSessionSpec `json:"session,omitempty"`
+
+	// ReportProgress offers the role's runs the report_progress tool, with
+	// which the agent says what it is doing while it works. Off when absent.
+	// +optional
+	ReportProgress bool `json:"reportProgress,omitempty"`
 }
 
 // SecretEnvVar is one variable of a role's secretEnv.

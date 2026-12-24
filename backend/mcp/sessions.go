@@ -75,7 +75,7 @@ func sessionToolDefinitions(c Caller) []tool {
 			Name:  "get_messages",
 			Title: "Read a run's session",
 			Description: "The conversation of a run's session after the prompt: the person's messages and the agent's " +
-				"answers, oldest first, with the session's state. Pass the last message_id you have as after, " +
+				"answers, oldest first, with the session's state and the agent's latest progress line. Pass the last message_id you have as after, " +
 				"and wait_seconds to wait for the agent's next answer.",
 			InputSchema: map[string]any{
 				"type": "object",
@@ -195,6 +195,9 @@ func conversationText(conv app.Conversation) string {
 		b.WriteString("no new messages\n\n")
 	}
 	fmt.Fprintf(&b, "run %s is %s; session turn %d", conv.Run.ID, conv.Run.ReportedStatus(), conv.Run.Session.Turn)
+	if progress := progressText(conv.Run); progress != "" {
+		b.WriteString("\n" + progress)
+	}
 	return b.String()
 }
 

@@ -329,9 +329,7 @@ func (c *Client) Post(ctx context.Context, p app.ChatPost) (string, error) {
 
 	var sent wireMessage
 	err = c.call(ctx, "sendMessage", body, &sent, requestTimeout)
-	var apiErr *APIError
-	if errors.As(err, &apiErr) && apiErr.code() == http.StatusBadRequest &&
-		strings.Contains(strings.ToLower(apiErr.Description), "parse entities") {
+	if badRequest(err, "parse entities") {
 		body["text"] = text
 		delete(body, "parse_mode")
 		err = c.call(ctx, "sendMessage", body, &sent, requestTimeout)
@@ -349,6 +347,48 @@ func (c *Client) Post(ctx context.Context, p app.ChatPost) (string, error) {
 		Text: text, FromSelf: true, FromBot: true, Kind: p.Kind, CreatedAt: sent.time(),
 	})
 	return id, nil
+}
+
+// Edit implements app.ChatPlatform.
+func (c *Client) Edit(ctx context.Context, postID string, p app.ChatPost) error {
+	ref, err := parseThread(postID)
+	if err != nil || ref.topic {
+		return fmt.Errorf("telegram: %q is not a message identifier", postID)
+	}
+	text := cutUTF16(validUTF8(p.Text), c.maxRunes)
+	body := map[string]any{
+		"chat_id":              ref.chat,
+		"message_id":           ref.id,
+		"text":                 toHTML(text),
+		"parse_mode":           "HTML",
+		"link_preview_options": map[string]any{"is_disabled": true},
+	}
+	err = c.call(ctx, "editMessageText", body, nil, requestTimeout)
+	if badRequest(err, "parse entities") {
+		body["text"] = text
+		delete(body, "parse_mode")
+		err = c.call(ctx, "editMessageText", body, nil, requestTimeout)
+	}
+	if badRequest(err, "message is not modified") {
+		// The post already says this.
+		err = nil
+	}
+	if err != nil {
+		return err
+	}
+	c.remember(ctx, app.ChatJournalPost{
+		Platform: Name, MessageID: postID, ChannelID: p.ChannelID, ThreadID: p.RootID,
+		UserID: strconv.FormatInt(c.me().ID, 10), Username: c.me().Username,
+		Text: text, FromSelf: true, FromBot: true, Kind: p.Kind, CreatedAt: time.Now(),
+	})
+	return nil
+}
+
+// badRequest reports whether Telegram refused a request saying this.
+func badRequest(err error, saying string) bool {
+	var apiErr *APIError
+	return errors.As(err, &apiErr) && apiErr.code() == http.StatusBadRequest &&
+		strings.Contains(strings.ToLower(apiErr.Description), saying)
 }
 
 // remember journals a post of the bot's own. A post that was sent and not

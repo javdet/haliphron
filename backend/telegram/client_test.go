@@ -128,6 +128,45 @@ func TestMarkupTelegramRefusesIsSentAsPlainText(t *testing.T) {
 	}
 }
 
+func TestAnEditThatChangesNothingIsNotAFailureAndADeletedPostIs(t *testing.T) {
+	refusal := ""
+	var edits []map[string]any
+	srv, _ := botAPI(t, func(method string, body map[string]any) (int, string) {
+		if method != "editMessageText" {
+			t.Errorf("unexpected call to %s", method)
+		}
+		edits = append(edits, body)
+		if refusal != "" {
+			return 400, `{"ok":false,"error_code":400,"description":"Bad Request: ` + refusal + `"}`
+		}
+		return 200, `{"ok":true,"result":{"message_id":90}}`
+	})
+	j := &memJournal{}
+	c := testClient(t, srv, j)
+	edit := func() error {
+		return c.Edit(context.Background(), "-1001:90", app.ChatPost{
+			ChannelID: "-1001", RootID: "-1001:t12", Text: "**testing**", Kind: app.ChatPostProgress})
+	}
+	if err := edit(); err != nil {
+		t.Fatal(err)
+	}
+	if e := edits[0]; e["chat_id"] != float64(-1001) || e["message_id"] != float64(90) || e["text"] != "<b>testing</b>" {
+		t.Errorf("edit %v", e)
+	}
+	if len(j.posts) != 1 || j.posts[0].MessageID != "-1001:90" || j.posts[0].ThreadID != "-1001:t12" ||
+		j.posts[0].Kind != app.ChatPostProgress {
+		t.Errorf("journalled %+v", j.posts)
+	}
+	refusal = "message is not modified"
+	if err := edit(); err != nil {
+		t.Errorf("an edit that changes nothing failed: %v", err)
+	}
+	refusal = "message to edit not found"
+	if err := edit(); err == nil {
+		t.Error("an edit of a deleted post succeeded")
+	}
+}
+
 func TestNoErrorCarriesTheToken(t *testing.T) {
 	srv, _ := botAPI(t, func(string, map[string]any) (int, string) {
 		return 429, `{"ok":false,"error_code":429,"description":"Too Many Requests: retry after 7","parameters":{"retry_after":7}}`

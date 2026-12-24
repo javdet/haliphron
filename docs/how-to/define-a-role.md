@@ -292,6 +292,24 @@ opens no pull request, so a role whose runs should end in one says so here, or
 the run's prompt does. See
 [`systemPrompt`](../reference/role-spec.md#systemprompt).
 
+## Let the agent report progress
+
+A run that works for an hour says nothing until its answer. To see what it is
+doing, turn progress reports on for the role and say in its instructions when to
+report:
+
+```json
+{
+  "reportProgress": true,
+  "systemPrompt": "Call report_progress when a new stage of the work starts."
+}
+```
+
+The line is shown in the chat thread the run came from, in one post that is
+edited, and as `progress` in every read of the run. Each report is one more tool
+call, so leave it off for roles whose runs are short. See
+[`reportProgress`](../reference/role-spec.md#reportprogress).
+
 ## Keep a role's runs on particular clusters
 
 `clusterSelector` is accepted and stored, but this release's placement does not

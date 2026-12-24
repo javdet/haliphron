@@ -72,8 +72,9 @@ token gets twelve: `run_agent`, `get_run_result`, `cancel_run`, `list_runs`,
 `delete_schedule`, `run_schedule` and `list_clusters`. An `admin` token
 gets `put_role`, `delete_role` and `inspect_marketplace` as well. A per-run
 token gets the first five, the four lock tools (`list_locks`, `set_lock`,
-`unset_lock`, `schedule_agent`) and the four note tools (`put_note`,
-`get_note`, `list_notes`, `delete_note`). `initialize` and `ping` need no
+`unset_lock`, `schedule_agent`), the four note tools (`put_note`,
+`get_note`, `list_notes`, `delete_note`) and, when its role sets
+`reportProgress`, `report_progress`. `initialize` and `ping` need no
 token; everything else does.
 
 ## Start a run

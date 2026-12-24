@@ -321,8 +321,10 @@ copy either, and cannot get them wrong.
 
 ## What gets posted
 
-The bot posts nothing while a run works; the :eyes: reaction is the whole
-acknowledgement. When a run ends:
+The :eyes: reaction is the acknowledgement. While a run works the bot posts
+nothing of its own. If runs of a role take long, let it [report
+progress](define-a-role.md#let-the-agent-report-progress): the thread gets one
+status post, edited as the agent reports. When a run ends:
 
 - **It succeeded and wrote an answer**: the answer is posted in the thread,
   exactly as the agent wrote it, with mentions defused.
@@ -363,7 +365,7 @@ missing. `a webhook delivery carried an unknown token` means the token pasted
 into the UI is not the webhook's.
 
 Then mention the bot in a channel it belongs to. It reacts with :eyes:, and
-posts nothing until the answer is ready. The run appears in the UI
+posts nothing until the answer is ready, unless the agent reports progress. The run appears in the UI
 and in `GET /api/v1/runs` with `created_via` `mattermost` and `created_by`
 `mattermost:<username>`.
 

@@ -187,6 +187,23 @@ func TestAPostGoesInTheThreadAndCannotNotifyAChannel(t *testing.T) {
 	}
 }
 
+func TestAnEditReplacesTheTextOfTheBotsOwnPostAndCannotNotifyAChannel(t *testing.T) {
+	a := newAPI(t)
+	a.handle("chat.update", func(url.Values) (int, map[string]any) {
+		return 200, map[string]any{"ok": true}
+	})
+	if err := a.client().Edit(context.Background(), "C1:9.000900", app.ChatPost{
+		ChannelID: "C1", RootID: "C1:1.000100", Kind: app.ChatPostProgress, Text: "**testing** <!channel>",
+	}); err != nil {
+		t.Fatalf("edit: %v", err)
+	}
+	f := a.callsTo("chat.update")[0].form
+	if f.Get("channel") != "C1" || f.Get("ts") != "9.000900" || f.Get("text") != "*testing* &lt;!channel&gt;" ||
+		!strings.Contains(f.Get("metadata"), app.ChatPostProgress) {
+		t.Errorf("form = %v", f)
+	}
+}
+
 func TestAPostIsNeverMadeIntoAThreadOfAnotherChannel(t *testing.T) {
 	a := newAPI(t)
 	if _, err := a.client().Post(context.Background(), app.ChatPost{ChannelID: "C1", RootID: "C2:1.1"}); err == nil {

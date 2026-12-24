@@ -188,7 +188,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	switch req.Method {
 	case "tools/list":
 		s.reply(w, response{JSONRPC: "2.0", ID: req.ID, Result: map[string]any{
-			"tools": toolDefinitions(c, speaksTasks(r))}})
+			"tools": append(toolDefinitions(c, speaksTasks(r)), s.progressToolDefinitions(r, c)...)}})
 	case "tools/call":
 		s.answer(w, req.ID)(s.call(r, c, req.Params))
 	case "tasks/get":

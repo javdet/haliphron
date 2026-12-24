@@ -386,6 +386,12 @@ func (c *Client) Post(ctx context.Context, p app.ChatPost) (string, error) {
 	return created.ID, nil
 }
 
+// Edit implements app.ChatPlatform. A patch leaves the props Post set.
+func (c *Client) Edit(ctx context.Context, postID string, p app.ChatPost) error {
+	return c.do(ctx, http.MethodPut, "/api/v4/posts/"+url.PathEscape(postID)+"/patch",
+		map[string]string{"message": p.Text}, nil)
+}
+
 // React implements app.ChatPlatform.
 func (c *Client) React(ctx context.Context, postID, emoji string) error {
 	self := c.me()
