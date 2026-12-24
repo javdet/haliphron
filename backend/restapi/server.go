@@ -186,6 +186,7 @@ func (s *Server) Handler() http.Handler {
 	// The named keys. The list is readable with runs:read for the same reason,
 	// and because whoever picks a role is owed which key it runs with.
 	mux.HandleFunc("GET "+BasePath+"/model-credentials", s.scoped(store.ScopeRunsRead, s.listModelCredentials))
+	mux.HandleFunc("GET "+BasePath+"/model-credentials/{name}/limits", s.scoped(store.ScopeRunsRead, s.modelLimitHistory))
 	mux.HandleFunc("PUT "+BasePath+"/model-credentials/{name}", s.scoped(store.ScopeAdmin, s.putNamedModelCredential))
 	mux.HandleFunc("DELETE "+BasePath+"/model-credentials/{name}", s.scoped(store.ScopeAdmin, s.deleteModelCredential))
 	mux.HandleFunc("PUT "+BasePath+"/model-credential-defaults/{agent}", s.scoped(store.ScopeAdmin, s.putModelCredentialDefault))

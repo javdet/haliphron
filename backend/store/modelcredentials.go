@@ -298,6 +298,13 @@ func (s *Store) PutModelCredential(ctx context.Context, w ModelCredentialWrite) 
 		if err != nil {
 			return fmt.Errorf("store: write model credential %s: %w", w.Name, err)
 		}
+		if exists && !keep {
+			// Another value is another allowance.
+			if _, err := tx.ExecContext(ctx,
+				`DELETE FROM model_credential_limits WHERE credential = $1`, w.Name); err != nil {
+				return fmt.Errorf("store: forget the limits of model credential %s: %w", w.Name, err)
+			}
+		}
 		return nil
 	})
 	if err != nil {

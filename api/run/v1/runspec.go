@@ -572,6 +572,12 @@ type Usage struct {
 	// +optional
 	// +kubebuilder:validation:MaxLength=256
 	SessionID string `json:"sessionID,omitempty"`
+	// RateLimits is how much of a model subscription's allowance was used at
+	// the agent's last model call, one entry per window. Empty for a key billed
+	// per token, and for a CLI that does not say.
+	// +optional
+	// +kubebuilder:validation:MaxItems=8
+	RateLimits []RateLimit `json:"rateLimits,omitempty"`
 }
 
 // LabelValue is a Kubernetes label value. It is a named type only so that the

@@ -387,6 +387,7 @@ func agentScript(h *harness, text, payload string) func(entrypoint.Command) (ent
 // claudeSummary is what `claude -p --output-format json` prints.
 func claudeSummary(text string) string {
 	body, _ := json.Marshal(map[string]any{
+		"type":           "result",
 		"result":         text,
 		"session_id":     "sess_01HZX",
 		"num_turns":      7,

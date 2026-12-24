@@ -1275,6 +1275,22 @@ every agent (or for `claude-code` alone if it is a subscription token), and the
 default of each. This happens only while `model_credentials` is empty, under the
 same lock, so two replicas cannot both do it.
 
+**`model_credential_limits` is how much of a subscription was used, as the last
+run with the key saw it** (0038): one row per key and window (`five_hour`,
+`seven_day`), with the percentage, when the window resets and when it was seen.
+`model_credential_limit_readings` keeps every reading for 90 days, one row per
+key, window and time. The time in both is `observedAt`, when the agent was told;
+absent, or ahead of the database's clock, it is the time of the write.
+It is written from `usage.rateLimits` of a completion or a turn report, in the
+same transaction, under the key in `runs.model_credential`. The latest reading is
+overwritten only by one seen at the same time or later, so a report that arrives
+late adds to the history and changes nothing else. A reading out of bounds, or of a run whose key is gone, is
+dropped: it never fails the report that carried it. It is the pod's own word, like the
+cost, and no decision is made on it. A key stored with a new value is another
+allowance, so its latest readings are deleted in the write that stores the value,
+and its history stays; deleting the key deletes both. Nothing asks the provider, so use of the same
+subscription outside this installation shows only after the next run.
+
 ### Sessions
 
 **A session's conversation is `run_messages`** (0031): one row per message,

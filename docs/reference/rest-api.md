@@ -1382,11 +1382,42 @@ Scope: `runs:read`.
 | `roles` | the roles that use this key |
 | `secret_name` | the stored secret that holds the value |
 | `kind`, `type`, `ref`, `base_url`, `problem` | as for `GET /api/v1/model-credential` below |
+| `limits` | for a Claude subscription key that a run has used: how much of each window is used, as in [`get_usage_limits`](mcp-tools.md#get_usage_limits) without `credential`; absent otherwise |
 | `defaults` | for each agent that has a default key, that key's name |
 
 The first time this list is read on an installation that had a single key,
 that key becomes the key `default`, for every agent, and the default of each.
 A Claude subscription token becomes a key for `claude-code` only.
+
+### `GET /api/v1/model-credentials/{name}/limits`
+
+Scope: `runs:read`. How the use of a Claude subscription key changed over a
+period, oldest reading first.
+
+| Query | Meaning |
+|---|---|
+| `since` | RFC 3339; readings seen at or after it; 7 days before `until` when absent |
+| `until` | RFC 3339; readings seen before it; now when absent |
+
+```json
+{
+  "credential": "team",
+  "since": "2026-12-16T16:00:00Z",
+  "until": "2026-12-23T16:00:00Z",
+  "readings": [
+    {"window": "five_hour", "used_percent": 42, "resets_at": "2026-12-23T18:00:00Z", "observed_at": "2026-12-23T15:10:04Z"},
+    {"window": "seven_day", "used_percent": 70, "resets_at": "2026-12-27T00:00:00Z", "observed_at": "2026-12-23T15:10:04Z"}
+  ],
+  "truncated": false
+}
+```
+
+A run gives one reading of each window per turn, the last it saw, and
+`observed_at` is when the agent saw it rather than when the report arrived.
+Readings are kept for 90 days. One answer holds at most 10000: with more in the
+period, the oldest are left out and `truncated` is `true`. A key billed per token
+has no readings. 400 for a time that does not parse or a `since` that is not
+before `until`, 404 for a key that does not exist.
 
 ### `PUT /api/v1/model-credentials/{name}`
 

@@ -153,6 +153,7 @@ func toolDefinitions(c Caller, tasks bool) []tool {
 		// An operator may look at the locks; holding one takes a run.
 		tools = append(tools, lockToolDefinitions(c)...)
 	}
+	tools = append(tools, limitsToolDefinitions(c)...)
 	// Configuring roles is for an operator's own agent connecting from
 	// outside, never for an agent this platform started: see roles.go.
 	tools = append(tools, roleToolDefinitions(c)...)
@@ -260,6 +261,8 @@ func (s *Server) call(r *http.Request, c Caller, raw json.RawMessage) (any, *rpc
 		return s.deleteNote(r, c, args)
 	case "report_progress":
 		return s.reportProgress(r, c, args)
+	case "get_usage_limits":
+		return s.usageLimits(r, c)
 	case "send_message":
 		return s.sendMessage(r, c, args)
 	case "get_messages":
