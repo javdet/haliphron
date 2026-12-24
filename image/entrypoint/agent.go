@@ -57,9 +57,10 @@ type Runtime interface {
 }
 
 // outputFilter is a runtime whose CLI prints more than its result. What it
-// returns stands between the CLI and everything that reads its stdout.
+// returns stands between the CLI and everything that reads its stdout; nil when
+// this run's output needs no filter.
 type outputFilter interface {
-	FilterOutput(out io.Writer) agentOutput
+	FilterOutput(r *Run, out io.Writer) agentOutput
 }
 
 // agentOutput is a CLI's stdout on its way to the log and the parser.
@@ -634,8 +635,9 @@ func phaseRun(ctx context.Context, r *Run) error {
 	cmd.Stdout = multiWriter(captured, r.log)
 	var filter agentOutput
 	if f, ok := rt.(outputFilter); ok {
-		filter = f.FilterOutput(cmd.Stdout)
-		cmd.Stdout = filter
+		if filter = f.FilterOutput(r, cmd.Stdout); filter != nil {
+			cmd.Stdout = filter
+		}
 	}
 	// stderr is not the answer, and it is where a CLI that crashed says why.
 	// The whole of it goes to the log as before; the tail is kept for the one

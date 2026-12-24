@@ -1787,7 +1787,9 @@ needs a kubelet.
 - [ ] the agent produced no text → `result.md` exists and contains the stub
 - [ ] `usage` is normalized: claude-code gives cost, codex gives tokens, opencode gives both per step and they are summed, and the fields are present for all three
 - [ ] `usage.rateLimits` holds the last reading of each window of a Claude subscription, and is absent for a key billed per token
-- [ ] claude-code runs with `--output-format stream-json --verbose`; of the stream only the result object and lines that are not events reach the log, so the conversation does not
+- [ ] each reading in `usage.rateLimits` has `observedAt`, when the agent was told
+- [ ] with a Claude subscription key, claude-code runs with `--output-format stream-json --verbose`, and with any other key with `--output-format json`
+- [ ] of the stream only a complete result object and plain text reach the log and the result; an event, a piece of one or an oversized one never does
 
 **Timeout and signals:**
 

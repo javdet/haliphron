@@ -30,7 +30,7 @@ import {
 const KNOWN = [
   'description', 'agent', 'model', 'image', 'permissionMode', 'maxTurns', 'systemPrompt', 'env',
   'secretEnv', 'mcpServers', 'toolPolicy', 'plugins', 'configFiles', 'clusterSelector', 'environments',
-  'modelCredential', 'resources',
+  'modelCredential', 'resources', 'reportProgress',
 ] as const
 
 export interface RoleFormState {
@@ -54,6 +54,7 @@ export interface RoleFormState {
   modelCredential: string
   configFiles: { name: string; body: string }[]
   environments: string[]
+  reportProgress: boolean
   /** The agent container's limits, and the requests below them. Blank is unset. */
   limits: Quantities
   requests: Quantities
@@ -130,6 +131,7 @@ export function split(spec: RoleSpec | undefined): RoleFormState {
     modelCredential: typeof s.modelCredential === 'string' ? s.modelCredential : '',
     configFiles: Object.entries(s.configFiles ?? {}).map(([name, body]) => ({ name, body })),
     environments: Array.isArray(s.environments) ? s.environments.filter((e) => typeof e === 'string') : [],
+    reportProgress: s.reportProgress === true,
     rest,
     restToolPolicy: others(s.toolPolicy, KNOWN_TOOL_POLICY),
     restPlugins: others(s.plugins, KNOWN_PLUGINS),
@@ -200,6 +202,7 @@ export function merge(form: RoleFormState): RoleSpec {
   set('secretEnv', secretEnv, secretEnv.length > 0)
 
   set('environments', form.environments, form.environments.length > 0)
+  set('reportProgress', true, form.reportProgress)
 
   const requests = { ...form.restRequests, ...quantitiesOut(form.requests) }
   const resources = {
@@ -479,6 +482,19 @@ export function RoleForm({
           onChange={(e) => set({ systemPrompt: e.target.value })}
         />
       </Field>
+
+      <label className={form.reportProgress ? 'check on' : 'check'}>
+        <input
+          type="checkbox"
+          checked={form.reportProgress}
+          onChange={(e) => set({ reportProgress: e.target.checked })}
+        />
+        Report progress while working
+      </label>
+      <span className="hint">
+        Off unless you turn it on. Gives the agent the <span className="mono">report_progress</span> tool:
+        one status line, shown in the chat thread and on the run. Say in the system prompt how often to use it.
+      </span>
 
       <Section title="Plugins" hint="marketplaces to fetch, and what to install from them" open>
         <PluginsEditor

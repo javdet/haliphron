@@ -1034,7 +1034,8 @@ func TestAFileTheAgentKeptIsStoredAndNamedInTheEnvelopeInEitherMode(t *testing.T
 // the report and the second must not reach the log.
 func TestASubscriptionsLimitsAreReportedAndTheConversationStaysOutOfTheLog(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, controlplane.RunRequest{Prompt: "hello", Agent: runv1.AgentClaudeCode})
+	h := newHarness(t, controlplane.RunRequest{Prompt: "hello", Agent: runv1.AgentClaudeCode,
+		Secrets: map[string]string{runv1.SecretKeyLLMAPIKey: "sk-ant-oat01-a-subscription-token"}})
 	h.commander.handle = func(c entrypoint.Command) (entrypoint.CommandResult, error) {
 		if c.Path == "claude" && len(c.Args) > 0 && c.Args[0] == "-p" {
 			if !containsPair(c.Args, "--output-format", "stream-json") || !slices.Contains(c.Args, "--verbose") {
@@ -1055,6 +1056,12 @@ func TestASubscriptionsLimitsAreReportedAndTheConversationStaysOutOfTheLog(t *te
 	if usage == nil || usage.TotalCostUSD != "0.423100" {
 		t.Fatalf("the result was not read from the stream: %+v", usage)
 	}
+	for i, l := range usage.RateLimits {
+		if age := time.Since(time.Unix(l.ObservedAt, 0)); age < 0 || age > time.Minute {
+			t.Errorf("%s was seen %s ago", l.Window, age)
+		}
+		usage.RateLimits[i].ObservedAt = 0
+	}
 	want := []runv1.RateLimit{{Window: "five_hour", UsedPercent: 42, ResetsAt: 1798037970},
 		{Window: "seven_day", UsedPercent: 70, ResetsAt: 1798330770}}
 	if !slices.Equal(usage.RateLimits, want) {
@@ -1062,6 +1069,67 @@ func TestASubscriptionsLimitsAreReportedAndTheConversationStaysOutOfTheLog(t *te
 	}
 	if log := string(run.Log().Bytes()); strings.Contains(log, "private file") || !strings.Contains(log, "total_cost_usd") {
 		t.Errorf("the run log holds %q", log)
+	}
+}
+
+// Only a subscription has windows to report. Any other key is launched as it
+// always was, and its output reaches the log untouched.
+func TestARunWithAnAPIKeyIsNotLaunchedWithTheEventStream(t *testing.T) {
+	t.Parallel()
+	for name, secrets := range map[string]map[string]string{
+		"an API key": {runv1.SecretKeyLLMAPIKey: "sk-ant-api03-a-key-billed-per-token"},
+		"a gateway":  {runv1.SecretKeyLLMAPIKey: "sk-or-a-gateway-key", runv1.SecretKeyLLMBaseURL: "https://gateway.example.com/api"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t, controlplane.RunRequest{Prompt: "hello", Agent: runv1.AgentClaudeCode, Secrets: secrets})
+			h.commander.handle = func(c entrypoint.Command) (entrypoint.CommandResult, error) {
+				if c.Path == "claude" && len(c.Args) > 0 && c.Args[0] == "-p" {
+					if len(c.Args) < 3 || c.Args[1] != "--output-format" || c.Args[2] != "json" || slices.Contains(c.Args, "--verbose") {
+						t.Errorf("claude was launched with %v", c.Args)
+					}
+					fmt.Fprintln(c.Stdout, `{"level":"debug","note":"not an event"}`)
+					fmt.Fprintln(c.Stdout, claudeSummary("done"))
+				}
+				return entrypoint.CommandResult{}, nil
+			}
+			run, code := h.executeRun()
+			if code != runv1.ExitSuccess || run.Report().Usage == nil || run.Report().Usage.TotalCostUSD != "0.423100" {
+				t.Fatalf("exit %d, usage %+v (%v)", code, run.Report().Usage, run.Failure())
+			}
+			if len(run.Report().Usage.RateLimits) != 0 {
+				t.Errorf("limits %+v", run.Report().Usage.RateLimits)
+			}
+			if log := string(run.Log().Bytes()); !strings.Contains(log, "not an event") {
+				t.Errorf("the output was filtered: %q", log)
+			}
+		})
+	}
+}
+
+// A run stopped at its timeout leaves the CLI's last line unfinished.
+func TestATimeoutInTheMiddleOfAnEventLeavesNothingOfTheConversation(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, controlplane.RunRequest{Prompt: "hello", Agent: runv1.AgentClaudeCode, TimeoutSeconds: 1,
+		Secrets: map[string]string{runv1.SecretKeyLLMAPIKey: "sk-ant-oat01-a-subscription-token"}})
+	h.commander.handle = func(c entrypoint.Command) (entrypoint.CommandResult, error) {
+		if c.Path == "claude" && len(c.Args) > 0 && c.Args[0] == "-p" {
+			fmt.Fprint(c.Stdout, `{"type":"user","message":{"content":"a line of a private file`)
+			h.commander.sleepUntilCancelled(c.Path, 30*time.Second)
+		}
+		return entrypoint.CommandResult{}, nil
+	}
+	run, code := h.executeRun()
+	if code != runv1.ExitAgentTimeout {
+		t.Fatalf("exit %d, want %d (%v)", code, runv1.ExitAgentTimeout, run.Failure())
+	}
+	if log := string(run.Log().Bytes()); strings.Contains(log, "private file") {
+		t.Errorf("the run log holds %q", log)
+	}
+	if report := run.Report(); strings.Contains(report.Summary, "private file") {
+		t.Errorf("the summary is %q", report.Summary)
+	}
+	if result := string(h.mustObject(runv1.StorageKeyResult)); strings.Contains(result, "private file") {
+		t.Errorf("result.md is %q", result)
 	}
 }
 

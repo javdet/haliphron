@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 	"unicode"
@@ -20,6 +21,10 @@ import (
 //
 // Only the latest line is kept. The line is untrusted text, like an answer: it
 // is posted with its mentions defused and it is never logged.
+//
+// Only a run whose role sets reportProgress is offered it. And unlike an answer
+// the line does not pass through the pod's redactor, so the secrets the run was
+// given are masked here, before it is stored: every reader gets the masked text.
 
 // MaxProgressRunes bounds a status line. It is a line, not a report.
 const MaxProgressRunes = 500
@@ -35,6 +40,9 @@ const (
 // ErrProgressNeedsRun is a report from a credential that is not a run's own.
 var ErrProgressNeedsRun = errors.New("app: only a run's own token reports progress")
 
+// ErrProgressOff is a report from a run whose role does not report progress.
+var ErrProgressOff = errors.New("app: the run's role does not report progress")
+
 // ProgressRefusal is a report refused for a reason the agent can act on.
 type ProgressRefusal struct{ Detail string }
 
@@ -45,11 +53,45 @@ func (s *Service) ReportProgress(ctx context.Context, caller *store.Run, message
 	if caller == nil {
 		return time.Time{}, ErrProgressNeedsRun
 	}
+	on, err := s.ReportsProgress(ctx, caller)
+	if err != nil {
+		return time.Time{}, err
+	}
+	if !on {
+		return time.Time{}, ErrProgressOff
+	}
 	line, err := progressLine(message)
 	if err != nil {
 		return time.Time{}, err
 	}
-	return s.store.PutProgress(ctx, caller.ID, line)
+	// Marks that cannot be read refuse the report: a line nobody checked is
+	// not worth a token in a chat thread.
+	marks, err := s.store.RunSecretMarks(ctx, caller.ID)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return s.store.PutProgress(ctx, caller.ID, marks.Mask(line))
+}
+
+// ReportsProgress is whether a run is offered report_progress: its own role
+// says so, as the role is now. A run without a role is not, and neither is one
+// whose role was deleted. A child's role is its own, never its parent's.
+func (s *Service) ReportsProgress(ctx context.Context, caller *store.Run) (bool, error) {
+	if caller == nil || caller.Role == "" {
+		return false, nil
+	}
+	stored, err := s.store.RoleByName(ctx, caller.Role)
+	if errors.Is(err, store.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("read role %s: %w", caller.Role, err)
+	}
+	role, err := parseRole(stored)
+	if err != nil {
+		return false, err
+	}
+	return role.ReportProgress, nil
 }
 
 // progressLine is the message as one line, or why it cannot be one.

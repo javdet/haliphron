@@ -11,11 +11,12 @@ import (
 	"github.com/automagicops/haliphron/backend/store"
 )
 
-// get_usage_limits: how much of the model subscriptions is left. An operator's
-// token sees every key; a run sees the key it runs with and no other.
+// get_usage_limits: how much of the model subscriptions is left. For operators
+// only: an agent does nothing with the numbers, and it would be one more tool in
+// the list of every run.
 
 func limitsToolDefinitions(c Caller) []tool {
-	if c.Parent == nil && !c.Token.Allows(store.ScopeRunsRead) {
+	if c.Parent != nil || !c.Token.Allows(store.ScopeRunsRead) {
 		return nil
 	}
 	return []tool{{
@@ -30,16 +31,13 @@ func limitsToolDefinitions(c Caller) []tool {
 }
 
 func (s *Server) usageLimits(r *http.Request, c Caller) (any, *rpcError) {
-	credential := ""
 	switch {
 	case c.Parent != nil:
-		if credential = c.Parent.ModelCredential; credential == "" {
-			return ok(limitsText(nil), map[string]any{"limits": []any{}}), nil
-		}
+		return failed("a run cannot read the limits of the model subscriptions"), nil
 	case !c.Token.Allows(store.ScopeRunsRead):
 		return failed("this token does not carry " + store.ScopeRunsRead), nil
 	}
-	limits, err := s.app.ModelLimits(r.Context(), credential)
+	limits, err := s.app.ModelLimits(r.Context())
 	if err != nil {
 		return toolError(err), nil
 	}

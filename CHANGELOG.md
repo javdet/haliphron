@@ -11,17 +11,21 @@ of `VERSION`, and it is the tag of the published images.
   with the new MCP tool `report_progress`, one short line. A run from chat shows
   it in the thread, in one post that is edited as the work moves on. Every run
   has it as `progress` in `get_run_result`, `get_messages`, `list_runs` and the
-  REST API. An agent reports only if it calls the tool, so for roles with long
-  runs say so in the role's instructions. Needs only the control plane; adds
-  migration 0037.
-- **How much of a Claude subscription is left.** claude-code runs now pass on how
-  much of the five-hour and weekly allowance is used and when each window resets.
-  The control plane keeps the last reading of each model key and shows it in the
-  new MCP tool `get_usage_limits` and as `limits` in `GET /api/v1/model-credentials`.
-  The numbers are as old as the last run with the key. To read them the agent image
-  runs the CLI with `--output-format stream-json --verbose`; the run log still holds
-  only the result. Needs the agent image, the controller with its CRD, and the
-  control plane; adds migration 0038.
+  REST API. It is off for every role, existing ones included: a role turns it on
+  with `reportProgress`, and says in its instructions how often to report. The
+  secrets a run was given are masked in the line before it is stored. Needs the
+  control plane, and the runtime chart's CRD for a role kept as an `AgentRole`
+  manifest; adds migration 0037.
+- **How much of a Claude subscription is left.** A claude-code run with a
+  subscription key now passes on how much of the five-hour and weekly allowance is
+  used, when each window resets and when it saw that. The control plane keeps the
+  last reading of each model key, in the new MCP tool `get_usage_limits` (for
+  operators' tokens) and as `limits` in `GET /api/v1/model-credentials`, and 90
+  days of readings, in `GET /api/v1/model-credentials/{name}/limits`. The numbers
+  are as old as the last run with the key. To read them the agent image runs the
+  CLI with `--output-format stream-json --verbose` for these keys only; the run log
+  still holds only the result. Needs the agent image, the controller with its CRD,
+  and the control plane; adds migration 0038.
 
 ## 0.8.5 — 2026-12-23
 

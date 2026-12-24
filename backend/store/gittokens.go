@@ -73,6 +73,11 @@ func (s *Store) RecordGitToken(ctx context.Context, t GitToken, actor runv1.ULID
 			textArray(t.Repositories), perms, s.kekID, nonce, ciphertext, t.ExpiresAt); err != nil {
 			return fmt.Errorf("store: record git token for %s: %w", t.RunID, err)
 		}
+		// Here rather than at the callers: a refreshed token is a secret the
+		// run was given as much as the first one.
+		if err := s.markRunSecrets(ctx, tx, t.RunID, t.Value); err != nil {
+			return err
+		}
 		return appendAudit(ctx, tx, AuditEntry{
 			Actor: string(actor), ActorKind: "cluster", Action: AuditGitTokenMinted,
 			SubjectKind: "run", SubjectID: string(t.RunID), RunID: t.RunID, ClusterID: actor,

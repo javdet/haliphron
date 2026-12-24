@@ -28,10 +28,16 @@ type RateLimit struct {
 	// +optional
 	// +kubebuilder:validation:Minimum=0
 	ResetsAt int64 `json:"resetsAt,omitempty"`
+	// ObservedAt is when the agent was told, in seconds since the epoch. The
+	// report that carries the reading can arrive much later.
+	// +optional
+	// +kubebuilder:validation:Minimum=0
+	ObservedAt int64 `json:"observedAt,omitempty"`
 }
 
 // Valid reports whether the reading is within the limits above.
 func (l RateLimit) Valid() bool {
 	return rateLimitWindow.MatchString(l.Window) && l.UsedPercent >= 0 &&
-		l.UsedPercent <= MaxRateLimitPercent && l.ResetsAt >= 0 && l.ResetsAt < 1<<33
+		l.UsedPercent <= MaxRateLimitPercent && l.ResetsAt >= 0 && l.ResetsAt < 1<<33 &&
+		l.ObservedAt >= 0 && l.ObservedAt < 1<<33
 }

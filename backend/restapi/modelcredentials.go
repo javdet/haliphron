@@ -71,6 +71,67 @@ func ModelLimitViews(limits []app.ModelLimit, named bool) []modelLimitView {
 	return out
 }
 
+// modelLimitReadingView is one point of a key's history. What is left and
+// whether the window has reset are questions about now, so it has neither.
+type modelLimitReadingView struct {
+	Window      string     `json:"window"`
+	UsedPercent int32      `json:"used_percent"`
+	ResetsAt    *time.Time `json:"resets_at,omitempty"`
+	ObservedAt  time.Time  `json:"observed_at"`
+}
+
+type modelLimitHistoryResponse struct {
+	Credential string                  `json:"credential"`
+	Since      time.Time               `json:"since"`
+	Until      time.Time               `json:"until"`
+	Readings   []modelLimitReadingView `json:"readings"`
+	// Truncated is a period with more readings than one answer holds: the
+	// oldest are missing.
+	Truncated bool `json:"truncated"`
+}
+
+// defaultLimitPeriod is a request that names no since: the longest window a
+// subscription has.
+const defaultLimitPeriod = 7 * 24 * time.Hour
+
+// modelLimitHistory is what runs saw of one key's allowance over a period.
+func (s *Server) modelLimitHistory(w http.ResponseWriter, r *http.Request, _ caller) {
+	until := time.Now().UTC()
+	var since time.Time
+	for name, at := range map[string]*time.Time{"since": &since, "until": &until} {
+		raw := r.URL.Query().Get(name)
+		if raw == "" {
+			continue
+		}
+		t, err := time.Parse(time.RFC3339, raw)
+		if err != nil {
+			s.fail(w, http.StatusBadRequest, "invalid_request", name+" must be an RFC 3339 timestamp", name)
+			return
+		}
+		*at = t.UTC()
+	}
+	if since.IsZero() {
+		since = until.Add(-defaultLimitPeriod)
+	}
+	if !since.Before(until) {
+		s.fail(w, http.StatusBadRequest, "invalid_request", "since must be before until", "since")
+		return
+	}
+	name := r.PathValue("name")
+	readings, truncated, err := s.app.ModelLimitHistory(r.Context(), name, since, until)
+	if err != nil {
+		s.failFor(w, r, err)
+		return
+	}
+	out := modelLimitHistoryResponse{Credential: name, Since: since, Until: until, Truncated: truncated,
+		Readings: make([]modelLimitReadingView, 0, len(readings))}
+	for _, l := range readings {
+		out.Readings = append(out.Readings, modelLimitReadingView{Window: l.Window, UsedPercent: l.UsedPercent,
+			ResetsAt: l.ResetsAt, ObservedAt: l.ObservedAt})
+	}
+	s.write(w, http.StatusOK, out)
+}
+
 type modelCredentialsResponse struct {
 	Credentials []modelCredentialResponse `json:"credentials"`
 	// Defaults maps each agent that has a default key to the key's name.
@@ -115,7 +176,7 @@ func (s *Server) listModelCredentials(w http.ResponseWriter, r *http.Request, _ 
 		s.failFor(w, r, err)
 		return
 	}
-	limits, err := s.app.ModelLimits(r.Context(), "")
+	limits, err := s.app.ModelLimits(r.Context())
 	if err != nil {
 		s.failFor(w, r, err)
 		return

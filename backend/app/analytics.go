@@ -134,8 +134,8 @@ func (s *Service) TrimAnalytics(ctx context.Context) ([]string, error) {
 	return s.store.DropAnalyticsPartitions(ctx, settings.Retention, settings.MaxBytes)
 }
 
-// RunAnalytics collects once a minute and trims every trimEvery, until ctx is
-// done. Every replica may run it.
+// RunAnalytics collects once a minute and trims every trimEvery, the history of
+// subscription limits with it, until ctx is done. Every replica may run it.
 func (s *Service) RunAnalytics(ctx context.Context, trimEvery time.Duration) {
 	if trimEvery <= 0 {
 		trimEvery = time.Hour
@@ -160,6 +160,9 @@ func (s *Service) RunAnalytics(ctx context.Context, trimEvery time.Duration) {
 			}
 			if err != nil && !ctxDone(ctx) {
 				s.log.Error("dropping old analytics failed", "error", err)
+			}
+			if _, err := s.TrimModelLimits(ctx); err != nil && !ctxDone(ctx) {
+				s.log.Error("deleting old subscription limits failed", "error", err)
 			}
 		}
 	}

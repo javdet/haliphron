@@ -209,7 +209,9 @@ Pass the chosen `name` as `run_agent`'s `role`.
 
 How much of each Claude subscription key is used and left. Takes no arguments.
 
-Scope: `runs:read`. A per-run token sees only the key its run uses.
+Scope: `runs:read`.
+
+**Not offered to a per-run token.** An agent has no use for the numbers.
 
 ```json
 {"limits": [{"credential": "team", "window": "five_hour", "used_percent": 42, "remaining_percent": 58,
@@ -219,7 +221,9 @@ Scope: `runs:read`. A per-run token sees only the key its run uses.
 claude-code is told the numbers with each model call, and a run passes on the
 last ones: after each turn of a session, and when the run ends. So they are as
 old as `observed_at`, and use of the same subscription elsewhere shows only after
-the next run. `reset: true` means that the window has started again since; the
+the next run. For the readings before the last one, see
+[`GET /api/v1/model-credentials/{name}/limits`](rest-api.md#get-apiv1model-credentialsnamelimits).
+`reset: true` means that the window has started again since; the
 percentages are then of the one before. A key billed per token has no such
 allowance and is not listed.
 
@@ -655,8 +659,11 @@ below you, write your own under the same key.
 
 ## `report_progress`
 
-Say what the calling run is doing now. Needs a per-run token, and an operator's
-token is not offered it. The token decides which run reports.
+Say what the calling run is doing now. Offered only to a per-run token whose
+run has a role with [`reportProgress`](role-spec.md#reportprogress) on; for any
+other run, and for an operator's token, it is not in the tool list and a call is
+refused. A child run follows its own role, not its parent's. The token decides
+which run reports.
 
 | Argument | Type | Required | Notes |
 |---|---|---|---|
@@ -674,6 +681,12 @@ started, and the agent does not choose:
 Nothing is reported unless the agent calls the tool. To have a role report
 regularly, say so in its instructions. The line is not the answer: that is still
 the final message. A report from a run that has ended is refused.
+
+Before the line is stored, every secret value the run was given is replaced with
+`***`: its model key, its git tokens, refreshed ones included, the values of its
+role's `secretEnv` and its own MCP token. Values shorter than 8 characters are
+left alone, as they are in the run's log. A run leased by a release without
+`report_progress` cannot report, because the backend does not know its secrets.
 
 ---
 
@@ -847,8 +860,7 @@ Such a caller does not see `list_clusters`, any of the
 [schedule](#schedules) tools, and does see the four lock
 tools (`set_lock`, `unset_lock`, `list_locks` and `schedule_agent`) and the
 four [note](#run-notes) tools (`put_note`, `get_note`, `list_notes` and
-`delete_note`), [`report_progress`](#report_progress) and
-[`get_usage_limits`](#get_usage_limits), and none of the [session](#sessions) tools. A run an agent
+`delete_note`) and, when its role allows it, [`report_progress`](#report_progress), and none of the [session](#sessions) tools. A run an agent
 starts never keeps a session. An operator's token sees `get_messages` (with
 `runs:read`), `send_message` and `close_session` (with `runs:write`), `list_locks`, `get_usage_limits`, `get_role` and
 `list_schedules` (with `runs:read`), `put_schedule`, `delete_schedule` and

@@ -217,7 +217,7 @@ func (claudeCode) Env(r *Run) []string {
 		// with a permission error nobody expected.
 		"CLAUDE_CONFIG_DIR="+filepath.Join(r.layout.Home, ".claude"),
 	)
-	if runv1.IsClaudeOAuthToken(r.secrets.LLMAPIKey) {
+	if r.usesClaudeSubscription() {
 		// A subscription token, and nothing under the ANTHROPIC_ names: the
 		// CLI prefers those, and would send this token as an API key.
 		return append(env, "CLAUDE_CODE_OAUTH_TOKEN="+r.secrets.LLMAPIKey)
@@ -381,14 +381,16 @@ func (claudeCode) InstallPlugin(r *Run, id string) Command {
 // called. On the command line it would also be readable in /proc/<pid>/cmdline
 // and capped at MAX_ARG_STRLEN, which a long thread reaches.
 func (claudeCode) Launch(r *Run) Command {
-	args := []string{
-		"-p",
+	args := []string{"-p"}
+	if r.usesClaudeSubscription() {
 		// The stream, and not the single result object, is where the CLI says
 		// how much of a subscription is used; see claudestream.go. With -p it
 		// needs --verbose.
-		"--output-format", "stream-json", "--verbose",
-		"--append-system-prompt", systemPrompt(r),
+		args = append(args, "--output-format", "stream-json", "--verbose")
+	} else {
+		args = append(args, "--output-format", "json")
 	}
+	args = append(args, "--append-system-prompt", systemPrompt(r))
 	if model := r.modelID(); model != "" {
 		args = append(args, "--model", model)
 	}
@@ -444,8 +446,8 @@ func (r *Run) claudeAllowedTools() []string {
 	return append(slices.Clone(allowed), platformToolsRule)
 }
 
-// claudeResult is the shape of the CLI's result object, the last event of
-// `claude -p --output-format stream-json`.
+// claudeResult is the shape of `claude -p --output-format json`, and of the
+// last event of stream-json.
 type claudeResult struct {
 	Result     string  `json:"result"`
 	IsError    bool    `json:"is_error"`
@@ -462,8 +464,17 @@ type claudeResult struct {
 	} `json:"usage"`
 }
 
-// FilterOutput implements outputFilter.
-func (claudeCode) FilterOutput(out io.Writer) agentOutput { return &claudeStream{out: out} }
+// FilterOutput implements outputFilter, for the runs Launch starts with the
+// event stream.
+func (claudeCode) FilterOutput(r *Run, out io.Writer) agentOutput {
+	if !r.usesClaudeSubscription() {
+		return nil
+	}
+	return newClaudeStream(out, r.clock)
+}
+
+// usesClaudeSubscription is a run whose model key is a subscription token.
+func (r *Run) usesClaudeSubscription() bool { return runv1.IsClaudeOAuthToken(r.secrets.LLMAPIKey) }
 
 func (claudeCode) Parse(stdout []byte) AgentResult {
 	var parsed claudeResult

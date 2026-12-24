@@ -779,6 +779,13 @@ components:
           format: int64
           minimum: 0
           description: When the window starts again, in seconds since the epoch.
+        observedAt:
+          type: integer
+          format: int64
+          minimum: 0
+          description: >
+            When the agent was told, in seconds since the epoch. Absent, the
+            time of the report stands for it.
 
     CompletionAck:
       type: object

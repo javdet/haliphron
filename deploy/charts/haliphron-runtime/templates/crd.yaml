@@ -1126,6 +1126,13 @@ spec:
                         RateLimit is how much of one window of a model subscription's allowance had
                         been used when the agent last called the model.
                       properties:
+                        observedAt:
+                          description: |-
+                            ObservedAt is when the agent was told, in seconds since the epoch. The
+                            report that carries the reading can arrive much later.
+                          format: int64
+                          minimum: 0
+                          type: integer
                         resetsAt:
                           description: ResetsAt is when the window starts again, in
                             seconds since the epoch.

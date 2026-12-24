@@ -51,6 +51,7 @@ Every field is optional.
 | `tolerations` | array of [Toleration](#toleration) | replaces the installation default outright |
 | `environments` | array of string | prepared toolchains mounted read-only at `/opt/env/<name>`, each `bin` appended to the agent's PATH; at most 8; see below |
 | `session` | [Session](#session) | keeps the pod after the agent's answer for follow-up messages; see [below](#session) |
+| `reportProgress` | boolean | `true` offers the role's runs the `report_progress` tool; off by default; see [below](#reportprogress) |
 | `toolPolicy` | [ToolPolicy](#toolpolicy) | omit it, or leave `allow` empty, for everything the installation permits |
 | `plugins` | [PluginSpec](#pluginspec) | marketplaces to fetch and plugins to install; when unset, a `settings.json` in `configFiles` may say the same |
 | `configFiles` | object of string to string | **flat** filename to contents — not a path; see below |
@@ -489,6 +490,24 @@ asks questions with `"questions": [{"id", "text", "options"}]`.
  "session": {"idleTimeoutSeconds": 600, "maxTurns": 10}}
 ```
 
+## `reportProgress`
+
+`true` offers the role's runs the MCP tool
+[`report_progress`](mcp-tools.md#report_progress), with which the agent says in
+one line what it is doing while it works. Absent or `false`, the tool is not in
+their list and a call to it is refused.
+
+It is read from the role as it is now, so turning it off stops runs already
+working. A child run follows its own role, not its parent's, and a run without a
+role never reports. The setting only offers the tool; how often to report is for
+the role's `systemPrompt` to say.
+
+```json
+{"description": "Implements a change and opens a pull request",
+ "reportProgress": true,
+ "systemPrompt": "Call report_progress when a new stage of the work starts."}
+```
+
 ## `toleration`
 
 Mirrors the Kubernetes toleration.
@@ -547,6 +566,9 @@ is cut: `configFiles`, `plugins`, `systemPrompt` and `secretEnv`. An edit to
 them reaches a run that is still queued, and one that is retried or reassigned
 to another cluster; a controller's own retries inside one lease keep what that
 lease carried.
+
+`reportProgress` is read at neither moment but each time a run lists its tools
+or reports.
 
 Deleting a role is a soft delete. Runs admitted under it keep naming it. A run
 leased after the deletion still runs its frozen spec, but without the role's
