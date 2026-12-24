@@ -42,7 +42,7 @@ sudo ./install.sh \
   --name build-box-1 \
   --dns 10.0.0.53 --dns 10.0.0.54 \
   --agent-image javdet/haliphron-agent-claude-code:<version>@sha256:… \
-  --controller-image javdet/haliphron-dockerhost:0.8.5 \
+  --controller-image javdet/haliphron-dockerhost:0.8.6 \
   --capacity 4
 ```
 

@@ -278,10 +278,12 @@ as the agent image they start is 0.8.5.
 - A connected MCP server whose name is also a masked value no longer fails the
   run with `MCPServersUnavailable`.
 
-## Upgrading to the release after 0.8.5
+## Upgrading to 0.8.6
 
-Migration `0039` runs at startup; it lets a run and a cluster name the agent
-`antigravity`.
+Migrations `0037` to `0039` run at startup. `0037` and `0038` add the tables for
+progress reports and for the limits of a Claude subscription; `0039` lets a run
+and a cluster name the agent `antigravity`. Upgrade the runtime chart as well:
+its CRDs have the new fields and the new agent.
 
 - **Each agent has an image of its own.** `javdet/haliphron-agent` is no longer
   published; `javdet/haliphron-agent-claude-code`, `-codex`, `-opencode` and
@@ -309,6 +311,12 @@ Migration `0039` runs at startup; it lets a run and a cluster name the agent
   agent until then. Add `antigravity` to `cluster.runtimes` if your values set
   the list. Then [store a Gemini key](provide-run-credentials.md#use-a-gemini-key-for-antigravity),
   and read there what the CLI sends to Google.
+- **Progress reports are off for every role.** Turn them on with
+  [`reportProgress`](../reference/role-spec.md), and say in the role's
+  instructions how often to report.
+- **The limits of a Claude subscription** appear after the first run with the new
+  agent image, controller and control plane. With an older one of them they are
+  absent.
 
 ## Roll back
 

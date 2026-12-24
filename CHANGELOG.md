@@ -3,7 +3,7 @@
 All notable changes to Haliphron are recorded here. The version is the content
 of `VERSION`, and it is the tag of the published images.
 
-## Unreleased
+## 0.8.6 — 2026-12-24
 
 ### Added
 
@@ -32,7 +32,7 @@ of `VERSION`, and it is the tag of the published images.
   cost, plugin hooks are left out, and MCP servers of the `sse` transport are
   refused. Google may collect what the CLI is given: see "Use a Gemini key for
   antigravity" in the how-to guides. Needs the control plane, the runtime chart
-  (its CRD lists the agents) and the agent's image.
+  (its CRD lists the agents) and the agent's image; adds migration 0039.
 
 ### Changed
 
@@ -43,7 +43,7 @@ of `VERSION`, and it is the tag of the published images.
   `HALIPHRON_AGENT_IMAGE` becomes `HALIPHRON_AGENT_IMAGE_<AGENT>`, and
   `install.sh --with-control-plane` takes `--agent-image <agent>=<image>`. The old
   forms are refused with a message, and `helm upgrade --reuse-values` carries the
-  old value over: see "Upgrading to the release after 0.8.5".
+  old value over: see "Upgrading to 0.8.6".
 - An agent image refuses a run of another agent before it clones, with exit 30
   `WrongAgentImage`. An agent the installation has no image for is refused with
   `422`.
