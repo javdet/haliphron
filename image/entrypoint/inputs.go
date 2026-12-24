@@ -248,8 +248,8 @@ func (r *Run) imageInputs() []string {
 // deciding for the role — and the log says why the answer may not mention the
 // screenshot. codex is given its images on the command line and reads the rest
 // through its shell, so there is no single tool to lose. opencode is given its
-// images too, but reads a PDF or a text file with its read tool, and the deny
-// list is translated onto that tool.
+// images too, but reads a PDF or a text file with its read tool, and antigravity
+// reads all of them with its own; the deny list is translated onto those.
 func (r *Run) warnIfInputsUnreadable() {
 	if r.cfg.Agent == runv1.AgentCodex {
 		return

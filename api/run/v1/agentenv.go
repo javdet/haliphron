@@ -54,6 +54,42 @@ func AgentEnvName(name string) error {
 	return nil
 }
 
+// antigravityEnvPrefixes and antigravityEnvNames are reserved in a run of
+// AgentAntigravity, and only there: GEMINI_API_KEY in a claude-code role is a
+// key for a tool the agent calls, and in an antigravity run it is the model
+// key. The rest of GOOGLE_ is left to the role, because gcloud and the Google
+// SDKs read it.
+var (
+	antigravityEnvPrefixes = []string{"GEMINI_", "AGY_", "ANTIGRAVITY_"}
+	antigravityEnvNames    = []string{"GOOGLE_GEMINI_BASE_URL"}
+)
+
+// AgentEnvNameFor is AgentEnvName for a run of one agent: the names every run
+// reserves, and the ones that agent's CLI takes its own configuration from.
+// agent is empty when it is not known yet, as in a role that leaves it to the
+// request.
+func AgentEnvNameFor(agent AgentType, name string) error {
+	if err := AgentEnvName(name); err != nil {
+		return err
+	}
+	if agent != AgentAntigravity {
+		return nil
+	}
+	upper := strings.ToUpper(name)
+	for _, reserved := range antigravityEnvNames {
+		if upper == reserved {
+			return fmt.Errorf("%q is set by the entrypoint for an antigravity run and cannot be replaced by a role", name)
+		}
+	}
+	for _, prefix := range antigravityEnvPrefixes {
+		if strings.HasPrefix(upper, prefix) {
+			return fmt.Errorf("%q is reserved in an antigravity run: names starting %s are set by the "+
+				"entrypoint and cannot be replaced by a role", name, prefix)
+		}
+	}
+	return nil
+}
+
 // claudeSettingPrefix starts the names Claude Code reads its own settings from.
 const claudeSettingPrefix = "CLAUDE_CODE_"
 

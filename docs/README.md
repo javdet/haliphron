@@ -1,6 +1,6 @@
 # Haliphron documentation
 
-Haliphron runs headless coding agents — claude-code, codex, opencode — as one-shot
+Haliphron runs headless coding agents — claude-code, codex, opencode, antigravity — as one-shot
 Kubernetes Jobs, or as containers on a single Docker host, on request from REST, MCP,
 Slack, Mattermost, Telegram, an Alertmanager alert, a schedule or a UI. It is delivered
 on-prem and single-tenant, as two Helm charts and a Docker host bundle.

@@ -96,8 +96,8 @@ A domain is widened — or narrowed — by dropping its `CHECK` and adding it ba
 0023 and 0033 (which removes `commit`, `push` and `pr`, after removing them from
 every checkpoint),
 `created_via` in 0007, 0019 and 0029, and `agent_type`, which gains `opencode`
-in 0022. The down migration of 0022 removes `opencode` from `clusters.runtimes`
-before narrowing back, and leaves an opencode run's `agent` alone.
+in 0022 and `antigravity` in 0039. Their down migrations remove the agent from
+`clusters.runtimes` before narrowing back, and leave a run's `agent` alone.
 
 ---
 

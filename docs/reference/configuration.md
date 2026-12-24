@@ -127,7 +127,7 @@ Filled in at admission when the request does not state them.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `HALIPHRON_AGENT_IMAGE` | — | the agent image, by digest; required |
+| `HALIPHRON_AGENT_IMAGE_CLAUDE_CODE`, `…_CODEX`, `…_OPENCODE`, `…_ANTIGRAVITY` | — | the image of each agent, by digest. The default agent's is required; a run of an agent without one is refused with `422`. The former `HALIPHRON_AGENT_IMAGE` stops the start |
 | `HALIPHRON_AGENT_IMAGE_PULL_POLICY` | `IfNotPresent` | |
 | `HALIPHRON_DEFAULT_AGENT` | `claude-code` | |
 | `HALIPHRON_DEFAULT_MODEL` | `anthropic/claude-opus-5` | |

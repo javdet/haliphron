@@ -641,12 +641,17 @@ func (s claudeMCPServer) openCode(name string, rewrite func(string) string, move
 // ---------------------------------------------------------------------------
 // Configuration file
 
-// updateOpenCodeConfig reads the global opencode.json, lets update change it,
-// and writes it back. Read-modify-write rather than a rendered file, because
-// three writers share it — `opencode plugin add`, the plugins phase's imports
-// and the MCP phase — and each must keep what the others put there.
+// updateOpenCodeConfig changes the global opencode.json. Read-modify-write
+// rather than a rendered file, because three writers share it — `opencode
+// plugin add`, the plugins phase's imports and the MCP phase — and each must
+// keep what the others put there.
 func (r *Run) updateOpenCodeConfig(update func(doc map[string]any)) error {
-	path := r.openCodeConfigPath()
+	return updateJSONFile(r.openCodeConfigPath(), update)
+}
+
+// updateJSONFile reads a CLI's configuration file, lets update change it, and
+// writes it back. A file that is not there is an empty one.
+func updateJSONFile(path string, update func(doc map[string]any)) error {
 	doc := map[string]any{}
 	body, err := os.ReadFile(path)
 	switch {
@@ -659,7 +664,10 @@ func (r *Run) updateOpenCodeConfig(update func(doc map[string]any)) error {
 		}
 	}
 	update(doc)
+	return writeJSONFile(path, doc)
+}
 
+func writeJSONFile(path string, doc map[string]any) error {
 	out, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
 		return failWrap(runv1.ExitConfig, "LayoutUnwritable", err, "encoding %s", path)

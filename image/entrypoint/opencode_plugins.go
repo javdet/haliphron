@@ -41,11 +41,15 @@ import (
 // PluginImporter is a runtime whose plugins phase is an import rather than a
 // sequence of CLI commands. Asserted for, as PluginInstaller is.
 type PluginImporter interface {
-	// InstallNative installs one of the runtime's own packages.
-	InstallNative(r *Run, spec string) Command
 	// ImportPlugin copies one plugin, already on disk, into the runtime's own
 	// places, and records what it added.
-	ImportPlugin(r *Run, p pluginSource) error
+	ImportPlugin(ctx context.Context, r *Run, p pluginSource) error
+}
+
+// NativeInstaller is a runtime with packages of its own beside marketplaces:
+// opencode, and the role's opencode list.
+type NativeInstaller interface {
+	InstallNative(r *Run, spec string) Command
 }
 
 // openCodeImports is what the import added that the launch has to name.
@@ -117,15 +121,17 @@ func (p pluginSource) id() string { return p.plugin + "@" + p.marketplace }
 // not install, a catalogue that cannot be read or a plugin that cannot be
 // copied costs the run that plugin, and the agent is told.
 func (r *Run) importPlugins(ctx context.Context, importer PluginImporter, spec *runv1.PluginSpec) error {
-	for _, native := range spec.OpenCode {
-		cmd := importer.InstallNative(r, native)
+	// phasePlugins has emptied the list for a runtime that cannot install it.
+	native, _ := importer.(NativeInstaller)
+	for _, pkg := range spec.OpenCode {
+		cmd := native.InstallNative(r, pkg)
 		if out, err := r.runPluginCommand(ctx, cmd); err != nil {
-			r.errorf("plugins: installing the package %s failed, continuing without it: %s", native, firstLines(out, 6))
+			r.errorf("plugins: installing the package %s failed, continuing without it: %s", pkg, firstLines(out, 6))
 			r.missingPlugins = append(r.missingPlugins,
-				missingPlugin{what: "the plugin " + native, reason: "it did not install"})
+				missingPlugin{what: "the plugin " + pkg, reason: "it did not install"})
 			continue
 		}
-		r.logf("plugins: installed the package %s", native)
+		r.logf("plugins: installed the package %s", pkg)
 	}
 
 	catalogues := map[string]catalogue{}
@@ -178,7 +184,7 @@ func (r *Run) importPlugins(ctx context.Context, importer PluginImporter, spec *
 			missing(pluginProblemReason(err))
 			continue
 		}
-		if err := importer.ImportPlugin(r, pluginSource{
+		if err := importer.ImportPlugin(ctx, r, pluginSource{
 			plugin: plugin, marketplace: marketplace, dir: dir, entry: entry,
 		}); err != nil {
 			r.errorf("plugins: importing %s failed, continuing without it: %v", id, err)
@@ -350,28 +356,17 @@ type pluginComponents struct {
 	Hooks      json.RawMessage `json:"hooks"`
 }
 
-func (openCode) ImportPlugin(r *Run, p pluginSource) error {
-	dest := filepath.Join(r.openCodePluginRoot(), p.marketplace, p.plugin)
-	if err := os.RemoveAll(dest); err != nil {
-		return err
-	}
-	// Copied rather than referenced in place: the checkout is under
-	// DirRunPrivate, which the agent is not pointed at, and the copy is
-	// where ${CLAUDE_PLUGIN_ROOT} is made to point.
-	if err := copyPluginTree(p.dir, dest); err != nil {
-		return err
-	}
-	root := filepath.ToSlash(dest)
-	rewrite := pluginRewriter(root)
-
+// pluginParts is what a plugin on disk declares: its own manifest, with what
+// the catalogue declares inline in place of it.
+func pluginParts(dir string, entry catalogueEntry) (pluginComponents, error) {
 	var parts pluginComponents
 	for _, rel := range pluginManifests {
-		body, err := os.ReadFile(filepath.Join(dest, rel))
+		body, err := os.ReadFile(filepath.Join(dir, rel))
 		if err != nil {
 			continue
 		}
 		if err := json.Unmarshal(body, &parts); err != nil {
-			return fmt.Errorf("parsing %s: %w", rel, err)
+			return parts, fmt.Errorf("parsing %s: %w", rel, err)
 		}
 		break
 	}
@@ -381,11 +376,40 @@ func (openCode) ImportPlugin(r *Run, p pluginSource) error {
 		}
 		return own
 	}
-	parts.Commands = overlay(parts.Commands, p.entry.Commands)
-	parts.Agents = overlay(parts.Agents, p.entry.Agents)
-	parts.Skills = overlay(parts.Skills, p.entry.Skills)
-	parts.MCPServers = overlay(parts.MCPServers, p.entry.MCPServers)
-	parts.Hooks = overlay(parts.Hooks, p.entry.Hooks)
+	parts.Commands = overlay(parts.Commands, entry.Commands)
+	parts.Agents = overlay(parts.Agents, entry.Agents)
+	parts.Skills = overlay(parts.Skills, entry.Skills)
+	parts.MCPServers = overlay(parts.MCPServers, entry.MCPServers)
+	parts.Hooks = overlay(parts.Hooks, entry.Hooks)
+	return parts, nil
+}
+
+// pluginHasHooks is whether a plugin brings hooks, declared or in the default
+// file.
+func pluginHasHooks(dir string, parts pluginComponents) bool {
+	if len(parts.Hooks) > 0 {
+		return true
+	}
+	_, err := os.Stat(filepath.Join(dir, "hooks", "hooks.json"))
+	return err == nil
+}
+
+func (openCode) ImportPlugin(_ context.Context, r *Run, p pluginSource) error {
+	dest := filepath.Join(r.openCodePluginRoot(), p.marketplace, p.plugin)
+	if err := os.RemoveAll(dest); err != nil {
+		return err
+	}
+	// Copied rather than referenced in place: the checkout is under
+	// DirRunPrivate, which the agent is not pointed at, and the copy is
+	// where ${CLAUDE_PLUGIN_ROOT} is made to point.
+	if err := copyPluginTree(p.dir, dest, dest); err != nil {
+		return err
+	}
+	rewrite := pluginRewriter(filepath.ToSlash(dest))
+	parts, err := pluginParts(dest, p.entry)
+	if err != nil {
+		return err
+	}
 
 	configDir := r.openCodeConfigDir()
 	var agents []string
@@ -409,16 +433,20 @@ func (openCode) ImportPlugin(r *Run, p pluginSource) error {
 			skills = append(skills, dir)
 		}
 	}
-	servers, env, err := pluginMCPServers(dest, parts.MCPServers, p.plugin, rewrite)
+	declared, err := pluginMCPServers(dest, parts.MCPServers, p.plugin)
 	if err != nil {
 		return err
 	}
-
-	hooks := len(parts.Hooks) > 0
-	if _, err := os.Stat(filepath.Join(dest, "hooks", "hooks.json")); err == nil {
-		hooks = true
+	servers := map[string]any{}
+	var env []string
+	for name, server := range declared {
+		rendered, headerEnv := server.openCode(name, rewrite, false)
+		servers[name] = rendered
+		env = append(env, headerEnv...)
 	}
-	if hooks {
+	slices.Sort(env)
+
+	if pluginHasHooks(dest, parts) {
 		r.logf("plugins: %s has hooks; opencode does not run claude-code hooks, so they are left out", p.id())
 	}
 
@@ -599,9 +627,9 @@ func componentName(declared, rel string) string {
 }
 
 // pluginMCPServers reads a plugin's MCP servers — .mcp.json at its root, and
-// whatever its manifest declares, as a path or inline — and renders them.
-func pluginMCPServers(root string, declared json.RawMessage, plugin string,
-	rewrite func(string) string) (map[string]any, []string, error) {
+// whatever its manifest declares, as a path or inline — each under the name
+// claude-code gives it, plugin_<plugin>_<server>.
+func pluginMCPServers(root string, declared json.RawMessage, plugin string) (map[string]claudeMCPServer, error) {
 	var docs [][]byte
 	if body, err := os.ReadFile(filepath.Join(root, ".mcp.json")); err == nil {
 		docs = append(docs, body)
@@ -610,12 +638,12 @@ func pluginMCPServers(root string, declared json.RawMessage, plugin string,
 	if err := json.Unmarshal(declared, &path); err == nil && path != "" {
 		file, err := within(root, strings.TrimPrefix(path, "./"))
 		if err != nil {
-			return nil, nil, fmt.Errorf("mcpServers: %w", err)
+			return nil, fmt.Errorf("mcpServers: %w", err)
 		}
 		if file != filepath.Join(root, ".mcp.json") {
 			body, err := os.ReadFile(file)
 			if err != nil {
-				return nil, nil, fmt.Errorf("mcpServers: %w", err)
+				return nil, fmt.Errorf("mcpServers: %w", err)
 			}
 			docs = append(docs, body)
 		}
@@ -623,42 +651,40 @@ func pluginMCPServers(root string, declared json.RawMessage, plugin string,
 		docs = append(docs, declared)
 	}
 
-	servers := map[string]any{}
-	var env []string
+	servers := map[string]claudeMCPServer{}
 	for _, body := range docs {
 		var wrapped struct {
 			Servers map[string]claudeMCPServer `json:"mcpServers"`
 		}
 		if err := json.Unmarshal(body, &wrapped); err != nil {
-			return nil, nil, fmt.Errorf("parsing the MCP servers: %w", err)
+			return nil, fmt.Errorf("parsing the MCP servers: %w", err)
 		}
 		found := wrapped.Servers
 		if found == nil {
 			// The flat shape: the servers are the document.
 			if err := json.Unmarshal(body, &found); err != nil {
-				return nil, nil, fmt.Errorf("parsing the MCP servers: %w", err)
+				return nil, fmt.Errorf("parsing the MCP servers: %w", err)
 			}
 		}
 		for name, server := range found {
 			if server.Command == "" && server.URL == "" {
 				continue
 			}
-			full := "plugin_" + plugin + "_" + name
-			rendered, headerEnv := server.openCode(full, rewrite, false)
-			servers[full] = rendered
-			env = append(env, headerEnv...)
+			servers["plugin_"+plugin+"_"+name] = server
 		}
 	}
-	slices.Sort(env)
-	return servers, env, nil
+	return servers, nil
 }
 
 // copyPluginTree copies a plugin's files, rewriting claude-code's
 // ${CLAUDE_PLUGIN_ROOT} in its markdown — a skill names its own scripts that
 // way. Links are not followed and not copied: one pointing at the mounted
 // secrets would otherwise become a readable file in $HOME. .git is skipped.
-func copyPluginTree(src, dest string) error {
-	root := filepath.ToSlash(dest)
+//
+// root is where the plugin will be when it is used, which is dest unless the
+// CLI's own installer moves it on.
+func copyPluginTree(src, dest, root string) error {
+	root = filepath.ToSlash(root)
 	files, total := 0, int64(0)
 	return filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {

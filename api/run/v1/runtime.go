@@ -124,6 +124,11 @@ const (
 	// EnvImageVersion is the image's own tag or digest, baked in at build time
 	// rather than set by the controller, and echoed back in the report.
 	EnvImageVersion = "HALIPHRON_IMAGE_VERSION"
+
+	// EnvImageAgent is the one agent an image carries, baked in at build time.
+	// A run of another agent on it is refused before the clone. An image that
+	// does not say carries whatever its builder put there and is not checked.
+	EnvImageAgent = "HALIPHRON_IMAGE_AGENT"
 )
 
 // Filesystem layout inside the pod.
@@ -395,6 +400,6 @@ var ContractEnv = []string{
 	EnvCloneDepth, EnvSubmodules, EnvLFS, EnvExtraRepos, EnvEnvironments,
 	EnvPrompt, EnvPromptSHA256, EnvCompletedPhases,
 	EnvLogChunkSeconds, EnvOTLPEndpoint, EnvTraceparent,
-	EnvArtifactMode, EnvStoragePrefix, EnvImageVersion,
+	EnvArtifactMode, EnvStoragePrefix, EnvImageVersion, EnvImageAgent,
 	EnvSessionIdleSeconds, EnvSessionMaxSeconds, EnvSessionMaxTurns,
 }

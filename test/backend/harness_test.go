@@ -163,10 +163,19 @@ func testTimings() clusterv1.Timings {
 	}
 }
 
+// testImages is an image per agent, each recognisable.
+func testImages() map[runv1.AgentType]string {
+	images := map[runv1.AgentType]string{}
+	for i, agent := range runv1.AgentTypes {
+		images[agent] = "ghcr.io/automagicops/agent-" + string(agent) + "@sha256:" + strings.Repeat(string(rune('a'+i)), 64)
+	}
+	return images
+}
+
 // testDefaults are the installation defaults every harness admits with.
 func testDefaults() run.Defaults {
 	return run.Defaults{
-		Image:           "ghcr.io/automagicops/agent-runtime@sha256:" + strings.Repeat("a", 64),
+		Images:          testImages(),
 		ImagePullPolicy: "IfNotPresent",
 		Model:           "anthropic/claude-opus-5",
 		Agent:           runv1.AgentClaudeCode,

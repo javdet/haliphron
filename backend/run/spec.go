@@ -151,7 +151,10 @@ type InputFile struct {
 // configuration rather than in the request because a caller that has to name
 // an image digest to start a run is a caller that pins an old image forever.
 type Defaults struct {
-	Image           string
+	// Images is the agent image per runtime: each CLI has an image of its own.
+	// A runtime missing here has no runs on this installation, unless the role
+	// names an image itself.
+	Images          map[runv1.AgentType]string
 	ImagePullPolicy string
 	Model           string
 	Agent           runv1.AgentType
@@ -372,11 +375,18 @@ func Render(id runv1.ULID, req SubmitRequest, role *Role, def Defaults) (runv1.R
 		return runv1.RenderedRunSpec{}, err
 	}
 
+	agent := pickAgent(req, role, def)
+	image := pickImage(agent, role, def)
+	if image == "" {
+		return runv1.RenderedRunSpec{}, invalid("agent",
+			"this installation has no image for %s; an operator sets one with agent.images", agent)
+	}
+
 	spec := runv1.RenderedRunSpec{
-		Agent:           pickAgent(req, role, def),
+		Agent:           agent,
 		Model:           pickModel(req, role, def),
 		Role:            req.Role,
-		Image:           pickImage(role, def),
+		Image:           image,
 		ImagePullPolicy: def.ImagePullPolicy,
 		// PromptSHA256 is filled in by the caller, which is where the prompt
 		// itself is: this function renders the shape of the run, and the digest
@@ -508,11 +518,11 @@ func pickModel(req SubmitRequest, role *Role, def Defaults) string {
 	}
 }
 
-func pickImage(role *Role, def Defaults) string {
+func pickImage(agent runv1.AgentType, role *Role, def Defaults) string {
 	if role != nil && role.Image != "" {
 		return role.Image
 	}
-	return def.Image
+	return def.Images[agent]
 }
 
 func renderRepo(req SubmitRequest) runv1.RepoSpec {

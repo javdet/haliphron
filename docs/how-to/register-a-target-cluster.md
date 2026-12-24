@@ -112,9 +112,10 @@ being matched. What keeps work off a cluster is the agent types it runs, below,
 and the [environments](#offer-environments) it offers.
 
 `cluster.runtimes` is which agent types this cluster will run: by default
-`claude-code`, `codex` and `opencode`. Removing one makes the control plane
-place those runs elsewhere. A values file that sets the list replaces the
-default, so one written before opencode existed has to add it.
+`claude-code`, `codex`, `opencode` and `antigravity`. Removing one makes the
+control plane place those runs elsewhere. A values file that sets the list
+replaces the default, so one written before opencode or antigravity existed has
+to add it.
 
 ## Offer environments
 

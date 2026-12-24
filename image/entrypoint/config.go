@@ -257,6 +257,13 @@ func LoadConfig(environ []string) (*Config, error) {
 			"%s=%q: this image implements %s", runv1.EnvAgent, agent, strings.Join(known, ", "))
 	}
 	c.Agent = runv1.AgentType(agent)
+	if carries := env(runv1.EnvImageAgent); carries != "" && carries != agent {
+		// Each agent has an image of its own. Said here, because the
+		// alternative is a clone, and then a CLI that is not on the PATH.
+		return nil, fail(runv1.ExitConfig, "WrongAgentImage",
+			"the run is for %s and this image carries %s; set the role's image, or the installation's "+
+				"image for %s, to one built for it", agent, carries, agent)
+	}
 
 	n, err := strconv.Atoi(attempt)
 	if err != nil || n < 1 {
@@ -621,7 +628,7 @@ func LoadSecrets(dir string, c *Config) (*Secrets, error) {
 		// as well rather than dropped: a name one side accepts and the other
 		// discards is a variable the role believes it set.
 		for name, value := range s.AgentEnv {
-			if err := runv1.AgentEnvName(name); err != nil {
+			if err := runv1.AgentEnvNameFor(c.Agent, name); err != nil {
 				return nil, fail(runv1.ExitConfig, "MalformedSecret", "%s: %s", runv1.SecretKeyAgentEnv, err)
 			}
 			// The value too, not the name alone: a secretEnv that replaces a

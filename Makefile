@@ -13,8 +13,15 @@ IMAGE_TAG     ?= $(shell tr -d '[:space:]' < VERSION)
 # unless it is told otherwise. Pushing the wrong architecture is discovered as
 # a CrashLoopBackOff with `exec format error`, so the platform is explicit.
 PLATFORM      ?= linux/amd64
-AGENT_IMAGE   ?= $(REGISTRY)/haliphron-agent:$(IMAGE_TAG)
+# One image per agent, each a target of image/Dockerfile. AGENTS=codex builds or
+# pushes that one alone.
+AGENTS        ?= claude-code codex opencode antigravity
+agent_image    = $(REGISTRY)/haliphron-agent-$(1):$(IMAGE_TAG)
+AGENT_IMAGES   = $(foreach a,$(AGENTS),$(call agent_image,$(a)))
 AGENT_VERSION ?= $(IMAGE_TAG)
+# The image the Docker host's end-to-end check hardens and runs curl in. Any of
+# them will do.
+AGENT_IMAGE   ?= $(call agent_image,claude-code)
 CONTROLLER_VERSION ?= 0.1.0
 DOCKERHOST_VERSION ?= 0.1.0
 BACKEND_VERSION    ?= 0.1.0
@@ -84,9 +91,11 @@ fake-test: pull-go
 image-test: pull-go
 	$(DOCKER_RUN) sh -c 'cd /w/image && go test -count=1 -race ./... && cd /w/test/image && go test -count=1 -race ./...'
 
-## image-build: the agent image itself
-image-build:
-	docker build -f image/Dockerfile -t $(AGENT_IMAGE) --build-arg VERSION=$(AGENT_VERSION) .
+## image-build: the agent images, one per agent in $(AGENTS)
+image-build: $(addprefix image-build-,$(AGENTS))
+image-build-%:
+	docker build -f image/Dockerfile --target $* -t $(call agent_image,$*) \
+	  --build-arg VERSION=$(AGENT_VERSION) .
 
 ## controller-test: the controller's own tests, and the contract tests against FakeBackend
 controller-test: pull-go
@@ -202,17 +211,18 @@ frontend-push:
 	docker buildx build --platform $(PLATFORM) -f frontend/Dockerfile \
 	  -t $(FRONTEND_IMAGE) --build-arg VERSION=$(FRONTEND_VERSION) --push frontend
 
-image-push:
-	docker buildx build --platform $(PLATFORM) -f image/Dockerfile \
-	  -t $(AGENT_IMAGE) --build-arg VERSION=$(AGENT_VERSION) --push .
+image-push: $(addprefix image-push-,$(AGENTS))
+image-push-%:
+	docker buildx build --platform $(PLATFORM) -f image/Dockerfile --target $* \
+	  -t $(call agent_image,$*) --build-arg VERSION=$(AGENT_VERSION) --push .
 
-## images-push: all five, to $(REGISTRY)
+## images-push: all of them, to $(REGISTRY)
 images-push: backend-push controller-push dockerhost-push image-push frontend-push
 
-## digests: what to pin. The agent image is passed to the chart by digest,
-##          because the image is what every run executes.
+## digests: what to pin. The agent images are passed to the chart by digest,
+##          because they are what every run executes.
 digests:
-	@for i in $(BACKEND_IMAGE) $(CONTROLLER_IMAGE) $(DOCKERHOST_IMAGE) $(AGENT_IMAGE) $(FRONTEND_IMAGE); do \
+	@for i in $(BACKEND_IMAGE) $(CONTROLLER_IMAGE) $(DOCKERHOST_IMAGE) $(AGENT_IMAGES) $(FRONTEND_IMAGE); do \
 	  printf '%s\n' "$$(docker buildx imagetools inspect --format '{{.Name}}@{{.Manifest.Digest}}' $$i 2>/dev/null || echo "$$i not pushed")"; \
 	done
 

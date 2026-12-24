@@ -21,7 +21,7 @@ The contracts worked out (normative; this document is their rationale):
 | Workflow engine | Our own, a durable state machine on PostgreSQL | **No additional CRDs.** The DAG is a product domain object, editable from the UI |
 | Interaction with clusters | **Pull model** | The backend assigns a cluster and the controller fetches the work itself. The backend stores no cluster credentials and initiates no connections inward |
 | Agent image | Written from scratch for the haliphron contract | Section 11 pins the requirements and the pitfalls collected from the production `nib/agent-runner/universal-agent` |
-| Agent runtimes | claude-code, codex, opencode | opencode built ahead of its phase (see section 19) |
+| Agent runtimes | claude-code, codex, opencode, antigravity | opencode built ahead of its phase (see section 19), antigravity added after it |
 | MVP | `run_agent` end to end | A vertical slice through every layer |
 
 ### Closed questions
@@ -43,7 +43,7 @@ The contracts worked out (normative; this document is their rationale):
 ## 1. Goals, boundaries, non-goals
 
 ### Goals
-1. Running headless agents (claude-code, codex, opencode) as one-shot k8s Jobs on request from the API, MCP, Slack or the UI.
+1. Running headless agents (claude-code, codex, opencode, antigravity) as one-shot k8s Jobs on request from the API, MCP, Slack or the UI.
 2. A role as a reusable agent configuration: prompt, tools, MCP servers, model, limits.
 3. Orchestrating chains of agents with branching and reliable joining of parallel branches.
 4. Running on a schedule.
@@ -871,19 +871,19 @@ The intersection is computed by the entrypoint. A caveat that matters in the lig
 
 ### Role → runtime
 
-Three runtimes, three configuration formats. A role is rendered into the required one:
+Four runtimes, four configuration formats. A role is rendered into the required one:
 
-| Role concept | claude-code | codex | opencode |
-|---|---|---|---|
-| `toolPolicy.allow` | `--allowedTools` | `enabled_tools` on the MCP server + the sandbox mode | ordered `allow` rules in `OPENCODE_CONFIG_CONTENT` |
-| `permissionMode` | `--permission-mode` | `-s read-only` / `workspace-write` / bypass | rules: `plan` denies edits and the shell, `acceptEdits` the shell, bypass nothing |
-| `mcpServers` | `--mcp-config` (JSON) | `[mcp_servers.*]` in `config.toml` | `mcp.servers` in `opencode.json` |
-| `systemPromptFragment` | `--append-system-prompt` | a prompt prefix | an `instructions` file |
-| `model` | `ANTHROPIC_MODEL` and `--model` | `OPENAI_MODEL` and `-m` | `--model <provider>/<model>` |
+| Role concept | claude-code | codex | opencode | antigravity |
+|---|---|---|---|---|
+| `toolPolicy.allow` | `--allowedTools` | `enabled_tools` on the MCP server + the sandbox mode | ordered `allow` rules in `OPENCODE_CONFIG_CONTENT` | the same rules, applied by a `PreToolUse` hook |
+| `permissionMode` | `--permission-mode` | `-s read-only` / `workspace-write` / bypass | rules: `plan` denies edits and the shell, `acceptEdits` the shell, bypass nothing | the same rules |
+| `mcpServers` | `--mcp-config` (JSON) | `[mcp_servers.*]` in `config.toml` | `mcp.servers` in `opencode.json` | `mcp_config.json`, through a proxy in the entrypoint |
+| `systemPromptFragment` | `--append-system-prompt` | a prompt prefix | an `instructions` file | a prompt prefix |
+| `model` | `ANTHROPIC_MODEL` and `--model` | `OPENAI_MODEL` and `-m` | `--model <provider>/<model>` | `--model` |
 
 The normative version of this table, with the gateway and the cost columns, is section 8 of the [agent runtime contract](contracts/agent-runtime.md).
 
-An important consequence: **codex has no direct analogue of `--allowedTools` for built-in tools** — file and shell access is determined by the sandbox mode. A "read-only" role is expressed on codex through `-s read-only` and on claude-code through `permission-mode: plan` plus a deny list. opencode has the opposite problem: no permission flags at all, so the whole policy becomes configuration, delivered above anything the repository's own `opencode.json` says. The translation table must be written down explicitly and covered by tests: otherwise the same role on different agents will grant different powers, and that is a security hole rather than cosmetics.
+An important consequence: **codex has no direct analogue of `--allowedTools` for built-in tools** — file and shell access is determined by the sandbox mode. A "read-only" role is expressed on codex through `-s read-only` and on claude-code through `permission-mode: plan` plus a deny list. opencode has the opposite problem: no permission flags at all, so the whole policy becomes configuration, delivered above anything the repository's own `opencode.json` says. antigravity has rules that cannot say "nothing but X", and ends the turn on a call that needs approval, so a hook of the entrypoint's decides every call. The translation table must be written down explicitly and covered by tests: otherwise the same role on different agents will grant different powers, and that is a security hole rather than cosmetics.
 
 ---
 
@@ -891,9 +891,9 @@ An important consequence: **codex has no direct analogue of `--allowedTools` for
 
 The image is written for haliphron from scratch. Below are the requirements and the list of pitfalls collected from the production `nib/agent-runner/universal-agent` (a 1225-line entrypoint): it is cheaper to account for them in the design than to discover them in production.
 
-### One image, three runtimes
+### One entrypoint, four runtimes, an image for each
 
-Not three images. The clone/upload/notification logic is identical; what differs is authentication, preparing the MCP config, the launch command and parsing the output. `HALIPHRON_AGENT` is the runtime switch, and it was the extension point opencode came in through: its column of the translation table, its permission rules and the import of marketplace plugins into a CLI that has none are in section 8 and 7a of the [agent runtime contract](contracts/agent-runtime.md).
+The clone/upload/notification logic is identical, and so is the entrypoint; what differs is authentication, preparing the MCP config, the launch command and parsing the output. Each agent has an image of its own, a target of one Dockerfile over a common base: a run starts one CLI, and an image with every CLI made each node pull the ones it would not start. The control plane chooses the image by the run's agent (`agent.images`), and the entrypoint refuses a run of another agent than its image carries. `HALIPHRON_AGENT` is the runtime switch, and it was the extension point opencode and antigravity came in through: opencode's column of the translation table, its permission rules and the import of marketplace plugins into a CLI that has none are in section 8 and 7a of the [agent runtime contract](contracts/agent-runtime.md).
 
 A role may declare **its own image** (`role.image`), built on top of the base one: a team whose agents work with terraform and kubectl needs those binaries inside. A base image plus overlays, not a universal monster.
 
@@ -1528,7 +1528,7 @@ That setup was not built. What took its place is the Docker host bundle in `depl
 | 17 | Logs in chunks through the artifact port, no `kubectl logs -f` | Proxying a live stream | With a pull model proxying is impossible in principle; chunks work identically for every cluster and outlive the pod |
 | 18 | Auto-retry only for `failureClass=infra` | Automatically bringing back any crashed pod | Repeating an agent after a push/PR doubles the spend and gives conflicting commits |
 | 19 | Idempotency through a checkpoint in Postgres | A checkpoint object in S3; repeating from scratch | Progress is already Postgres's to hold; a second copy meant two writers for one fact and put the object store on the path to *starting* an attempt. It is also now queryable: "how far did this get" is a SELECT |
-| 20 | One image, three runtimes (two when this was decided); overlays for roles | An image per runtime; upstream + entrypoint from a ConfigMap | The clone/upload logic is shared; upstream images are incomplete and drift; a ConfigMap is neither versioned nor tested |
+| 20 | One entrypoint for every runtime, and an image per runtime on a common base; overlays for roles. Until antigravity this was one image with every CLI | One image with every CLI; upstream + entrypoint from a ConfigMap | The clone/upload logic is shared, the CLIs are not: a run starts one, and four in an image are pulled by every node; upstream images are incomplete and drift; a ConfigMap is neither versioned nor tested |
 | 21 | One container, no init container for the clone | An init container for the clone | The clone and the agent's own git work require the same git setup; splitting them duplicates it for no gain |
 | 22 | The role is a platform concept, `settings.json` is its rendering | Storing `settings.json` as is | Different runtimes, different formats; otherwise roles are not portable |
 | 23 | ~~The backend generates the branch name deterministically~~ — superseded by ADR 41 | The agent invents the name itself | Retry idempotency; a name from the agent gives a second PR on the second attempt. Given up when the agent took over git: the agent names its branch, and a retry that reaches the agent again is not automatic (ADR 18) |

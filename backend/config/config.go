@@ -364,7 +364,7 @@ func Load() (Config, error) {
 		},
 
 		Defaults: run.Defaults{
-			Image:                   os.Getenv("HALIPHRON_AGENT_IMAGE"),
+			Images:                  agentImages(),
 			ImagePullPolicy:         env("HALIPHRON_AGENT_IMAGE_PULL_POLICY", "IfNotPresent"),
 			Model:                   env("HALIPHRON_DEFAULT_MODEL", "anthropic/claude-opus-5"),
 			Agent:                   runv1.AgentType(env("HALIPHRON_DEFAULT_AGENT", string(runv1.AgentClaudeCode))),
@@ -655,10 +655,19 @@ func (c Config) validate() error {
 	if c.Database.DSN == "" {
 		return fmt.Errorf("config: HALIPHRON_DSN is required")
 	}
-	if c.Defaults.Image == "" {
+	if os.Getenv("HALIPHRON_AGENT_IMAGE") != "" {
+		// Refused rather than ignored: whoever set it pinned what every run
+		// executes, and the runs would now execute something else.
+		return fmt.Errorf("config: HALIPHRON_AGENT_IMAGE is gone, because each agent has an image of its own; "+
+			"set %s and the like instead", AgentImageEnv(runv1.AgentClaudeCode))
+	}
+	if c.Defaults.Images[c.Defaults.Agent] == "" {
 		// There is no sensible default: the image is pinned by digest, and a
-		// tag chosen here would silently decide what every run executes.
-		return fmt.Errorf("config: HALIPHRON_AGENT_IMAGE is required")
+		// tag chosen here would silently decide what every run executes. Only
+		// the default agent's is required: an installation that runs one agent
+		// need not name four images, and admission refuses a run of another.
+		return fmt.Errorf("config: %s is required: %s is the default agent",
+			AgentImageEnv(c.Defaults.Agent), c.Defaults.Agent)
 	}
 	switch c.Artifacts.Mode {
 	case runv1.ArtifactModeRelay:
@@ -812,6 +821,23 @@ func (s SlackConfig) validate() error {
 // labelValuePattern is the CRD's own bound on a node selector value, repeated
 // here so that the refusal happens at startup rather than at materialisation.
 var labelValuePattern = regexp.MustCompile(`^(|[A-Za-z0-9]([-A-Za-z0-9_.]{0,61}[A-Za-z0-9])?)$`)
+
+// AgentImageEnv is the variable that names one agent's image:
+// HALIPHRON_AGENT_IMAGE_CLAUDE_CODE for claude-code.
+func AgentImageEnv(agent runv1.AgentType) string {
+	return "HALIPHRON_AGENT_IMAGE_" + strings.ToUpper(strings.ReplaceAll(string(agent), "-", "_"))
+}
+
+// agentImages reads the image of every agent that has one.
+func agentImages() map[runv1.AgentType]string {
+	images := map[runv1.AgentType]string{}
+	for _, agent := range runv1.AgentTypes {
+		if image := os.Getenv(AgentImageEnv(agent)); image != "" {
+			images[agent] = image
+		}
+	}
+	return images
+}
 
 func env(name, fallback string) string {
 	if v := os.Getenv(name); v != "" {

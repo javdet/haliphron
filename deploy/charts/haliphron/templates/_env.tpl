@@ -107,8 +107,12 @@ encryption key is not even that: it is a file, because a variable is visible in
 {{- end }}
 {{- end }}
 
-- name: HALIPHRON_AGENT_IMAGE
-  value: {{ tpl .Values.agent.image . | quote }}
+{{- range $agent, $image := .Values.agent.images }}
+{{- with $image }}
+- name: HALIPHRON_AGENT_IMAGE_{{ $agent | replace "-" "_" | upper }}
+  value: {{ tpl . $ | quote }}
+{{- end }}
+{{- end }}
 - name: HALIPHRON_AGENT_IMAGE_PULL_POLICY
   value: {{ .Values.agent.imagePullPolicy | quote }}
 {{/*

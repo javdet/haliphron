@@ -192,13 +192,13 @@ func (s *Service) agentEnv(ctx context.Context, runID runv1.ULID, spec runv1.Ren
 
 	vars := map[string]string{}
 	for _, v := range spec.Runtime.Env {
-		if runv1.AgentEnvName(v.Name) == nil {
+		if runv1.AgentEnvNameFor(spec.Agent, v.Name) == nil {
 			vars[v.Name] = v.Value
 		}
 	}
 	if role != nil {
 		for _, v := range role.SecretEnv {
-			if err := runv1.AgentEnvName(v.Name); err != nil {
+			if err := runv1.AgentEnvNameFor(spec.Agent, v.Name); err != nil {
 				s.log.Warn("a role's secretEnv names a reserved variable; it is left out",
 					"run", runID, "role", role.Name, "variable", v.Name)
 				continue

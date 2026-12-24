@@ -55,7 +55,7 @@ func phasePlugins(ctx context.Context, r *Run) error {
 	if err != nil {
 		return err
 	}
-	if !imports && len(found.spec.OpenCode) > 0 {
+	if _, native := rt.(NativeInstaller); !native && len(found.spec.OpenCode) > 0 {
 		// Packages for opencode's own plugin system. Nothing else can load
 		// them, so a role shared between runtimes keeps them without making
 		// every other run fail on them.
@@ -241,11 +241,12 @@ func (r *Run) resolvePlugins() (pluginSources, error) {
 	// by whoever started the run, not by whoever wrote the role.
 	//
 	// The files in question are `.claude/settings*.json`, which is claude-code's
-	// own format and says nothing about what codex or opencode should load. A
-	// codex or opencode run therefore takes its plugins from the role and
-	// nowhere else, rather than inheriting a list written for another runtime.
-	// (An opencode run that trusts the repository still loads the repository's
-	// own .opencode/ plugins — opencode does that itself; see openCode.Env.)
+	// own format and says nothing about what another runtime should load. A run
+	// of any other agent therefore takes its plugins from the role and nowhere
+	// else, rather than inheriting a list written for claude-code. (An opencode
+	// or antigravity run that trusts the repository still loads what the
+	// repository keeps for that CLI, .opencode/ or .agents/: the CLI does that
+	// itself; see openCode.Env and agyLaunchDir.)
 	repoReadable := role.TrustsRepository() && r.cfg.HasRepo() &&
 		r.cfg.Agent == runv1.AgentClaudeCode
 	repoSource := func(path string) (pluginSources, bool, error) {

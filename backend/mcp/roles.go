@@ -31,7 +31,7 @@ import (
 // so get_role is withheld from it too.
 
 const roleSpecHint = `The spec is the role spec object, camelCase, every field optional: ` +
-	`description, agent ("claude-code", "codex" or "opencode"), model, image, permissionMode ("default", ` +
+	`description, agent ("claude-code", "codex", "opencode" or "antigravity"), model, image, permissionMode ("default", ` +
 	`"acceptEdits", "bypassPermissions", "plan"), maxTurns, systemPrompt (appended to the agent's own), ` +
 	`env [{name, value}], secretEnv [{name, secret}] (secret names a managed secret), ` +
 	`modelCredential (the name of a model key for the role's agent, instead of the agent's default; ` +

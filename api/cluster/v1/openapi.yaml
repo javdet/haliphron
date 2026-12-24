@@ -968,7 +968,7 @@ components:
     AgentType:
       type: string
       maxLength: 32
-      enum: [claude-code, codex, opencode]
+      enum: [claude-code, codex, opencode, antigravity]
       description: The runtime inside the agent image. All three are implemented by the one image.
 
     InputRef:

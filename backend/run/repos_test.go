@@ -24,6 +24,9 @@ func reposRequest(t *testing.T, repos ...RepoRequest) SubmitRequest {
 	return req
 }
 
+// testImages is an installation that has an image for the default agent.
+var testImages = map[runv1.AgentType]string{runv1.AgentClaudeCode: "img"}
+
 func depth(n int32) *int32 { return &n }
 
 func refusedOn(t *testing.T, err error, field, contains string) {
@@ -46,7 +49,7 @@ func TestTheFirstRepositoryIsTheWorkingRepositoryAndTheRestAreExtra(t *testing.T
 		RepoRequest{URL: "https://github.com/acme/lib.git"},
 		RepoRequest{URL: "https://gitlab.example.com/ops/infra", BaseBranch: "release", Name: "infra", Depth: depth(0)},
 	)
-	spec, err := Render(reposRunID, req, nil, Defaults{Image: "img", Model: "m"})
+	spec, err := Render(reposRunID, req, nil, Defaults{Images: testImages, Model: "m"})
 	if err != nil {
 		t.Fatalf("Render: %v", err)
 	}
@@ -68,11 +71,11 @@ func TestASingleRepositoryInTheListIsTheSameRunAsRepo(t *testing.T) {
 	listed := reposRequest(t, RepoRequest{URL: "https://github.com/acme/app", BaseBranch: "main"})
 	single := SubmitRequest{Prompt: listed.Prompt, RepoURL: "https://github.com/acme/app", BaseBranch: "main"}
 
-	a, err := Render(reposRunID, listed, nil, Defaults{})
+	a, err := Render(reposRunID, listed, nil, Defaults{Images: testImages})
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := Render(reposRunID, single, nil, Defaults{})
+	b, err := Render(reposRunID, single, nil, Defaults{Images: testImages})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +94,7 @@ func TestARequestWithMoreRepositoriesThanTheLimitIsRefusedNamingTheLimit(t *test
 	for i := 0; i < 3; i++ {
 		repos = append(repos, RepoRequest{URL: fmt.Sprintf("https://github.com/acme/lib%d", i)})
 	}
-	_, err := Render(reposRunID, reposRequest(t, repos...), nil, Defaults{MaxRepos: 3})
+	_, err := Render(reposRunID, reposRequest(t, repos...), nil, Defaults{Images: testImages, MaxRepos: 3})
 	refusedOn(t, err, "repos", "4 repositories exceeds the limit of 3")
 }
 
@@ -100,11 +103,11 @@ func TestWithoutASavedLimitTenRepositoriesAreAllowed(t *testing.T) {
 	for i := 0; i < 9; i++ {
 		repos = append(repos, RepoRequest{URL: fmt.Sprintf("https://github.com/acme/lib%d", i)})
 	}
-	if _, err := Render(reposRunID, reposRequest(t, repos...), nil, Defaults{}); err != nil {
+	if _, err := Render(reposRunID, reposRequest(t, repos...), nil, Defaults{Images: testImages}); err != nil {
 		t.Fatalf("ten repositories under the default limit: %v", err)
 	}
 	repos = append(repos, RepoRequest{URL: "https://github.com/acme/one-too-many"})
-	_, err := Render(reposRunID, reposRequest(t, repos...), nil, Defaults{})
+	_, err := Render(reposRunID, reposRequest(t, repos...), nil, Defaults{Images: testImages})
 	refusedOn(t, err, "repos", fmt.Sprintf("limit of %d", DefaultMaxRepos))
 }
 
@@ -127,14 +130,14 @@ func TestARepositoryURLCarryingCredentialsIsRefused(t *testing.T) {
 		RepoRequest{URL: "https://github.com/acme/app"},
 		RepoRequest{URL: "https://x-access-token:ghp_secret@github.com/acme/lib"},
 	)
-	_, err := Render(reposRunID, req, nil, Defaults{})
+	_, err := Render(reposRunID, req, nil, Defaults{Images: testImages})
 	refusedOn(t, err, "repos[1].url", "credentials")
 	if strings.Contains(err.Error(), "ghp_secret") {
 		t.Errorf("the refusal repeats the credential: %v", err)
 	}
 
 	single := SubmitRequest{Prompt: "x", RepoURL: "https://user:pass@github.com/acme/app"}
-	_, err = Render(reposRunID, single, nil, Defaults{})
+	_, err = Render(reposRunID, single, nil, Defaults{Images: testImages})
 	refusedOn(t, err, "repo", "credentials")
 }
 
@@ -143,7 +146,7 @@ func TestAnExtraRepositoryNeedsAnHTTPURL(t *testing.T) {
 		RepoRequest{URL: "https://github.com/acme/app"},
 		RepoRequest{URL: "git@github.com:acme/lib.git"},
 	)
-	_, err := Render(reposRunID, req, nil, Defaults{})
+	_, err := Render(reposRunID, req, nil, Defaults{Images: testImages})
 	refusedOn(t, err, "repos[1].url", "")
 }
 
@@ -152,7 +155,7 @@ func TestDuplicateExtraRepositoriesAreRefused(t *testing.T) {
 		RepoRequest{URL: "https://github.com/acme/app"},
 		RepoRequest{URL: "https://GitHub.com/acme/app.git/"},
 	)
-	_, err := Render(reposRunID, req, nil, Defaults{})
+	_, err := Render(reposRunID, req, nil, Defaults{Images: testImages})
 	refusedOn(t, err, "repos[1].url", "repos[0]")
 
 	req = reposRequest(t,
@@ -160,7 +163,7 @@ func TestDuplicateExtraRepositoriesAreRefused(t *testing.T) {
 		RepoRequest{URL: "https://github.com/acme/lib", Name: "shared"},
 		RepoRequest{URL: "https://github.com/acme/other", Name: "shared"},
 	)
-	_, err = Render(reposRunID, req, nil, Defaults{})
+	_, err = Render(reposRunID, req, nil, Defaults{Images: testImages})
 	refusedOn(t, err, "repos[2].name", "repos[1]")
 }
 
@@ -170,7 +173,7 @@ func TestAnExtraRepositoryNameMustBeADirectoryName(t *testing.T) {
 			RepoRequest{URL: "https://github.com/acme/app"},
 			RepoRequest{URL: "https://github.com/acme/lib", Name: name},
 		)
-		_, err := Render(reposRunID, req, nil, Defaults{})
+		_, err := Render(reposRunID, req, nil, Defaults{Images: testImages})
 		refusedOn(t, err, "repos[1].name", "")
 	}
 }
@@ -184,7 +187,7 @@ func TestExtraRepositoryNamesDefaultToTheURLBasenameAndAreMadeUnique(t *testing.
 		// An explicit name takes precedence over a default that would collide.
 		RepoRequest{URL: "https://github.com/acme/tools", Name: "lib-2"},
 	)
-	spec, err := Render(reposRunID, req, nil, Defaults{})
+	spec, err := Render(reposRunID, req, nil, Defaults{Images: testImages})
 	if err != nil {
 		t.Fatalf("Render: %v", err)
 	}
@@ -208,12 +211,12 @@ func TestExtraReposOfRendersTheSameRepositoriesAgain(t *testing.T) {
 		RepoRequest{URL: "https://github.com/acme/lib"},
 		RepoRequest{URL: "https://github.com/acme/infra", BaseBranch: "release", Depth: depth(0)},
 	)
-	first, err := Render(reposRunID, req, nil, Defaults{})
+	first, err := Render(reposRunID, req, nil, Defaults{Images: testImages})
 	if err != nil {
 		t.Fatal(err)
 	}
 	again := SubmitRequest{Prompt: "continue", RepoURL: first.Repo.URL, ExtraRepos: ExtraReposOf(first.ExtraRepos)}
-	second, err := Render("01JREPOS000000000000000002", again, nil, Defaults{})
+	second, err := Render("01JREPOS000000000000000002", again, nil, Defaults{Images: testImages})
 	if err != nil {
 		t.Fatal(err)
 	}

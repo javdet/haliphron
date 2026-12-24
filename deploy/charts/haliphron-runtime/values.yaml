@@ -53,6 +53,7 @@ cluster:
     - claude-code
     - codex
     - opencode
+    - antigravity
 
 # -----------------------------------------------------------------------------
 # The control plane

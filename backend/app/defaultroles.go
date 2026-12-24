@@ -78,7 +78,7 @@ func validateDefaultRole(name string, spec []byte) error {
 	if err := validateRoleSettings(name, parsed); err != nil {
 		return err
 	}
-	if err := validateSecretEnv(parsed.SecretEnv); err != nil {
+	if err := validateSecretEnv(parsed.Agent, parsed.SecretEnv); err != nil {
 		return err
 	}
 	_, err := parseRole(store.Role{Name: name, Spec: spec})

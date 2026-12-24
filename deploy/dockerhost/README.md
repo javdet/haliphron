@@ -21,8 +21,8 @@ This file is how to install and run it.
 - The resolvers agents should use. They are configured explicitly, because
   Docker's embedded DNS falls back to public servers when the host's resolver is
   a local stub.
-- An agent image that the host can pull, normally pinned by digest. It is also
-  what the network check probes from.
+- The image of each agent it will run, which the host can pull, normally pinned by
+  digest. The first one given is also what the network check probes from.
 
 Docker Desktop on macOS or Windows is **not** a supported host: it has neither
 the host's iptables nor a usable host network. For development there,
@@ -41,8 +41,8 @@ sudo ./install.sh \
   --bootstrap-token-file /root/hlb.token \
   --name build-box-1 \
   --dns 10.0.0.53 --dns 10.0.0.54 \
-  --agent-image javdet/haliphron-agent:0.8.5@sha256:… \
-  --controller-image javdet/haliphron-dockerhost:0.8.5 \
+  --agent-image javdet/haliphron-agent-claude-code:<version>@sha256:… \
+  --controller-image javdet/haliphron-dockerhost:0.8.6 \
   --capacity 4
 ```
 
@@ -51,7 +51,7 @@ and the control plane needs a read timeout above that.
 
 Optional: `--labels region=eu,tier=build`, reported at registration (placement
 does not use them yet); `--runtimes claude-code,codex` to accept only those agent types (empty,
-the default, accepts every one, opencode included); `--subnet` for another
+the default, accepts every one); `--subnet` for another
 `/24`. Without `--controller-image` the controller is
 `javdet/haliphron-dockerhost:latest`; pin the release instead.
 
@@ -75,9 +75,14 @@ whole range. `--deny` adds destinations to drop even on 80/443.
 ```sh
 sudo ./install.sh --with-control-plane \
   --name all-in-one --dns 10.0.0.53 \
-  --agent-image javdet/haliphron-agent:0.8.5@sha256:… \
+  --agent-image claude-code=javdet/haliphron-agent-claude-code:<version>@sha256:… \
+  --agent-image codex=javdet/haliphron-agent-codex:<version>@sha256:… \
   --public-addr 203.0.113.10
 ```
+
+Here `--agent-image` is `<agent>=<image>`, once for each agent the installation
+should run. The default agent is claude-code when it is among them, otherwise the
+first one given.
 
 This starts PostgreSQL, the backend and the UI from
 `compose.control-plane.yaml`, mints the cluster bootstrap token from the backend

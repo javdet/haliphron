@@ -41,9 +41,9 @@ export const TERMINAL_STATUSES: ReadonlySet<string> = new Set<RunStatus>([
 
 export type FailureClass = 'none' | 'infra' | 'agent' | 'git' | 'config' | 'budget'
 
-export type AgentType = 'claude-code' | 'codex' | 'opencode'
+export type AgentType = 'claude-code' | 'codex' | 'opencode' | 'antigravity'
 
-export const AGENT_TYPES: AgentType[] = ['claude-code', 'codex', 'opencode']
+export const AGENT_TYPES: AgentType[] = ['claude-code', 'codex', 'opencode', 'antigravity']
 
 export interface Run {
   run_id: string

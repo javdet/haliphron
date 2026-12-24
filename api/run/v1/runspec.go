@@ -2,25 +2,26 @@ package v1
 
 import "fmt"
 
-// AgentType selects the runtime inside the agent image. One image serves all
-// three; the variable switches authentication, MCP config rendering, the
-// command line and the output parser.
+// AgentType selects the agent CLI. Each has an image of its own, and the
+// variable switches authentication, MCP config rendering, the command line and
+// the output parser in the entrypoint all of them share.
 //
-// +kubebuilder:validation:Enum=claude-code;codex;opencode
+// +kubebuilder:validation:Enum=claude-code;codex;opencode;antigravity
 // +kubebuilder:validation:MaxLength=32
 type AgentType string
 
 const (
-	AgentClaudeCode AgentType = "claude-code"
-	AgentCodex      AgentType = "codex"
-	AgentOpenCode   AgentType = "opencode"
+	AgentClaudeCode  AgentType = "claude-code"
+	AgentCodex       AgentType = "codex"
+	AgentOpenCode    AgentType = "opencode"
+	AgentAntigravity AgentType = "antigravity"
 )
 
 // AgentTypes is every runtime this contract defines, in the order the UI and
 // the error messages list them. One list, so that the backend's admission, the
 // lease's "no restriction" and the image's own check cannot disagree about
 // which runtimes exist.
-var AgentTypes = []AgentType{AgentClaudeCode, AgentCodex, AgentOpenCode}
+var AgentTypes = []AgentType{AgentClaudeCode, AgentCodex, AgentOpenCode, AgentAntigravity}
 
 // Known reports whether a is one of AgentTypes.
 func (a AgentType) Known() bool {

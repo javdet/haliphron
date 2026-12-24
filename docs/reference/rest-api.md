@@ -156,7 +156,7 @@ Request fields:
 | Field | Type | Required | Default | Notes |
 |---|---|---|---|---|
 | `prompt` | string | yes | — | not blank; maximum 512 KiB unless `HALIPHRON_MAX_PROMPT_BYTES` sets another, `413 too_large` over it |
-| `agent` | string | no | the role's, then installation default | `claude-code`, `codex` or `opencode` |
+| `agent` | string | no | the role's, then installation default | `claude-code`, `codex`, `opencode` or `antigravity` |
 | `model` | string | no | the role's, then installation default | |
 | `role` | string | no | none | a configured role name; an unknown one is `422`, `field: "role"` |
 | `repo` | string | no | none | clone URL, at most 2048 characters, without credentials; omitted means a run with no repository |
@@ -1427,7 +1427,7 @@ value is stored as the managed secret `model-credential-<name>`.
 
 | Field | Type | Meaning |
 |---|---|---|
-| `agents` | array | required: one or more of `claude-code`, `codex`, `opencode` |
+| `agents` | array | required: one or more of `claude-code`, `codex`, `opencode`, `antigravity` |
 | `description` | string | optional, up to 1024 bytes |
 | `type` | string | `api_key` or `oauth_token`; required with `value` or `ref` |
 | `value` | string | the key itself |
@@ -1519,8 +1519,8 @@ refused with `422`: an `oauth_token` starts with `sk-ant-oat`, and an
 clears the stored endpoint, and so does a `PUT /api/v1/secrets/{name}` of the
 same secret. It must be an `http` or `https` URL with no credentials, query or
 fragment, and it is the gateway's root — a value ending in `/v1` is refused
-with `422`, because claude-code appends `/v1/messages` itself and codex and
-opencode are given the root plus `/v1`. A trailing slash is dropped. An `oauth_token` with a
+with `422`, because claude-code appends `/v1/messages` itself, antigravity
+`/v1beta/models/…`, and codex and opencode are given the root plus `/v1`. A trailing slash is dropped. An `oauth_token` with a
 `base_url` is refused with `422`: a subscription token authenticates to
 Anthropic only.
 

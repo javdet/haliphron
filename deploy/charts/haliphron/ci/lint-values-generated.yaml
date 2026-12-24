@@ -8,7 +8,8 @@
 # fresh random one. That is the point of the file — it is the first-install
 # path.
 agent:
-  image: ghcr.io/automagicops/haliphron-agent@sha256:0000000000000000000000000000000000000000000000000000000000000000
+  images:
+    claude-code: ghcr.io/automagicops/haliphron-agent-claude-code@sha256:0000000000000000000000000000000000000000000000000000000000000000
 database:
   dsn: postgres://haliphron:lint@postgres:5432/haliphron?sslmode=disable
 mattermost:

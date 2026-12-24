@@ -575,7 +575,7 @@ components:
 
     AgentType:
       type: string
-      enum: [claude-code, codex, opencode]
+      enum: [claude-code, codex, opencode, antigravity]
       maxLength: 32
 
     FailureClass:

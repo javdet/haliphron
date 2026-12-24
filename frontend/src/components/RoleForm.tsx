@@ -312,12 +312,19 @@ function environmentNameError(entry: string): string | undefined {
   return undefined
 }
 
-export function agentEnvNameError(name: string): string | undefined {
+/** Mirrors api/run/v1.AgentEnvNameFor: reserved in a role that runs antigravity only. */
+const ANTIGRAVITY_ENV_PREFIXES = ['GEMINI_', 'AGY_', 'ANTIGRAVITY_']
+const ANTIGRAVITY_ENV_NAMES = ['GOOGLE_GEMINI_BASE_URL']
+
+export function agentEnvNameError(name: string, agent = ''): string | undefined {
   const n = name.trim()
   if (!n) return undefined
   if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(n)) return `${n} is not a variable name`
   const upper = n.toUpperCase()
-  if (RESERVED_ENV_NAMES.includes(upper) || RESERVED_ENV_PREFIXES.some((p) => upper.startsWith(p))) {
+  const names = agent === 'antigravity' ? [...RESERVED_ENV_NAMES, ...ANTIGRAVITY_ENV_NAMES] : RESERVED_ENV_NAMES
+  const prefixes =
+    agent === 'antigravity' ? [...RESERVED_ENV_PREFIXES, ...ANTIGRAVITY_ENV_PREFIXES] : RESERVED_ENV_PREFIXES
+  if (names.includes(upper) || prefixes.some((p) => upper.startsWith(p))) {
     return `${n} is set by the entrypoint and cannot be replaced`
   }
   return undefined
@@ -341,7 +348,7 @@ function containerOnlyEnv(env: { name: string }[], agent: string): string[] {
   return env
     .map((row) => row.name.trim())
     .filter((name) => {
-      if (!agentEnvNameError(name)) return false
+      if (!agentEnvNameError(name, agent)) return false
       // A role with no agent may run on claude-code, so it gets no warning.
       return !(isClaudeSetting(name) && (agent === '' || agent === 'claude-code'))
     })
@@ -364,7 +371,7 @@ export function RoleForm({
   const keyChoices = (modelKeys?.credentials ?? []).filter((c) => c.agents.includes(form.agent as AgentType))
   const agentDefault = form.agent ? modelKeys?.defaults[form.agent as AgentType] : undefined
   const secretEnvErrors = form.secretEnv
-    .map((row) => agentEnvNameError(row.name))
+    .map((row) => agentEnvNameError(row.name, form.agent))
     .filter((e): e is string => !!e)
 
   const containerOnly = containerOnlyEnv(form.env, form.agent)
@@ -526,7 +533,8 @@ export function RoleForm({
           Off unless you turn it on. When on, a repository's own <span className="mono">.claude/settings.&lt;role&gt;.json</span>{' '}
           overrides the list above, and an opencode run loads the repository's{' '}
           <span className="mono">opencode.json</span> and <span className="mono">.opencode/</span>{' '}
-          (off, it also skips the repository's <span className="mono">AGENTS.md</span>). Whoever starts
+          (off, it also skips the repository's <span className="mono">AGENTS.md</span>), and an
+          antigravity run loads its <span className="mono">.agents/</span>. Whoever starts
           a run names the repository, so this lets them decide which code runs beside the agent, with
           the role's secrets.
         </span>

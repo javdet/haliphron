@@ -6,10 +6,12 @@
 #   install.sh --backend-url https://haliphron.example.com:8082 \
 #              --bootstrap-token-file /root/hlb.token \
 #              --name build-box-1 --dns 10.0.0.53 \
-#              --agent-image javdet/haliphron-agent:0.8.5@sha256:...
+#              --agent-image javdet/haliphron-agent-claude-code:<version>@sha256:...
 #
 #   install.sh --with-control-plane --dns 10.0.0.53 --name all-in-one \
-#              --agent-image ... --public-addr 203.0.113.10
+#              --agent-image claude-code=javdet/haliphron-agent-claude-code:<version> \
+#              --agent-image codex=javdet/haliphron-agent-codex:<version> \
+#              --public-addr 203.0.113.10
 #
 # What it does, in order (docker-host.md §9):
 #   1. checks: Linux, root, Docker Engine 25+, iptables, /run on tmpfs
@@ -41,6 +43,8 @@ SUBNET=172.31.250.0/24
 NETWORK=haliphron-agents
 BRIDGE=br-haliphron
 AGENT_IMAGE=""
+AGENT_IMAGES=""
+DEFAULT_AGENT=""
 CONTROLLER_IMAGE=javdet/haliphron-dockerhost:latest
 PUBLIC_CHECK_URL=https://api.anthropic.com/
 RUNTIMES=""
@@ -49,7 +53,26 @@ PUBLIC_ADDR=0.0.0.0
 MCP_PORT=8081
 INSECURE=false
 
-usage() { sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+
+# agent_image takes AGENT=IMAGE, or an image alone. The first image is also the
+# one the network check probes from, which needs nothing but curl; an image
+# alone is enough for that, and a control plane has to know whose it is.
+agent_image() {
+  case "$1" in
+    claude-code=*|codex=*|opencode=*|antigravity=*)
+      agent=${1%%=*}
+      image=${1#*=}
+      [ -n "$image" ] || { echo "install.sh: --agent-image $1 names no image" >&2; exit 2; }
+      AGENT_IMAGES="${AGENT_IMAGES}HALIPHRON_AGENT_IMAGE_$(echo "$agent" | tr 'a-z-' 'A-Z_')=$image
+"
+      if [ -z "$DEFAULT_AGENT" ] || [ "$agent" = claude-code ]; then DEFAULT_AGENT=$agent; fi
+      ;;
+    *=*) echo "install.sh: --agent-image $1: the agents are claude-code, codex, opencode and antigravity" >&2; exit 2 ;;
+    *) image=$1 ;;
+  esac
+  [ -n "$AGENT_IMAGE" ] || AGENT_IMAGE=$image
+}
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -62,7 +85,7 @@ while [ $# -gt 0 ]; do
     --allow) ALLOW="$ALLOW $2"; shift 2 ;;
     --deny) DENY="$DENY $2"; shift 2 ;;
     --subnet) SUBNET=$2; shift 2 ;;
-    --agent-image) AGENT_IMAGE=$2; shift 2 ;;
+    --agent-image) agent_image "$2"; shift 2 ;;
     --controller-image) CONTROLLER_IMAGE=$2; shift 2 ;;
     --public-check-url) PUBLIC_CHECK_URL=$2; shift 2 ;;
     --runtimes) RUNTIMES=$2; shift 2 ;;
@@ -100,6 +123,8 @@ GATEWAY="${base%.*}.$(( ${base##*.} + 1 ))"
 if [ "$WITH_CP" = false ]; then
   [ -n "$BACKEND_URL" ] || die "--backend-url is required (or --with-control-plane)"
   [ -n "$TOKEN_FILE" ] || die "--bootstrap-token-file is required (or --with-control-plane)"
+elif [ -z "$AGENT_IMAGES" ]; then
+  die "--with-control-plane needs to know which agent an image is for: --agent-image claude-code=$AGENT_IMAGE"
 fi
 
 # 2. Directories -------------------------------------------------------------
@@ -161,7 +186,7 @@ if [ "$WITH_CP" = true ]; then
   cat > "$ETC/control-plane.env" <<EOT
 HALIPHRON_DSN=postgres://haliphron:$(cat "$ETC/db-password")@postgres:5432/haliphron?sslmode=disable
 POSTGRES_PASSWORD=$(cat "$ETC/db-password")
-HALIPHRON_AGENT_IMAGE=$AGENT_IMAGE
+${AGENT_IMAGES}HALIPHRON_DEFAULT_AGENT=$DEFAULT_AGENT
 HALIPHRON_MCP_ENDPOINT=http://$GATEWAY:$MCP_PORT/mcp
 PUBLIC_ADDR=$PUBLIC_ADDR
 AGENT_GATEWAY=$GATEWAY
