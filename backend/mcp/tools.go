@@ -147,8 +147,7 @@ func toolDefinitions(c Caller, tasks bool) []tool {
 		// its own notes, and nothing about the platform's configuration.
 		// list_clusters exists for an operator without a UI, not for a pod.
 		tools = append(tools, lockToolDefinitions(c)...)
-		tools = append(tools, noteToolDefinitions(c)...)
-		return append(tools, progressToolDefinitions(c)...)
+		return append(tools, noteToolDefinitions(c)...)
 	}
 	if c.Token.Allows(store.ScopeRunsRead) {
 		// An operator may look at the locks; holding one takes a run.

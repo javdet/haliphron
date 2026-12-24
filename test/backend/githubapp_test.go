@@ -296,6 +296,14 @@ func TestARefreshHandsBackTheSameTokenUntilItNearsItsEnd(t *testing.T) {
 	if problem != nil || first.Token == leased || first.Token == "" {
 		t.Fatalf("a refresh near the end = %q (%+v), want a new token", first.Token, problem)
 	}
+	// The agent holds both by now, and neither may reach a progress line.
+	marks, err := h.Store.RunSecretMarks(context.Background(), admitted.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := marks.Mask("pushed with " + leased + ", then " + first.Token); got != "pushed with ***, then ***" {
+		t.Errorf("masked to %q", got)
+	}
 	mints, _ := gh.snapshot()
 	last := mints[len(mints)-1]
 	if strings.Join(last.Repositories, ",") != "app" || last.Permissions["contents"] != "write" ||

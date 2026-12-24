@@ -77,6 +77,7 @@ func parseRole(r store.Role) (*run.Role, error) {
 		SecretEnv:       spec.SecretEnv,
 		ModelCredential: spec.ModelCredential,
 		Session:         roleSession(spec.Session),
+		ReportProgress:  spec.ReportProgress,
 	}, nil
 }
 

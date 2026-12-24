@@ -764,8 +764,15 @@ told about.
 (0037), and only if the agent reports it. `run_progress` holds the latest line a
 run reported with `report_progress`, one row per run, overwritten; `seq` counts
 its reports. It is written only under the identity of the per-run token, only
-while the run is not terminal, and cascades with the run. A reader of the run
-gets it from every read of the run.
+while the run is not terminal and its role has `reportProgress` on, and cascades
+with the run. A reader of the run gets it from every read of the run.
+
+The line does not pass through the pod's redactor, so it is masked before it is
+stored. `run_secret_marks` holds, for every secret value handed to the run — at
+a lease and at a git token's refresh, each before the value leaves the backend —
+its length and an HMAC of it, keyed from the KEK and bound to the run. No value
+is stored. A line whose run has no marks, or marks made under another KEK, is
+refused rather than stored unmasked.
 
 For a run with a `chat_triggers` row the reply loop shows the line in the
 thread, in one post: the first report creates it (`progress_post_id`) and the

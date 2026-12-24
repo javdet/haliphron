@@ -113,7 +113,7 @@ func (s *Service) materials(ctx context.Context, lease leaseRef, runID runv1.ULI
 		return nil, nil, err
 	}
 
-	mcp, err := s.mcpConfig(ctx, runID, spec)
+	mcp, runToken, err := s.mcpConfig(ctx, runID, spec)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -121,12 +121,28 @@ func (s *Service) materials(ctx context.Context, lease leaseRef, runID runv1.ULI
 		secrets[runv1.SecretKeyMCPConfig] = mcp
 	}
 
-	agentEnv, err := s.agentEnv(ctx, runID, spec, role)
+	agentEnv, secretValues, err := s.agentEnv(ctx, runID, spec, role)
 	if err != nil {
 		return nil, nil, err
 	}
 	if agentEnv != "" {
 		secrets[runv1.SecretKeyAgentEnv] = agentEnv
+	}
+
+	given := append(secretValues, runToken, secrets[runv1.SecretKeyLLMAPIKey], secrets[runv1.SecretKeyGitToken])
+	if encoded := secrets[runv1.SecretKeyGitTokens]; encoded != "" {
+		var hosts runv1.GitHostTokens
+		if err := json.Unmarshal([]byte(encoded), &hosts); err != nil {
+			return nil, nil, fmt.Errorf("read back the git tokens of %s: %w", runID, err)
+		}
+		for _, entry := range hosts {
+			given = append(given, entry.Token)
+		}
+	}
+	// Before the lease goes out, so there is no moment when the agent holds a
+	// secret the backend would not recognise in what it reports.
+	if err := s.store.MarkRunSecrets(ctx, runID, given...); err != nil {
+		return nil, nil, err
 	}
 
 	return secrets, roleConfig, nil
@@ -169,8 +185,10 @@ func gitTokenTarget(spec runv1.RenderedRunSpec, role *run.Role) string {
 // this key existed must not stop running because of it. A secret that is gone
 // is left out too, loudly: the run still has work it can do, and refusing the
 // lease would make one deleted secret a queue of runs that cannot start.
+//
+// secretValues are the values that came from secrets, the literal ones left out.
 func (s *Service) agentEnv(ctx context.Context, runID runv1.ULID, spec runv1.RenderedRunSpec,
-	role *run.Role) (string, error) {
+	role *run.Role) (encodedEnv string, secretValues []string, err error) {
 
 	vars := map[string]string{}
 	for _, v := range spec.Runtime.Env {
@@ -189,23 +207,24 @@ func (s *Service) agentEnv(ctx context.Context, runID runv1.ULID, spec runv1.Ren
 			switch {
 			case err == nil:
 				vars[v.Name] = string(value)
+				secretValues = append(secretValues, string(value))
 			case errors.Is(err, store.ErrNotFound), errors.Is(err, store.ErrSecretNotManaged):
 				s.log.Warn("a role's secretEnv names a secret this backend cannot read; "+
 					"the variable is left out", "run", runID, "role", role.Name,
 					"variable", v.Name, "secret", v.Secret, "error", err)
 			default:
-				return "", fmt.Errorf("resolve secret %s for %s: %w", v.Secret, runID, err)
+				return "", nil, fmt.Errorf("resolve secret %s for %s: %w", v.Secret, runID, err)
 			}
 		}
 	}
 	if len(vars) == 0 {
-		return "", nil
+		return "", nil, nil
 	}
 	encoded, err := json.Marshal(vars)
 	if err != nil {
-		return "", fmt.Errorf("render agent environment for %s: %w", runID, err)
+		return "", nil, fmt.Errorf("render agent environment for %s: %w", runID, err)
 	}
-	return string(encoded), nil
+	return string(encoded), secretValues, nil
 }
 
 // renderRoleConfig is the role's files plus the documents the control plane
@@ -272,8 +291,10 @@ func (s *Service) renderRoleConfig(runID runv1.ULID, role *run.Role) (map[string
 // per-run rather than global: when an agent calls run_agent, the platform has
 // to know which run is calling, so the child can be bound to its parent,
 // checked against the depth limit and charged to the right budget. A global
-// token makes all three impossible at once.
-func (s *Service) mcpConfig(ctx context.Context, runID runv1.ULID, spec runv1.RenderedRunSpec) (string, error) {
+// token makes all three impossible at once. It is returned beside the document
+// as well, for the caller to mark.
+func (s *Service) mcpConfig(ctx context.Context, runID runv1.ULID, spec runv1.RenderedRunSpec) (
+	config, runToken string, err error) {
 	servers := map[string]any{}
 
 	if s.limits.MCPEndpoint != "" {
@@ -286,8 +307,9 @@ func (s *Service) mcpConfig(ctx context.Context, runID runv1.ULID, spec runv1.Re
 			CreatedBy: "system",
 		}, ttl)
 		if err != nil {
-			return "", fmt.Errorf("mint per-run MCP token for %s: %w", runID, err)
+			return "", "", fmt.Errorf("mint per-run MCP token for %s: %w", runID, err)
 		}
+		runToken = token.Secret
 		servers[runv1.PlatformMCPServer] = map[string]any{
 			"type":    "http",
 			"url":     s.limits.MCPEndpoint,
@@ -313,13 +335,13 @@ func (s *Service) mcpConfig(ctx context.Context, runID runv1.ULID, spec runv1.Re
 	}
 
 	if len(servers) == 0 {
-		return "", nil
+		return "", "", nil
 	}
 	encoded, err := json.Marshal(map[string]any{"mcpServers": servers})
 	if err != nil {
-		return "", fmt.Errorf("render MCP configuration for %s: %w", runID, err)
+		return "", "", fmt.Errorf("render MCP configuration for %s: %w", runID, err)
 	}
-	return string(encoded), nil
+	return string(encoded), runToken, nil
 }
 
 // bundleTTL sizes the presigned capabilities against the run's own timeout.

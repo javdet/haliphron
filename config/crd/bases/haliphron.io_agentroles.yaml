@@ -274,6 +274,11 @@ spec:
                     type: boolean
                 type: object
                 x-kubernetes-preserve-unknown-fields: true
+              reportProgress:
+                description: |-
+                  ReportProgress offers the role's runs the report_progress tool, with
+                  which the agent says what it is doing while it works. Off when absent.
+                type: boolean
               resources:
                 description: |-
                   Resources are container limits, and optionally lower requests. A resource

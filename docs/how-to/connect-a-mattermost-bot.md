@@ -322,10 +322,9 @@ copy either, and cannot get them wrong.
 ## What gets posted
 
 The :eyes: reaction is the acknowledgement. While a run works the bot posts
-nothing of its own. An agent that calls
-[`report_progress`](../reference/mcp-tools.md#report_progress) gets one status
-post in the thread, edited as it reports. If runs of a role take long, tell the
-role to call it. When a run ends:
+nothing of its own. If runs of a role take long, let it [report
+progress](define-a-role.md#let-the-agent-report-progress): the thread gets one
+status post, edited as the agent reports. When a run ends:
 
 - **It succeeded and wrote an answer**: the answer is posted in the thread,
   exactly as the agent wrote it, with mentions defused.
