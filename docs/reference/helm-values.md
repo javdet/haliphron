@@ -147,13 +147,21 @@ not reinstated on the next start.
 
 | Value | Default |
 |---|---|
-| `agent.image` | `javdet/haliphron-agent:{{ .Chart.AppVersion }}`, rendered with `tpl`; empty is a render failure |
+| `agent.images.claude-code` | `javdet/haliphron-agent-claude-code:{{ .Chart.AppVersion }}`, rendered with `tpl` |
+| `agent.images.codex` | `javdet/haliphron-agent-codex:{{ .Chart.AppVersion }}`, likewise |
+| `agent.images.opencode` | `javdet/haliphron-agent-opencode:{{ .Chart.AppVersion }}`, likewise |
+| `agent.images.antigravity` | `javdet/haliphron-agent-antigravity:{{ .Chart.AppVersion }}`, likewise |
 | `agent.imagePullPolicy` | `IfNotPresent` |
 | `agent.nodeSelector` | `{}` |
 | `agent.tolerations` | `[]` |
 | `agent.defaultModel` | `anthropic/claude-opus-5` |
 | `agent.defaultAgentType` | `claude-code` |
 | `agent.timeoutSeconds` | `3600` |
+
+An agent whose image is empty is one this installation does not run: a request
+for it is refused with `422`, unless its role names an `image`. An empty image
+for `agent.defaultAgentType` is a render failure, and so are a key that is not
+an agent and the former `agent.image`.
 | `agent.ttlSeconds` | `86400` |
 | `agent.maxInfraRetries` | `3` — 0 to 10; the pause before each retry doubles from 30 s |
 | `agent.maxRunDepth` | `4` — the backend's own default, without the chart, is 8 |
@@ -494,7 +502,7 @@ is met.
 | `cluster.name` | `""` | required |
 | `cluster.labels` | `{}` | reported at registration; this release's placement does not match them against a role's [`clusterSelector`](role-spec.md#clusterselector) |
 | `cluster.capacitySlots` | `8` | concurrent runs; maximum 256 |
-| `cluster.runtimes` | `[claude-code, codex, opencode]` | the agent types this cluster accepts; empty is a render failure |
+| `cluster.runtimes` | `[claude-code, codex, opencode, antigravity]` | the agent types this cluster accepts; empty is a render failure |
 | `identity.secretName` | `haliphron-cluster-identity` | holds the Ed25519 pair |
 
 ### Backend connection

@@ -33,9 +33,9 @@ type modelCredentialsBody struct {
 
 type inUseBody struct {
 	errorBody
-	Roles      []string    `json:"roles"`
-	DefaultFor []string    `json:"default_for"`
-	Runs       int         `json:"runs"`
+	Roles      []string `json:"roles"`
+	DefaultFor []string `json:"default_for"`
+	Runs       int      `json:"runs"`
 }
 
 // putKey stores a key through the API, failing the test on anything but 200.
@@ -282,7 +282,7 @@ func TestAnAgentInUseIsNotTakenOffAKey(t *testing.T) {
 
 	// Without a value the key and its gateway are kept.
 	if status := h.call(t, admin, http.MethodPut, "/api/v1/model-credentials/shared",
-		map[string]any{"agents": []string{"claude-code", "codex", "opencode"}, "description": "OpenRouter"},
+		map[string]any{"agents": []string{"claude-code", "codex", "opencode", "antigravity"}, "description": "OpenRouter"},
 		nil); status != http.StatusOK {
 		t.Fatalf("add an agent: status %d", status)
 	}

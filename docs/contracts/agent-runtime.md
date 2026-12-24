@@ -96,7 +96,7 @@ are inherited by every child process, including the agent itself.
 | `HALIPHRON_CLUSTER_ID` | no | controller | For logs and for investigating incidents across several clusters |
 | `HALIPHRON_CALLBACK_URL` | yes | controller | Where to send the report. Cluster-local; the backend cannot know it |
 | `HALIPHRON_GRACE_SECONDS` | yes | controller | The pod's `terminationGracePeriodSeconds`. Provided so the entrypoint can plan its shutdown rather than guess how long it has between SIGTERM and SIGKILL |
-| `HALIPHRON_AGENT` | yes | `spec.agent` | `claude-code`, `codex` or `opencode`; the runtime switch |
+| `HALIPHRON_AGENT` | yes | `spec.agent` | `claude-code`, `codex`, `opencode` or `antigravity`; the runtime switch |
 | `HALIPHRON_MODEL` | yes | `spec.model` | A provider-qualified identifier |
 | `HALIPHRON_ROLE` | no | `spec.role` | The role name; determines which files the chain in section 7 looks for |
 | `HALIPHRON_TIMEOUT_SECONDS` | yes | `spec.runtime.timeoutSeconds` | The budget for the **`run` phase**, not for the whole pod |
@@ -121,6 +121,7 @@ are inherited by every child process, including the agent itself.
 | `HALIPHRON_TRACEPARENT` | no | `spec.observability.traceparent` | The parent context: workflow → step → attempt |
 | `HALIPHRON_STORAGE_PREFIX` | no | controller | Informational, for log readability. There is deliberately no companion bucket variable: the pod addresses no bucket by name in either mode |
 | `HALIPHRON_IMAGE_VERSION` | no | image | Baked in at build time, returned in the report |
+| `HALIPHRON_IMAGE_AGENT` | no | image | Baked in at build time: the one agent whose CLI the image carries (section 8). A run of another agent is exit 30, `WrongAgentImage`, before anything else. Absent in an image that does not say, which is then not checked |
 | `HALIPHRON_SESSION_IDLE_SECONDS` | no | `spec.session.idleTimeoutSeconds` | Present only for a run with a session, and its presence is what makes the run one (§14a): the pod waits this long after a turn for a message before it ends the session |
 | `HALIPHRON_SESSION_MAX_SECONDS` | no | `spec.session.maxLifetimeSeconds` | Counted from the start of the first turn; no turn starts after it. Set with the one above, or the pair is exit 30, `MalformedConfiguration` |
 | `HALIPHRON_SESSION_MAX_TURNS` | no | `spec.session.maxTurns` | Turns of the session, the first included. Set with the one above |
@@ -132,12 +133,12 @@ Documentation that can drift from the code is not documentation, it is a
 hypothesis.
 
 Runtime-specific variables (`ANTHROPIC_*`, `OPENAI_*`, `CLAUDE_CONFIG_DIR`,
-`CODEX_HOME`, `OPENCODE_*`) are set **by the entrypoint, not the controller** —
+`CODEX_HOME`, `OPENCODE_*`, `GEMINI_API_KEY`) are set **by the entrypoint, not the controller** —
 from the secrets and from `HALIPHRON_MODEL`. Their names belong to the agent's
 CLI, and the controller has no business knowing that for codex the key is
 called `OPENAI_API_KEY`: when opencode arrived as the third runtime, with its
 configuration in a variable of its own, what changed was the image and not the
-controller.
+controller, and the same held for antigravity, the fourth.
 
 ### 2.2 Secret material as files, not variables
 
@@ -227,6 +228,9 @@ Two rules keep the exception from reaching anything else:
   the model key to a host of its choosing. The pod refuses rather than drops,
   because a name one side accepts and the other discards is a variable the role
   believes it set. A file that is not an object of strings is exit 30 as well.
+  A run of `antigravity` also reserves `GEMINI_*`, `AGY_*`, `ANTIGRAVITY_*` and
+  `GOOGLE_GEMINI_BASE_URL` (`AgentEnvNameFor`). Only that run: in a role of
+  another agent `GEMINI_API_KEY` is a key for a tool the agent calls.
 - **Every value that is not the role's literal `env` is redacted.** The file does
   not say which values are credentials, and the container does: the controller
   sets the literal `env` on it, and never a `secretEnv`. A variable the
@@ -441,7 +445,8 @@ guessing what it showed. claude-code opens images and PDFs with its `Read`
 tool, and the block says so when the role denies it; codex is given each image
 with `--image` at start, and reads PDFs and text as files; opencode is given
 each image with `--file`, and reads PDFs and text with its `read` tool, which
-the role's `Read` denial reaches.
+the role's `Read` denial reaches; antigravity reads all of them with its own
+file tool, which the denial reaches too.
 
 ---
 
@@ -761,7 +766,7 @@ the others.
 ```
 
 `opencode` is opencode's own package list — see [opencode](#opencode-no-marketplaces)
-below. It is read by opencode runs only; a claude-code or codex run logs that it
+below. It is read by opencode runs only; a run of any other agent logs that it
 ignored it. Each entry is an npm package (`name`, `@scope/name`, either with
 `@version`) or a git package (`github:owner/repo#ref`, `git+https://host/path#ref`),
 at most `MaxOpenCodePlugins` (32), checked by `OpenCodePlugin` in
@@ -818,11 +823,12 @@ operator did not.
 4. nothing: the agent starts with whatever the image already has
 
 Steps 1 and 3 are **claude-code only**. Those files are that CLI's own format
-and say nothing about what codex or opencode should load; a codex or opencode
-run takes its plugins from the role and nowhere else, rather than issuing
-commands for a list written for another runtime. (An opencode run that trusts
-the repository still loads the repository's own `opencode.json` and
-`.opencode/` — opencode does that itself; see below.)
+and say nothing about what another CLI should load; a codex, opencode or
+antigravity run takes its plugins from the role and nowhere else, rather than
+issuing commands for a list written for another runtime. (An opencode run that
+trusts the repository still loads the repository's own `opencode.json` and
+`.opencode/`, and an antigravity run its `.agents/` — the CLI does that itself;
+see below.)
 
 A settings file that enables plugins without declaring the marketplaces they
 come from — an ordinary thing to find, since the catalogues were added once by
@@ -874,12 +880,12 @@ router is the case — could never run without a repository to clone. A run with
 neither a repository nor a marketplace gets no git token, and a token that
 arrives anyway is not used.
 
-| haliphron concept | claude-code | codex | opencode |
-|---|---|---|---|
-| register a catalogue | `claude plugin marketplace add <dir> --scope user` | `codex plugin marketplace add <dir> --json` | the entrypoint reads its manifest |
-| install a plugin | `claude plugin install <p>@<m> --scope user --json` | `codex plugin add <p>@<m> --json` | the entrypoint copies it — see below |
-| install a package of its own | — | — | `opencode plugin add <spec>`, run in `$HOME` |
-| where the state lands | `$CLAUDE_CONFIG_DIR/settings.json` | `$CODEX_HOME/config.toml` | `$OPENCODE_CONFIG_DIR/opencode.json` |
+| haliphron concept | claude-code | codex | opencode | antigravity |
+|---|---|---|---|---|
+| register a catalogue | `claude plugin marketplace add <dir> --scope user` | `codex plugin marketplace add <dir> --json` | the entrypoint reads its manifest | the entrypoint reads its manifest |
+| install a plugin | `claude plugin install <p>@<m> --scope user --json` | `codex plugin add <p>@<m> --json` | the entrypoint copies it — see below | `agy plugin install <dir>`, given a rewritten copy — see below |
+| install a package of its own | — | — | `opencode plugin add <spec>`, run in `$HOME` | — |
+| where the state lands | `$CLAUDE_CONFIG_DIR/settings.json` | `$CODEX_HOME/config.toml` | `$OPENCODE_CONFIG_DIR/opencode.json` | `$HOME/.gemini/config/` |
 
 `--scope user` rather than `project`: project scope writes into the cloned
 repository, which would put the marketplace in whatever the agent commits.
@@ -895,8 +901,9 @@ other refusal is not retried either, because retrying by source would ask the
 CLI to fetch a private catalogue with a credential it does not have and report
 that instead of the real problem; it costs the run that marketplace, as below.
 
-Every runtime runs with its updater off (`DISABLE_AUTOUPDATER=1`, and
-`OPENCODE_DISABLE_AUTOUPDATE=1` with `update: "disable"` for opencode), so a run
+Every runtime runs with its updater off (`DISABLE_AUTOUPDATER=1`,
+`OPENCODE_DISABLE_AUTOUPDATE=1` with `update: "disable"` for opencode, and
+`AGY_CLI_DISABLE_AUTO_UPDATE=1` for antigravity), so a run
 keeps the plugin versions this phase resolved. Without it the CLIs refresh catalogues and upgrade
 plugins in the background, and the same role could run different code on two
 attempts of one run — reaching the network from inside the model's turn, which
@@ -958,6 +965,34 @@ servers — is loaded by opencode itself, not by this phase. `trustRepositorySou
 false` therefore also sets `OPENCODE_DISABLE_PROJECT_CONFIG=1`, which drops all
 of it, and the repository's `AGENTS.md` with it.
 
+### antigravity: a rewritten copy
+
+`agy plugin install <dir>` accepts a claude-code plugin, and gets parts of it
+wrong: an agent whose `tools` carry claude-code's names can hang the turn, a
+hook gets another payload and its refusal (exit 2) is ignored, and `${VAR}` in a
+server's headers is sent as written. Google's own marketplace asks for a Google
+account, which a run does not have. So the entrypoint reads the catalogue and
+the plugin itself, as for opencode, under the same limits, and installs a copy:
+
+| a plugin's | becomes, for antigravity |
+|---|---|
+| `skills/` (and the manifest's `skills` paths) | the copy's `skills/` |
+| `agents/*.md` | an agent of the same name, description and body kept; claude-code's `tools` and `model` dropped |
+| `commands/*.md` | description and body kept; agy turns a command into a skill |
+| `.mcp.json` (and the manifest's `mcpServers`) | `plugin_<plugin>_<server>` in `mcp_config.json`, through the proxy of section 8 |
+| `${CLAUDE_PLUGIN_ROOT}` | the path the plugin is installed under |
+| `${VAR}`, `${VAR:-default}` in MCP configuration | expanded as claude-code does, by the proxy or by `mcp-exec` |
+| hooks | **not carried over**. Logged |
+
+agy keeps plugins by name alone, so the second of two plugins with one name is
+refused and the agent told. A failed install costs that plugin, as above.
+
+**The repository's own antigravity configuration** — `.agents/` with its hooks,
+MCP servers, plugins, agents and skills — is loaded by agy from the directory it
+starts in, and no option turns that off. With `trustRepositorySources: false`
+the directory it starts in is therefore not the work tree; see
+[antigravity's launch directory](#antigravitys-launch-directory).
+
 ### What a plugin can do
 
 A plugin is arbitrary code: hooks that run shell commands, MCP servers, and
@@ -1006,7 +1041,9 @@ instructions in it. codex receives 2 and 3 as a prefix of the prompt, in the
 same order, followed by the task. opencode receives them as a file,
 `/haliphron/run/opencode-instructions.md`, named in `instructions` — never as an
 agent's `system`, which replaces opencode's own prompt; if the file cannot be
-written, as a prefix of the prompt instead.
+written, as a prefix of the prompt instead. antigravity receives them as codex
+does, in front of the first prompt; its global `AGENTS.md` is not used, because
+agy replaces a long one with a link and says nothing.
 
 A role that could replace 2 could turn off the rules the rest of the pipeline
 relies on — where the output goes — and the run would still exit 0. That is why the role gets the last word in the
@@ -1018,27 +1055,35 @@ a single argument at 128 KiB.
 
 ---
 
-## 8. Three runtimes, one image
+## 8. Four runtimes, one entrypoint, an image for each
 
-Not three images. The clone, the git credential, uploads, notification, the
-checkpoint, log redaction — all shared. Four things differ: authentication, preparing the MCP
-configuration, the launch command and the output parser.
+The clone, the git credential, uploads, notification, the checkpoint, log
+redaction — all shared, in one binary. Four things differ: authentication,
+preparing the MCP configuration, the launch command and the output parser.
 
-| haliphron concept | claude-code | codex | opencode (2.x) |
-|---|---|---|---|
-| model key | `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN`; a Claude subscription token (`sk-ant-oat…`) as `CLAUDE_CODE_OAUTH_TOKEN` alone | `OPENAI_API_KEY`; a subscription token is refused with `CredentialMismatch` | `HALIPHRON_LLM_API_KEY`, named in the provider's `env`; a subscription token is refused with `CredentialMismatch` |
-| model | `ANTHROPIC_MODEL` and `--model` | `OPENAI_MODEL` and `-m` | `--model <provider>/<model>` |
-| model gateway (`llm-base-url`) | `ANTHROPIC_BASE_URL` = the root, the key as `ANTHROPIC_AUTH_TOKEN` only, `ANTHROPIC_API_KEY` set empty, every `ANTHROPIC_DEFAULT_*_MODEL` and `ANTHROPIC_SMALL_FAST_MODEL` pinned to the run's model; a subscription token is refused with `CredentialMismatch` | `-c model_provider=…` declaring a provider at the root + `/v1`, `wire_api = "responses"`, `env_key = "OPENAI_API_KEY"` | a provider `haliphron-gateway`, package `@opencode/ai/providers/openai-compatible`, `baseURL` = the root + `/v1`, the run's model declared on it |
-| model name | `provider/` stripped; passed as written when there is a gateway, which routes by it | the same | passed as written — the qualifier is how opencode picks the provider; a bare `claude-*`, `gpt-*`/`o*`, `gemini-*` is qualified for it; behind a gateway, `haliphron-gateway/<as written>` |
-| `toolPolicy.allow` | `--allowedTools` | `enabled_tools` on the MCP server + the sandbox mode | `allow` rules — see below |
-| `toolPolicy.deny` | `--disallowedTools` | `disabled_tools` on the server | `deny` rules, last |
-| `permissionMode: plan` | `--permission-mode plan` | `-s read-only` | edits and the shell denied, and the allow list cannot lift either |
-| `permissionMode: acceptEdits` | `--permission-mode acceptEdits` | `-s workspace-write` | edits allowed, the shell denied |
-| `permissionMode: bypassPermissions` | `--permission-mode bypassPermissions` | `--dangerously-bypass-approvals-and-sandbox` | `{"action":"*","resource":"*","effect":"allow"}` |
-| `maxTurns` | `--max-turns` | — | `steps` on the run's agent |
-| `mcpServers` | `--mcp-config` (JSON) | `[mcp_servers.*]` in `config.toml` | `mcp.servers` in `opencode.json`, `codemode: false`, `oauth: false` |
-| system prompt | `--append-system-prompt` | a prompt prefix | an `instructions` file |
-| cost in the output | `total_cost_usd` | `input_tokens` / `output_tokens` | `cost` and `tokens` of each `step_finish`, summed |
+**Each agent has an image of its own**, a target of one Dockerfile: the common
+base and one CLI. A run starts one CLI, and an image with all four would have
+every node pull the other three. The image says which agent it carries in
+`HALIPHRON_IMAGE_AGENT`, and a run of another is refused with `WrongAgentImage`
+before the clone. The control plane knows the image of each agent
+(`agent.images`) and refuses, at admission, a run of an agent it has none for; a
+role's `image` replaces that choice, and has to carry the role's agent.
+
+| haliphron concept | claude-code | codex | opencode (2.x) | antigravity (`agy` 1.6) |
+|---|---|---|---|---|
+| model key | `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN`; a Claude subscription token (`sk-ant-oat…`) as `CLAUDE_CODE_OAUTH_TOKEN` alone | `OPENAI_API_KEY`; a subscription token is refused with `CredentialMismatch` | `HALIPHRON_LLM_API_KEY`, named in the provider's `env`; a subscription token is refused with `CredentialMismatch` | `GEMINI_API_KEY`, with `modelProvider: "gemini"` in `settings.json`, without which the key is not used; a subscription token is refused with `CredentialMismatch` |
+| model | `ANTHROPIC_MODEL` and `--model` | `OPENAI_MODEL` and `-m` | `--model <provider>/<model>` | `--model` |
+| model gateway (`llm-base-url`) | `ANTHROPIC_BASE_URL` = the root, the key as `ANTHROPIC_AUTH_TOKEN` only, `ANTHROPIC_API_KEY` set empty, every `ANTHROPIC_DEFAULT_*_MODEL` and `ANTHROPIC_SMALL_FAST_MODEL` pinned to the run's model; a subscription token is refused with `CredentialMismatch` | `-c model_provider=…` declaring a provider at the root + `/v1`, `wire_api = "responses"`, `env_key = "OPENAI_API_KEY"` | a provider `haliphron-gateway`, package `@opencode/ai/providers/openai-compatible`, `baseURL` = the root + `/v1`, the run's model declared on it | `GOOGLE_GEMINI_BASE_URL` = the root, which has to serve the Gemini API (`/v1beta/models/…`); the run's model declared in `customModels`, and subagents kept on it |
+| model name | `provider/` stripped; passed as written when there is a gateway, which routes by it | the same | passed as written — the qualifier is how opencode picks the provider; a bare `claude-*`, `gpt-*`/`o*`, `gemini-*` is qualified for it; behind a gateway, `haliphron-gateway/<as written>` | `provider/` stripped; passed as written when there is a gateway |
+| `toolPolicy.allow` | `--allowedTools` | `enabled_tools` on the MCP server + the sandbox mode | `allow` rules — see below | the hook's rules — see below |
+| `toolPolicy.deny` | `--disallowedTools` | `disabled_tools` on the server | `deny` rules, last | the same |
+| `permissionMode: plan` | `--permission-mode plan` | `-s read-only` | edits and the shell denied, and the allow list cannot lift either | the same |
+| `permissionMode: acceptEdits` | `--permission-mode acceptEdits` | `-s workspace-write` | edits allowed, the shell denied | the same |
+| `permissionMode: bypassPermissions` | `--permission-mode bypassPermissions` | `--dangerously-bypass-approvals-and-sandbox` | `{"action":"*","resource":"*","effect":"allow"}` | the same, and never `--dangerously-skip-permissions` |
+| `maxTurns` | `--max-turns` | — | `steps` on the run's agent | counted by the hook |
+| `mcpServers` | `--mcp-config` (JSON) | `[mcp_servers.*]` in `config.toml` | `mcp.servers` in `opencode.json`, `codemode: false`, `oauth: false` | `mcp_config.json`, through the entrypoint's proxy — see below |
+| system prompt | `--append-system-prompt` | a prompt prefix | an `instructions` file | a prompt prefix |
+| cost in the output | `total_cost_usd` | `input_tokens` / `output_tokens` | `cost` and `tokens` of each `step_finish`, summed | no cost; the tokens of each step, summed. What subagents spent is not reported |
 
 **The main trap is the asymmetry.** codex has no analogue of `--allowedTools`
 for built-in tools: file and shell access is set wholesale by the sandbox mode.
@@ -1100,6 +1145,85 @@ A tool policy is written in claude-code's names. The translation:
 An allowed tool with no equivalent grants nothing and is logged; a denied tool
 with no equivalent is logged to stderr as unenforceable.
 
+### antigravity's hook
+
+agy has permission rules, and they cannot carry a role: deny beats ask beats
+allow whatever the order, so "nothing but X" cannot be written, and a call that
+needs approval ends a headless turn at once, with an empty answer and exit 0.
+claude-code under `-p` refuses the call and lets the model carry on.
+
+A `PreToolUse` hook does the latter. The entrypoint writes one hook into
+`$HOME/.gemini/config/hooks.json`, for every tool: `haliphron-entrypoint
+agy-hook`. agy asks it about each call, a subagent's included, and it answers
+`deny`, which the model gets as the tool's error, or `auto_approve`. It never
+answers `ask`.
+
+- **The rules are opencode's**, from the same translation, in the same order of
+  precedence, last match wins. MCP tools keep claude-code's spelling,
+  `mcp__server__tool`. They travel in `HALIPHRON_AGY_POLICY`, a variable of the
+  agy process, which no command the agent runs can change.
+- **A command line is taken apart before it is matched.** Each command of a
+  pipeline, a list, a substitution or a compound statement must be allowed on
+  its own, a denied one is found behind `sudo`, `env`, `xargs` or `sh -c` too,
+  and a file a command is redirected to is checked as the file tools' paths are.
+  A line that cannot be parsed is refused, unless the role allows every command
+  and denies none.
+- **A path is checked twice**, as written and with its symbolic links followed.
+  A link in the work tree is the repository's and can point anywhere.
+- **agy's own configuration is never edited through a tool**, under any mode.
+- **A tool this image does not know is refused** outside `bypassPermissions`,
+  and inside it when the role denies anything: it could be a way round the deny.
+  `ask_question` is always refused, as there is nobody to answer.
+- **A failure in the hook is a refusal.** agy ignores a hook that crashed or ran
+  out of time, so the hook always exits 0 with an answer, within 20 s of its
+  60. As a second barrier the run is never started with
+  `--dangerously-skip-permissions`, not even under `bypassPermissions`: with no
+  verdict from the hook agy falls back to asking, and the turn ends.
+- **The files are written again before every turn.** An agent with a shell can
+  change them, as it can any runtime's; a run whose files cannot be written does
+  not start.
+
+agy has no turn limit. A `PreInvocation` hook counts the model calls of the
+run's own agent and ends the turn at `maxTurns`, which is exit 10 with
+`reached the maximum number of turns`. The count starts over with each turn of a
+session, as it does for the other runtimes.
+
+**Exit 0 is not enough.** A `result` event whose `status` is not `SUCCESS`, or
+whose answer is empty while `denied_actions` is not, is exit 10, `AgentFailed`.
+
+### antigravity's launch directory
+
+agy runs hooks and starts MCP servers and plugins it finds in the directory it
+is started in, or in one named with `--add-dir`, without asking. So:
+
+- with `trustRepositorySources: true` it starts in `/workspace`, with
+  `--add-dir` for each extra repository;
+- otherwise, and in a run without a repository, it starts in an empty directory
+  under `/haliphron/run` and is given no `--add-dir`. The prompt names
+  `/workspace`, file tools take absolute paths, and shell commands start in
+  `/workspace` through `BASH_ENV`. The repository's `AGENTS.md` and `GEMINI.md`
+  are then not loaded as instructions; the prompt says where they are.
+
+`CLAUDE.md` is not read by agy in either case.
+
+### antigravity's MCP servers
+
+agy expands no variable in `mcp_config.json`, so a header value would have to be
+written to the file. It is not: the file names
+`http://127.0.0.1:<port>/mcp/<server>`, and the entrypoint forwards the call to
+the server with the headers added. The proxy answers only for the run's servers
+and ends with the run. A stdio server is started through `haliphron-entrypoint
+mcp-exec`, which expands `${NAME}` and `${NAME:-default}` from the agent's
+environment and becomes the server.
+
+`agy mcp list` prints the configuration and connects to nothing, and a run whose
+server is down succeeds. So `mcp-verify` asks each server itself, `initialize`
+and `tools/list` over the same proxy or the same command, within 90 s. The
+legacy `sse` transport, which agy does not speak, is exit 30,
+`MCPTransportUnsupported`.
+
+### Every runtime
+
 **The platform's own MCP server is always allowed.** When `mcp.json` carries
 the server named `haliphron` (`runv1.PlatformMCPServer`), claude-code is launched
 with `mcp__haliphron__*` appended to `--allowedTools`, whatever
@@ -1115,7 +1239,8 @@ too, and is not yet: `maxCostUSD` is carried and enforced nowhere.
 **Secrets in the MCP configuration.** Header values do not land in the file in
 plaintext: they are exported into the child process's environment variables and
 substituted by reference (`env_http_headers` in codex, `${VAR}` substitution in
-claude-code, `{env:VAR}` in opencode). The configuration file outlives the pod in log chunks and in
+claude-code, `{env:VAR}` in opencode); for antigravity they never leave the
+entrypoint. The configuration file outlives the pod in log chunks and in
 dumps; the child process's env does not.
 
 **One token under several names.** The credential arrives as a single `git-token`
@@ -1366,7 +1491,7 @@ A run with `HALIPHRON_EXTRA_REPOS` has more than one work tree: the working
 repository in `/workspace` and each extra one in `/repos/<path>`, each on its
 base branch. The agent is told where they are in the system prompt, and each
 runtime is told it may write there — `--add-dir` for claude-code and codex, an
-`external_directory` allow rule for opencode. Plugins, settings and MCP
+`external_directory` allow rule for opencode, the hook's rules for antigravity. Plugins, settings and MCP
 configuration come from the working repository only; an extra repository is
 content, like the working one, and adds no plugin and no server.
 
@@ -1470,6 +1595,7 @@ received since as its prompt, and goes through `run`, `parse`, `output` and
 | `claude-code` | as in section 8 | the same arguments plus `--resume <session id>`, the id from turn 1's result |
 | `codex` | as in section 8 | `codex exec resume <session id>` with the same options |
 | `opencode` | as in section 8 | the same arguments plus `--session <session id>` |
+| `antigravity` | as in section 8 | the same arguments plus `--conversation <session id>` |
 
 A turn whose CLI reported no session id cannot be resumed: the session ends
 after it, `SessionLost`. The transcript lives in the CLI's state under `$HOME`,
@@ -1619,6 +1745,10 @@ glibc `curl` and GNU coreutils are required.
 (`@opencode/cli`). Its 1.x line (`opencode-ai`) has a different configuration
 shape, permission format and plugin API; the entrypoint writes the 2.x ones, and
 an image built with 1.x would start an agent with none of the role's rules.
+antigravity is one file from Google's GitHub releases, checked against a SHA-512
+pinned beside the version. It is released almost daily and its hooks and output
+format are what the role's rules rest on, so a new version is taken only with a
+run of the real CLI, not of the test's stand-in.
 
 ---
 
@@ -1785,7 +1915,7 @@ needs a kubelet.
 - [ ] the node schema is declared and the file does not match it → 12, with the path to the mismatch in `message`
 - [ ] no schema and no file → success, `data: {}`
 - [ ] the agent produced no text → `result.md` exists and contains the stub
-- [ ] `usage` is normalized: claude-code gives cost, codex gives tokens, opencode gives both per step and they are summed, and the fields are present for all three
+- [ ] `usage` is normalized: claude-code gives cost, codex gives tokens, opencode gives both per step and they are summed, antigravity gives tokens per step and they are summed, and the fields are present for all four
 - [ ] `usage.rateLimits` holds the last reading of each window of a Claude subscription, and is absent for a key billed per token
 - [ ] each reading in `usage.rateLimits` has `observedAt`, when the agent was told
 - [ ] with a Claude subscription key, claude-code runs with `--output-format stream-json --verbose`, and with any other key with `--output-format json`
@@ -1820,6 +1950,7 @@ needs a kubelet.
 
 - [ ] for every role in the fixture, the effective set of operations on claude-code and on codex is the same
 - [ ] for every role in the fixture, opencode's rules decide each operation as claude-code under `-p` would, for `build`, `general` and `explore` alike
+- [ ] for every role in the fixture, antigravity's hook decides each operation as claude-code under `-p` would, or more strictly
 - [ ] a "read-only" role cannot write a file into `/workspace` on any runtime
 
 **opencode:**
@@ -1830,6 +1961,18 @@ needs a kubelet.
 - [ ] a marketplace plugin's skills, agents, commands and MCP servers land in opencode's places; its hooks are logged as left out; a source that leaves the catalogue is refused and the agent told
 - [ ] the role's `opencode` packages are installed with `opencode plugin add` in `$HOME`; one that fails is reported to the agent and the run goes on
 - [ ] `trustRepositorySources` false or absent sets `OPENCODE_DISABLE_PROJECT_CONFIG=1`
+
+**antigravity:**
+
+- [ ] started as `agy --no-server --disable-slash-commands --output-format stream-json`, the prompt on stdin and nowhere in the arguments, never with `--dangerously-skip-permissions`
+- [ ] the hook is in place before every turn, `bypassPermissions` included; a policy that is missing or does not parse, or a panic, is `deny` with exit 0
+- [ ] `trustRepositorySources` false or absent, or no repository: started outside the work tree, with no `--add-dir`, and nothing from the repository's `.agents/` runs
+- [ ] a link in the work tree does not lead a file tool out of it
+- [ ] exit 0 with a `status` other than `SUCCESS`, or cut short by a denied action, → 10
+- [ ] `maxTurns` ends the turn with exit 10, and starts over with the next turn of a session
+- [ ] a role's MCP header value reaches the server and is in neither `mcp_config.json` nor the agent's environment; a server that does not answer → 30
+- [ ] a marketplace plugin's skills, agents, commands and MCP servers are installed; its hooks are logged as left out
+- [ ] `HALIPHRON_IMAGE_AGENT` naming another agent → 30, `WrongAgentImage`, nothing cloned
 
 ---
 

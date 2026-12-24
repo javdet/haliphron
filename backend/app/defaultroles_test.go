@@ -83,12 +83,12 @@ func TestSecretEnvMayNotReplaceWhatTheEntrypointSets(t *testing.T) {
 	var parsed roleSpec
 	for _, name := range []string{"ANTHROPIC_BASE_URL", "PATH", "HALIPHRON_ROLE", "GH_TOKEN", "1BAD"} {
 		_ = json.Unmarshal([]byte(`{"secretEnv": [{"name": "`+name+`", "secret": "s"}]}`), &parsed)
-		if err := validateSecretEnv(parsed.SecretEnv); err == nil {
+		if err := validateSecretEnv(parsed.Agent, parsed.SecretEnv); err == nil {
 			t.Errorf("%s was accepted", name)
 		}
 	}
 	_ = json.Unmarshal([]byte(`{"secretEnv": [{"name": "MATTERMOST_TOKEN", "secret": "s"}, {"name": "MATTERMOST_TOKEN", "secret": "t"}]}`), &parsed)
-	if err := validateSecretEnv(parsed.SecretEnv); err == nil {
+	if err := validateSecretEnv(parsed.Agent, parsed.SecretEnv); err == nil {
 		t.Error("a name given twice was accepted")
 	}
 }

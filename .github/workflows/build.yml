@@ -141,15 +141,39 @@ jobs:
             context: frontend
             file: frontend/Dockerfile
             platforms: linux/amd64
-          - name: agent
-            image: haliphron-agent
+          # One image per agent, each a target of the same Dockerfile.
+          #
+          # min, not max: what is expensive in them (apt, nodesource, gh/glab,
+          # the agent CLI) is in the layers of the image itself, so it is
+          # cached either way, and four images exported with mode=max evict the
+          # other scopes out of the 10 GB cache.
+          - name: agent-claude-code
+            image: haliphron-agent-claude-code
             context: .
             file: image/Dockerfile
+            target: claude-code
             platforms: linux/amd64
-            # min, not max: the agent image's expensive layers (apt, nodesource,
-            # gh/glab, the two agent CLIs) are all in the final stage, so they
-            # are cached either way, and a ~2 GB image exported with mode=max
-            # evicts the other three scopes out of the 10 GB cache.
+            cache_mode: min
+          - name: agent-codex
+            image: haliphron-agent-codex
+            context: .
+            file: image/Dockerfile
+            target: codex
+            platforms: linux/amd64
+            cache_mode: min
+          - name: agent-opencode
+            image: haliphron-agent-opencode
+            context: .
+            file: image/Dockerfile
+            target: opencode
+            platforms: linux/amd64
+            cache_mode: min
+          - name: agent-antigravity
+            image: haliphron-agent-antigravity
+            context: .
+            file: image/Dockerfile
+            target: antigravity
+            platforms: linux/amd64
             cache_mode: min
     steps:
       - name: Checkout
@@ -185,6 +209,7 @@ jobs:
         with:
           context: ${{ matrix.context }}
           file: ${{ matrix.file }}
+          target: ${{ matrix.target }}
           platforms: ${{ matrix.platforms }}
           push: true
           build-args: VERSION=${{ steps.version.outputs.value }}

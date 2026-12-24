@@ -462,8 +462,28 @@ and refused for anything with persistence turned off by accident.
 {{- end -}}
 {{- end -}}
 
-{{- if not .Values.agent.image -}}
-{{- fail "agent.image is empty: it decides what every run executes. Pin it by digest." -}}
+{{/*
+Each agent has an image of its own. The old single value is refused rather than
+ignored: whoever set it pinned what every run executes, and the runs would now
+execute something else. A key that is not an agent is a typing mistake that
+would otherwise show as a run refused for want of an image.
+
+`helm upgrade --reuse-values` carries the previous release's defaults over, the
+old agent.image among them, so both messages say how to leave that behind.
+*/}}
+{{- if .Values.agent.image -}}
+{{- fail "agent.image is gone: each agent now has an image of its own. Remove it and set agent.images.claude-code, agent.images.codex, agent.images.opencode and agent.images.antigravity, or leave them at their defaults, which follow the chart's version. If you never set it, it came from the previous chart through --reuse-values: use --reset-then-reuse-values instead, with --set agent.image=null if you had set it." -}}
+{{- end -}}
+{{- range $agent, $_ := .Values.agent.images -}}
+{{- if not (has $agent (list "claude-code" "codex" "opencode" "antigravity")) -}}
+{{- fail (printf "agent.images.%s: there is no such agent; the agents are claude-code, codex, opencode and antigravity" $agent) -}}
+{{- end -}}
+{{- end -}}
+{{- if not .Values.agent.images -}}
+{{- fail "agent.images is empty: it names the image of each agent. With --reuse-values the new chart's defaults are not read; use --reset-then-reuse-values." -}}
+{{- end -}}
+{{- if not (index .Values.agent.images .Values.agent.defaultAgentType) -}}
+{{- fail (printf "agent.images.%s is empty, and %s is agent.defaultAgentType: it decides what every run executes that names no agent. Pin it by digest." .Values.agent.defaultAgentType .Values.agent.defaultAgentType) -}}
 {{- end -}}
 
 {{/*

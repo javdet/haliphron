@@ -77,7 +77,7 @@ func toolDefinitions(c Caller, tasks bool) []tool {
 				"type": "object",
 				"properties": map[string]any{
 					"prompt":          map[string]any{"type": "string", "description": "What the agent should do."},
-					"agent":           map[string]any{"type": "string", "enum": []string{"claude-code", "codex", "opencode"}},
+					"agent":           map[string]any{"type": "string", "enum": runv1.AgentTypes},
 					"model":           map[string]any{"type": "string"},
 					"role":            map[string]any{"type": "string", "description": "A configured role: its tools, model and files."},
 					"repo":            map[string]any{"type": "string", "description": "Clone URL. Omit for a run without a repository."},

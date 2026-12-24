@@ -20,7 +20,7 @@ keys](#use-several-model-keys). Choose what kind it is:
 
 | Type | What | Works for |
 |---|---|---|
-| `api_key` | an Anthropic key (`sk-ant-api…`), an OpenAI key, the key of the provider an opencode run's model names, or a gateway's token | claude-code, codex and opencode |
+| `api_key` | an Anthropic key (`sk-ant-api…`), an OpenAI key, a Gemini API key, the key of the provider an opencode run's model names, or a gateway's token | claude-code, codex, opencode and antigravity |
 | `oauth_token` | a Claude Pro/Max subscription token from `claude setup-token` (`sk-ant-oat…`) | claude-code only |
 
 ```sh
@@ -74,6 +74,10 @@ What the pod does with it:
   chat completions API at the root plus `/v1`, with the run's model declared on
   it and selected as `haliphron-gateway/<model as written>`. The gateway must
   serve `/v1/chat/completions`. OpenRouter and LiteLLM do.
+- **antigravity** gets `GOOGLE_GEMINI_BASE_URL` set to the root and speaks the
+  Gemini API there, so the gateway must serve
+  `/v1beta/models/<model>:streamGenerateContent`. A gateway with only an
+  OpenAI-style API does not work for it.
 
 Without a gateway, opencode picks the provider from the model's qualifier —
 `anthropic/claude-opus-5` goes to Anthropic, `openai/gpt-5.1` to OpenAI — so the
@@ -102,16 +106,35 @@ otherwise prefer.
 
 Runs then count against the plan's usage limits rather than an API bill, and
 the `cost_usd` a run reports is what the CLI computed, not what was charged.
-A codex or opencode run with a subscription token fails in the `auth` phase
+A run of another agent with a subscription token fails in the `auth` phase
 with `CredentialMismatch`. Check that the plan's terms allow automated use before
 relying on it for more than trying Haliphron out.
+
+### Use a Gemini key for antigravity
+
+An antigravity run signs in with a Gemini API key, stored as an `api_key` for the
+agent `antigravity` (see [Use several model keys](#use-several-model-keys)).
+Signing in with a Google account or through Vertex AI is not supported. Without a
+gateway its models are Gemini models, `google/gemini-…`.
+
+Know what leaves the pod before you give this agent private code:
+
+- **Google's terms for Antigravity let it collect the interactions**, have people
+  read them and use them to improve its models. The switch against that is a
+  setting of a Google account, and a run with a key has none: we found no switch
+  for it. The terms of the Gemini API apply as well.
+- The CLI also calls `play.googleapis.com/log`; what it sends there is not
+  documented. It works without that address, so you may block it in your egress.
+
+A run reports tokens and no cost, and the tokens of the subagents it started are
+not among them.
 
 ## Use several model keys
 
 You can store more than one key, for example one per team or one per
 provider. Each key has a name and a list of agents it works with.
 
-- Each agent (`claude-code`, `codex`, `opencode`) has at most one **default**
+- Each agent (`claude-code`, `codex`, `opencode`, `antigravity`) has at most one **default**
   key. Its runs use that key. A key you add is nobody's default until you make
   it one.
 - A role can pick another key for its agent with
@@ -481,7 +504,7 @@ curl -s https://haliphron.example.com/api/v1/runs/$RUN_ID \
 Because the pod stops before it can report, `status` reads
 `CompletedWithoutResult` and the message (`MissingSecret`, naming
 `llm-api-key`) is only in the pod's log. A key of the wrong kind for the agent,
-a subscription token on codex or opencode, fails in the `auth` phase with
+a subscription token on another agent than claude-code, fails in the `auth` phase with
 `CredentialMismatch`, and `status_message` says so.
 
 A missing **git** credential is not refused at admission either. The backend

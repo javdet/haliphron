@@ -26,6 +26,27 @@ of `VERSION`, and it is the tag of the published images.
   CLI with `--output-format stream-json --verbose` for these keys only; the run log
   still holds only the result. Needs the agent image, the controller with its CRD,
   and the control plane; adds migration 0038.
+- **Google Antigravity as a fourth agent**, `antigravity`, through its CLI `agy`.
+  A role's permissions, MCP servers, marketplace plugins and sessions work as for
+  the other agents. It signs in with a Gemini API key. It reports tokens and no
+  cost, plugin hooks are left out, and MCP servers of the `sse` transport are
+  refused. Google may collect what the CLI is given: see "Use a Gemini key for
+  antigravity" in the how-to guides. Needs the control plane, the runtime chart
+  (its CRD lists the agents) and the agent's image.
+
+### Changed
+
+- **Breaking: each agent has an image of its own.**
+  `javdet/haliphron-agent-claude-code`, `-codex`, `-opencode` and `-antigravity`
+  replace `javdet/haliphron-agent`, so a node pulls one CLI and not all of them.
+  The value `agent.image` becomes `agent.images.<agent>`, the variable
+  `HALIPHRON_AGENT_IMAGE` becomes `HALIPHRON_AGENT_IMAGE_<AGENT>`, and
+  `install.sh --with-control-plane` takes `--agent-image <agent>=<image>`. The old
+  forms are refused with a message, and `helm upgrade --reuse-values` carries the
+  old value over: see "Upgrading to the release after 0.8.5".
+- An agent image refuses a run of another agent before it clones, with exit 30
+  `WrongAgentImage`. An agent the installation has no image for is refused with
+  `422`.
 
 ## 0.8.5 — 2026-12-23
 

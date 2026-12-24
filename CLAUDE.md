@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-Haliphron runs headless coding agents (claude-code, codex, opencode) as one-shot Kubernetes Jobs — or as
+Haliphron runs headless coding agents (claude-code, codex, opencode, antigravity) as one-shot Kubernetes Jobs — or as
 containers on one Docker host, through the second controller in `dockerhost/` — on
 request from REST, MCP, a chat bot (Mattermost, Slack, Telegram), an Alertmanager alert, a
 schedule or a UI, and orchestrates them into workflows. On-prem, single tenant, delivered as
@@ -40,7 +40,7 @@ make controller-build controller-image
 make dockerhost-test                  # dockerhost/... then test/dockerhost — no daemon needed
 make dockerhost-build dockerhost-image
 make dockerhost-e2e                   # opt-in, Linux, root: a real daemon and real iptables
-make image-build                      # the agent image
+make image-build                      # the four agent images; image-build-codex for one
 make chart-lint chart-template chart-package
 make frontend-check frontend-build    # the UI, in a node container: typecheck, bundle
 ```
@@ -96,7 +96,7 @@ NetworkPolicy.
 | `backend/` | control plane: `restapi` `mcp` `clusterapi` listeners and the `mattermost` `slack` `telegram` bot adapters → `app` use cases → `store` (pgx) |
 | `controller/` | the in-cluster controller: `lease` → `materialize` → `agentrun` reconciler → `launcher` (Job) |
 | `dockerhost/` | the second runtime, one Docker host: `lease` → `materialize` (SQLite row) → `reconcile` → `launcher` (container); reuses `controller/`'s Kubernetes-free packages and its env builder. Contract: `docs/contracts/docker-host.md` |
-| `image/` | the agent image entrypoint: eighteen phases, `entrypoint/runner.go` is the spine |
+| `image/` | the agent images, one per agent CLI, and their one entrypoint: eighteen phases, `entrypoint/runner.go` is the spine |
 | `db/` | migrations and the contract queries (`lease.sql`, `expire_*.sql`, `lock_run.sql`) |
 | `fake/` | `backend`, `controller`, `controlplane` — one faithful implementation of each contract side |
 | `test/*` | cross-module contract suites, one per track, kept out of the shipping modules |
@@ -339,6 +339,15 @@ is not an admission; `LeaseGitCredential` mints only for repositories still allo
 `run.RepoPolicy` (`backend/run/repopolicy.go`): https only, whole segments, case-folded, anything ambiguous
 refused, never repaired. A new path that clones a repository, or puts a run in the queue, must pass one of
 these. Refusals name the repository, never the list, and the list is readable only with `admin`.
+
+**An antigravity run is held to its role by a hook, and never by `agy`'s own permissions.** `agy` ends a
+headless turn on a call that needs approval, with exit 0, and ignores a hook that fails. So
+`haliphron-entrypoint agy-hook` (`image/entrypoint/antigravity_policy.go`) answers every call `deny` or
+`auto_approve` and turns its own failures into `deny`; the run is never started with
+`--dangerously-skip-permissions`, `bypassPermissions` included. `agy` also runs whatever hooks and MCP
+servers it finds where it starts, so under a role that does not trust the repository it starts outside
+the work tree and gets no `--add-dir`. The stand-in in `test/image` proves none of this about a new `agy`
+version: run the real CLI before raising it.
 
 **In the image, `persist` runs right after the result exists** — what has been paid for is made
 durable before anything else allowed to fail, so a retry never pays for the model twice.

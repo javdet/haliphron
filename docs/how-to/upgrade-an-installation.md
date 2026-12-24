@@ -86,7 +86,7 @@ Some changes are not fenced that way. A role's `resources.requests` (0.7.6)
 reach the pod only through a controller that knows the field; an older one
 drops it, and its runs are requested at their limits as before. A values file
 that pins `cluster.runtimes` keeps its list across upgrades, so add `opencode`
-to it by hand if the cluster should run opencode.
+or `antigravity` to it by hand if the cluster should run them.
 
 ### Drain it first if you would rather not
 
@@ -97,15 +97,16 @@ helm upgrade haliphron-runtime ... --reuse-values --set cluster.capacitySlots=0
 The control plane stops leasing new work to it. Wait for its running runs to
 finish, then upgrade and put the capacity back.
 
-## Upgrade the agent image
+## Upgrade the agent images
 
-The image decides what every run executes. Left unset, `agent.image` is the
-release the chart was cut with (`javdet/haliphron-agent:{{ .Chart.AppVersion }}`),
-so a chart upgrade moves the agent with it. To pin it instead:
+The image decides what every run executes, and each agent has one of its own.
+Left unset, `agent.images.<agent>` is the release the chart was cut with
+(`javdet/haliphron-agent-<agent>:{{ .Chart.AppVersion }}`), so a chart upgrade
+moves the agents with it. To pin one instead:
 
 ```sh
 helm upgrade haliphron deploy/charts/haliphron -n haliphron --reuse-values \
-  --set agent.image=javdet/haliphron-agent@sha256:...
+  --set agent.images.claude-code=javdet/haliphron-agent-claude-code@sha256:...
 ```
 
 Pin by digest. Runs already admitted keep the image their spec was rendered
@@ -276,6 +277,38 @@ as the agent image they start is 0.8.5.
   [`secretEnv`](../reference/role-spec.md#secretenv).
 - A connected MCP server whose name is also a masked value no longer fails the
   run with `MCPServersUnavailable`.
+
+## Upgrading to the release after 0.8.5
+
+Migration `0039` runs at startup; it lets a run and a cluster name the agent
+`antigravity`.
+
+- **Each agent has an image of its own.** `javdet/haliphron-agent` is no longer
+  published; `javdet/haliphron-agent-claude-code`, `-codex`, `-opencode` and
+  `-antigravity` replace it. In the values, `agent.images.<agent>` replaces
+  `agent.image`, and the chart does not render while the old value is there.
+  `--reuse-values` carries it over from the previous chart even if you never set
+  it, so upgrade the control plane this once with:
+
+  ```sh
+  helm upgrade haliphron deploy/charts/haliphron -n haliphron \
+    --reset-then-reuse-values --set agent.image=null
+  ```
+
+  That flag needs Helm 3.14. If you pinned the image, pin the new ones in the
+  same command. Without the chart, `HALIPHRON_AGENT_IMAGE_<AGENT>` replaces
+  `HALIPHRON_AGENT_IMAGE`, and the backend does not start while the old one is
+  set.
+- **A Docker host with its own control plane**: run `install.sh` again with
+  `--agent-image <agent>=<image>` for each agent.
+- **Images of your own.** A role's `image` built on the old image keeps working
+  for the agents that image has. Rebuild it on the image of the role's agent when
+  you next change it. A role with an `image` and no `agent` takes the agent from
+  the request, and the image then has to carry that one.
+- **To run antigravity**, upgrade the runtime chart first: its CRD refuses the
+  agent until then. Add `antigravity` to `cluster.runtimes` if your values set
+  the list. Then [store a Gemini key](provide-run-credentials.md#use-a-gemini-key-for-antigravity),
+  and read there what the CLI sends to Google.
 
 ## Roll back
 

@@ -79,12 +79,15 @@ The charts pull from Docker Hub, which is where CI publishes on every push to
 | `javdet/haliphron-controller` | `controller/Dockerfile` | amd64, arm64 |
 | `javdet/haliphron-dockerhost` | `dockerhost/Dockerfile` | amd64, arm64 |
 | `javdet/haliphron-frontend` | `frontend/Dockerfile` | amd64 |
-| `javdet/haliphron-agent` | `image/Dockerfile` | amd64 |
+| `javdet/haliphron-agent-claude-code` | `image/Dockerfile`, target `claude-code` | amd64 |
+| `javdet/haliphron-agent-codex` | `image/Dockerfile`, target `codex` | amd64 |
+| `javdet/haliphron-agent-opencode` | `image/Dockerfile`, target `opencode` | amd64 |
+| `javdet/haliphron-agent-antigravity` | `image/Dockerfile`, target `antigravity` | amd64 |
 
 The tag is the content of `VERSION`, plus `latest` on `main` and the commit
 SHA on every build. Nothing has to be built by hand to install: the charts'
-defaults name these repositories, and only the agent image is passed at install
-time, by digest. The Docker host image is not used by either chart; it is what
+defaults name these repositories, and only the agent images are passed at
+install time, by digest. The Docker host image is not used by either chart; it is what
 [`dockerhost/`](dockerhost/README.md) runs.
 
 The backend and the controller are static binaries on
@@ -92,7 +95,7 @@ The backend and the controller are static binaries on
 read-only root filesystem at runtime. The Docker host controller is the same
 kind of binary on `distroless/static`, but runs as root inside its container,
 because it holds the Docker socket. The frontend is nginx
-(`nginx-unprivileged`, Alpine) serving a static bundle. The agent image is
+(`nginx-unprivileged`, Alpine) serving a static bundle. The agent images are
 Debian slim, because the agent CLIs need Node and a real userland.
 
 To publish from a laptop instead — a local change that must reach a cluster

@@ -99,7 +99,7 @@ Scope: `runs:write`.
 | Argument | Type | Required | Default | Notes |
 |---|---|---|---|---|
 | `prompt` | string | yes | — | what the agent should do |
-| `agent` | string | no | the role's, then installation default | `claude-code`, `codex` or `opencode` |
+| `agent` | string | no | the role's, then installation default | `claude-code`, `codex`, `opencode` or `antigravity` |
 | `model` | string | no | the role's, then installation default | |
 | `role` | string | no | none | a configured role: its tools, model and files |
 | `repo` | string | no | none | clone URL; omit for a run without a repository |

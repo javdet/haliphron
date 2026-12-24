@@ -163,7 +163,7 @@ const clusters = [
   { role_source: true, cluster_id: '01JD7A0000CLUSTEREUWEST1', name: 'prod-eu-west-1', status: 'Active',
     agent_namespace: 'haliphron-agents', controller_version: '0.1.0', runtime_kind: 'kubernetes',
     k8s_version: '1.31.4',
-    runtimes: ['claude-code', 'codex', 'opencode'], capacity_slots: 12, free_slots: 9,
+    runtimes: ['claude-code', 'codex', 'opencode', 'antigravity'], capacity_slots: 12, free_slots: 9,
     environments: ['go-1.24', 'node-22', 'terraform-1.9'],
     quota_exhausted: false, registered_at: iso(31 * 86400000), last_heartbeat_at: iso(4000) },
   { cluster_id: '01JD7A0000CLUSTERUSEAST1', name: 'prod-us-east-1', status: 'Active',
@@ -190,14 +190,14 @@ return { runs, attempts, LOG, roles, clusters }
 // The model keys and each agent's default. Kept as state so the Secrets page
 // can add, change and delete keys. It starts with one OpenRouter key for every
 // agent and one claude-code key that a role uses.
-const AGENTS = ['claude-code', 'codex', 'opencode']
+const AGENTS = ['claude-code', 'codex', 'opencode', 'antigravity']
 let modelKeys = [
   { name: 'default', description: 'OpenRouter, shared', agents: [...AGENTS], secret_name: 'llm-api-key',
     kind: 'managed', type: 'api_key', base_url: 'https://openrouter.ai/api', created_by: 'system', updated_at: iso(30 * 86400000) },
   { name: 'team-a', description: "Team A's Anthropic account", agents: ['claude-code'], secret_name: 'model-credential-team-a',
     kind: 'managed', type: 'api_key', created_by: 'maria', updated_at: iso(3 * 86400000) },
 ]
-let modelDefaults = { 'claude-code': 'default', codex: 'default', opencode: 'default' }
+let modelDefaults = { 'claude-code': 'default', codex: 'default', opencode: 'default', antigravity: 'default' }
 const modelKeyRoles = { 'team-a': ['reviewer'] }
 
 const modelKeyView = (k) => ({

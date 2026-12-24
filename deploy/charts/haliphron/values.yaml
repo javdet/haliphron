@@ -302,13 +302,22 @@ bootstrapToken:
 # What the runs default to
 # -----------------------------------------------------------------------------
 agent:
-  # The image decides what every run executes. The default is the release
-  # the chart was cut with, so upgrading the chart upgrades the agent too.
-  # Never `latest`: under IfNotPresent a node keeps the `latest` it pulled
-  # first and runs it forever. The value is rendered with `tpl`, and a
-  # production install should still pin it by digest:
-  #   --set agent.image=javdet/haliphron-agent@sha256:...
-  image: "javdet/haliphron-agent:{{ .Chart.AppVersion }}"
+  # One image per agent, and the image decides what a run of that agent
+  # executes. The default is the release the chart was cut with, so upgrading
+  # the chart upgrades the agents too. Never `latest`: under IfNotPresent a node
+  # keeps the `latest` it pulled first and runs it forever. The values are
+  # rendered with `tpl`, and a production install should still pin them by
+  # digest:
+  #   --set agent.images.codex=javdet/haliphron-agent-codex@sha256:...
+  #
+  # An agent whose image is empty is one this installation does not run: a
+  # request for it is refused unless its role names an image of its own. The
+  # defaultAgentType's image is required.
+  images:
+    claude-code: "javdet/haliphron-agent-claude-code:{{ .Chart.AppVersion }}"
+    codex: "javdet/haliphron-agent-codex:{{ .Chart.AppVersion }}"
+    opencode: "javdet/haliphron-agent-opencode:{{ .Chart.AppVersion }}"
+    antigravity: "javdet/haliphron-agent-antigravity:{{ .Chart.AppVersion }}"
   imagePullPolicy: IfNotPresent
 
   # Where the agent pods land, for every run that does not come from a role
@@ -329,7 +338,7 @@ agent:
   tolerations: []
 
   defaultModel: anthropic/claude-opus-5
-  defaultAgentType: claude-code   # claude-code | codex | opencode
+  defaultAgentType: claude-code   # claude-code | codex | opencode | antigravity
 
   timeoutSeconds: 3600    # how long a single run may take
   ttlSeconds: 86400       # how long a finished run is kept

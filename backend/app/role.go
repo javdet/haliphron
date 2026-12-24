@@ -203,7 +203,7 @@ func (s *Service) validateRole(ctx context.Context, name string, spec json.RawMe
 	if err := validateRoleSettings(name, parsed); err != nil {
 		return roleSpec{}, err
 	}
-	if err := validateSecretEnv(parsed.SecretEnv); err != nil {
+	if err := validateSecretEnv(parsed.Agent, parsed.SecretEnv); err != nil {
 		return roleSpec{}, err
 	}
 	if err := validateRoleSession(parsed.Session); err != nil {
@@ -247,14 +247,14 @@ func validateRoleSettings(name string, parsed roleSpec) error {
 }
 
 // validateSecretEnv checks what a role's secretEnv may name.
-func validateSecretEnv(vars []run.SecretEnvVar) error {
+func validateSecretEnv(agent runv1.AgentType, vars []run.SecretEnvVar) error {
 	if len(vars) > runv1.MaxAgentEnvVars {
 		return &run.InvalidRequestError{Field: "secretEnv", Detail: fmt.Sprintf(
 			"%d variables is over the limit of %d", len(vars), runv1.MaxAgentEnvVars)}
 	}
 	seen := make(map[string]bool, len(vars))
 	for i, v := range vars {
-		if err := runv1.AgentEnvName(v.Name); err != nil {
+		if err := runv1.AgentEnvNameFor(agent, v.Name); err != nil {
 			return &run.InvalidRequestError{Field: fmt.Sprintf("secretEnv[%d].name", i), Detail: err.Error()}
 		}
 		if seen[v.Name] {

@@ -20,12 +20,13 @@ import (
 	runv1 "github.com/automagicops/haliphron/api/run/v1"
 )
 
-// Three runtimes, one image.
+// Four runtimes, one entrypoint.
 //
-// Not three images: the clone, uploads, notification, the checkpoint and log
-// redaction are the same work every way. Four things differ —
-// authentication, preparing the MCP configuration, the launch command and the
-// output parser — and this file is those four things.
+// Each has an image of its own, with one CLI in it, and the same entrypoint in
+// all of them: the clone, uploads, notification, the checkpoint and log
+// redaction are the same work every way. Four things differ — authentication,
+// preparing the MCP configuration, the launch command and the output parser —
+// and this file is those four things.
 //
 // The trap is asymmetry, and it is a security hole rather than a cosmetic
 // discrepancy. codex has no analogue of --allowedTools for its built-in tools:
@@ -51,6 +52,9 @@ type Runtime interface {
 	// offers no way to check them.
 	VerifyMCP(r *Run) (*MCPCheck, error)
 	// Launch is the agent CLI itself.
+	//
+	// A runtime that has files to write first, and must not start without
+	// them, also implements LaunchPreparer.
 	Launch(r *Run) Command
 	// Parse normalises this CLI's own output format into text and usage.
 	Parse(stdout []byte) AgentResult
@@ -72,13 +76,21 @@ type agentOutput interface {
 	Limits() []runv1.RateLimit
 }
 
+// LaunchPreparer is a runtime with something to put in place before each
+// launch. A failure here is a run that does not start, which is what a launch
+// whose restrictions could not be written has to be.
+type LaunchPreparer interface {
+	PrepareLaunch(r *Run) error
+}
+
 // PluginInstaller is the part of a runtime that knows how to register a plugin
 // catalogue and install from it.
 //
 // Separate from Runtime, and asserted for rather than required, because it is
 // the one capability a runtime may genuinely lack: an agent added later with no
-// plugin system of its own should skip the phase, not fail to compile. Both
-// current runtimes implement it.
+// plugin system of its own should skip the phase, not fail to compile.
+// claude-code and codex implement it; the other two import plugins instead
+// (PluginImporter).
 type PluginInstaller interface {
 	// AddMarketplace registers a catalogue. The argument is normally the local
 	// directory the entrypoint has already cloned, for the reason plugins.go
@@ -105,6 +117,9 @@ type AgentResult struct {
 	// answer, and it is often the only explanation a crash leaves: a rejected
 	// key exits 1 with nothing on stderr.
 	Error string
+	// Failed is a CLI that exited 0 and said in its output that it did not
+	// finish. It is an agent failure all the same.
+	Failed bool
 }
 
 // runtimeFor picks the implementation. The configuration has already been
@@ -117,6 +132,8 @@ func runtimeFor(agent runv1.AgentType) (Runtime, error) {
 		return codex{}, nil
 	case runv1.AgentOpenCode:
 		return openCode{}, nil
+	case runv1.AgentAntigravity:
+		return antigravity{}, nil
 	default:
 		return nil, fail(runv1.ExitConfig, "UnknownAgent", "no runtime for %q", agent)
 	}
@@ -134,7 +151,7 @@ func phaseAuth(ctx context.Context, r *Run) error {
 		return err
 	}
 	if r.cfg.Agent != runv1.AgentClaudeCode && runv1.IsClaudeOAuthToken(r.secrets.LLMAPIKey) {
-		// Refused here rather than left to the provider: codex or opencode
+		// Refused here rather than left to the provider: any other CLI
 		// would send the token to a provider API and report a 401 that says
 		// nothing about why.
 		return fail(runv1.ExitConfig, "CredentialMismatch",
@@ -508,6 +525,9 @@ func phaseMCPVerify(ctx context.Context, r *Run) error {
 	if check == nil {
 		return skip("this runtime offers no way to check the servers")
 	}
+	if check.Probe != nil {
+		return mcpServersDown(check.Probe(ctx))
+	}
 	if check.Scratch != "" {
 		if err := os.MkdirAll(check.Scratch, 0o700); err != nil {
 			return failWrap(runv1.ExitConfig, "LayoutUnwritable", err, "creating %s", check.Scratch)
@@ -527,12 +547,16 @@ func phaseMCPVerify(ctx context.Context, r *Run) error {
 	if check.Down == nil {
 		return nil
 	}
-	if down := check.Down(out); len(down) > 0 {
-		return fail(runv1.ExitConfig, "MCPServersUnavailable",
-			"the MCP servers %s did not come up; refusing to start an agent "+
-				"that would silently do something else", strings.Join(down, ", "))
+	return mcpServersDown(check.Down(out))
+}
+
+func mcpServersDown(names []string) error {
+	if len(names) == 0 {
+		return nil
 	}
-	return nil
+	return fail(runv1.ExitConfig, "MCPServersUnavailable",
+		"the MCP servers %s did not come up; refusing to start an agent "+
+			"that would silently do something else", strings.Join(names, ", "))
 }
 
 // MCPCheck is how a runtime proves its MCP servers came up.
@@ -542,6 +566,9 @@ func phaseMCPVerify(ctx context.Context, r *Run) error {
 // been registered in its config directory, one add-json at a time — and it
 // exits 0 with every server failing. The verdict is in its output.
 type MCPCheck struct {
+	// Probe is the whole check for a CLI that has no command for one: it asks
+	// the servers itself and names those that did not answer.
+	Probe func(ctx context.Context) []string
 	// Scratch is a directory created before the commands and removed after
 	// them, or empty when the check needs none.
 	Scratch string
@@ -623,6 +650,11 @@ func phaseRun(ctx context.Context, r *Run) error {
 		return err
 	}
 
+	if preparer, ok := rt.(LaunchPreparer); ok {
+		if err := preparer.PrepareLaunch(r); err != nil {
+			return err
+		}
+	}
 	cmd := rt.Launch(r)
 	// Tee'd: the log gets everything as it happens and the parser gets the same
 	// bytes at the end. Two readers, one stream, no second chance to collect it.
@@ -689,6 +721,10 @@ func phaseRun(ctx context.Context, r *Run) error {
 		why := r.reportAgentCrash(cmd.Path, stderrTail.Lines())
 		return fail(runv1.ExitAgentError, "AgentFailed",
 			"%s exited %d after %s%s", cmd.Path, result.ExitCode, elapsed.Round(time.Second), why)
+	case r.agent.Failed:
+		why := r.reportAgentCrash(cmd.Path, stderrTail.Lines())
+		return fail(runv1.ExitAgentError, "AgentFailed",
+			"%s did not finish its turn%s", cmd.Path, why)
 	}
 
 	r.logf("agent finished in %s", elapsed.Round(time.Second))

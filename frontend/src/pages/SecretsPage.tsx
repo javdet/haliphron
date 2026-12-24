@@ -73,6 +73,7 @@ const AGENT_LABEL: Record<AgentType, string> = {
   'claude-code': 'claude-code',
   codex: 'codex',
   opencode: 'opencode',
+  antigravity: 'antigravity',
 }
 
 /** What the backend accepts as a key's name. */

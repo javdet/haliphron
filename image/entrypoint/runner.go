@@ -97,6 +97,7 @@ func (r *Run) Execute(ctx context.Context) int32 {
 		if r.stopGitRefresh != nil {
 			r.stopGitRefresh()
 		}
+		r.mcpProxy.close()
 	}()
 	abandoned := false
 	all := steps()

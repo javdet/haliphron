@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	runv1 "github.com/automagicops/haliphron/api/run/v1"
 )
 
 // A retention is a decision to delete data, so the value somebody wrote is
@@ -41,5 +43,40 @@ func TestARetentionIsAppliedAsWrittenOrRefused(t *testing.T) {
 				t.Fatalf("%q read as %s, want %s", tc.raw, got, tc.want)
 			}
 		})
+	}
+}
+
+// The image decides what every run executes, so an installation that has not
+// said which, or says it the way that is gone, does not start.
+func TestTheAgentImagesAreNamedPerAgentAndTheDefaultAgentsIsRequired(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		env  map[string]string
+		want string
+	}{
+		{name: "none", want: "HALIPHRON_AGENT_IMAGE_CLAUDE_CODE is required"},
+		{name: "only another agent's", env: map[string]string{"HALIPHRON_AGENT_IMAGE_CODEX": "codex"},
+			want: "HALIPHRON_AGENT_IMAGE_CLAUDE_CODE is required"},
+		{name: "the default agent is another", env: map[string]string{"HALIPHRON_AGENT_IMAGE_CLAUDE_CODE": "claude",
+			"HALIPHRON_DEFAULT_AGENT": "antigravity"}, want: "HALIPHRON_AGENT_IMAGE_ANTIGRAVITY is required"},
+		{name: "the variable that is gone", env: map[string]string{"HALIPHRON_AGENT_IMAGE_CLAUDE_CODE": "claude",
+			"HALIPHRON_AGENT_IMAGE": "all-in-one"}, want: "HALIPHRON_AGENT_IMAGE is gone"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("HALIPHRON_DSN", "postgres://localhost/haliphron")
+			for name, value := range tc.env {
+				t.Setenv(name, value)
+			}
+			if _, err := Load(); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("Load() = %v, want an error saying %q", err, tc.want)
+			}
+		})
+	}
+
+	t.Setenv("HALIPHRON_AGENT_IMAGE_CLAUDE_CODE", "claude")
+	t.Setenv("HALIPHRON_AGENT_IMAGE_ANTIGRAVITY", "agy")
+	images := agentImages()
+	if len(images) != 2 || images[runv1.AgentClaudeCode] != "claude" || images[runv1.AgentAntigravity] != "agy" {
+		t.Errorf("images = %v", images)
 	}
 }

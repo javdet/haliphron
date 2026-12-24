@@ -36,9 +36,9 @@ Every field is optional.
 | Field | Type | Notes |
 |---|---|---|
 | `description` | string | what the role is for; configures nothing; at most 1 KiB; see below |
-| `agent` | string | `claude-code`, `codex` or `opencode` |
+| `agent` | string | `claude-code`, `codex`, `opencode` or `antigravity` |
 | `model` | string | |
-| `image` | string | overrides the installation's agent image. An image older than the release that added `repos` ignores a run's extra repositories and works in the working repository only |
+| `image` | string | overrides the installation's image for the agent, and must carry that agent: an image of another one ends the run with exit 30, `WrongAgentImage`. An image older than the release that added `repos` ignores a run's extra repositories and works in the working repository only |
 | `permissionMode` | string | `default`, `acceptEdits`, `bypassPermissions` or `plan` |
 | `maxTurns` | integer | |
 | `systemPrompt` | string | **appended** to the agent's system prompt, never substituted; at most 32 KiB; see below |
@@ -143,8 +143,8 @@ agents (as subagents named `<plugin>/<name>`), commands and MCP servers (named
 carried over; opencode cannot run them. `opencode` lists what opencode installs
 natively, with `opencode plugin add`: an npm package — `name`, `@scope/name`,
 either with `@version` — or a git package, `github:owner/repo#ref` or
-`git+https://host/path#ref`. Local paths and tarball URLs are refused. A
-claude-code or codex run ignores the list.
+`git+https://host/path#ref`. Local paths and tarball URLs are refused. A run of any
+other agent ignores the list.
 
 ```json
 "plugins": {
@@ -154,11 +154,20 @@ claude-code or codex run ignores the list.
 }
 ```
 
+**antigravity** gets every `enabled` plugin too: the pod reads the catalogue,
+rewrites the plugin into the form that CLI handles and installs it. Skills,
+agents, commands and MCP servers (named `plugin_<plugin>_<server>`) are carried
+over, hooks are not. Two enabled plugins with the same name cannot both be
+installed. Google's own marketplace is not available: it needs a Google account.
+
 `trustRepositorySources` decides whether the cloned repository's own
 `.claude/settings.<role>.json` may choose marketplaces and plugins, overriding
 the list above. For an opencode run it also decides whether the repository's own
 `opencode.json` and `.opencode/` (its plugins, agents and MCP servers) are
-loaded; `false` drops them, and the repository's `AGENTS.md` with them. It
+loaded; `false` drops them, and the repository's `AGENTS.md` with them. For an
+antigravity run it decides the same about the repository's `.agents/`; with
+`false` its `AGENTS.md` and `GEMINI.md` are not loaded, and the agent is told
+where to read them. It
 defaults to false, and is false for a run without a role. A plugin is arbitrary
 code that runs beside the agent, and whoever starts a run names the repository,
 so set it to `true` only for a role that runs against repositories the
@@ -237,8 +246,8 @@ replaces nothing. The agent sees, in order:
 3. the role's `systemPrompt`
 
 On claude-code, 2 and 3 are passed together through `--append-system-prompt`.
-codex has no equivalent flag, so they become a prefix of the prompt in the same
-order. opencode gets them as a file named in its `instructions`, which it adds
+codex and antigravity have no equivalent flag, so they become a prefix of the
+prompt in the same order. opencode gets them as a file named in its `instructions`, which it adds
 after its own prompt.
 
 A role cannot switch the rules in step 2 off. They are what the rest of the
@@ -397,12 +406,14 @@ environment:
   `HALIPHRON_` or `GIT_`;
 - `PATH`, `HOME`, `USER`, `SHELL`, `TMPDIR`, `GH_TOKEN`, `GL_TOKEN`,
   `GITHUB_TOKEN`, `GITLAB_TOKEN`, `LD_PRELOAD`, `LD_LIBRARY_PATH`,
-  `NODE_OPTIONS`.
+  `NODE_OPTIONS`;
+- in a role whose `agent` is `antigravity`, also any name starting `GEMINI_`,
+  `AGY_` or `ANTIGRAVITY_`, and `GOOGLE_GEMINI_BASE_URL`.
 
 The comparison ignores case. A role that could set `ANTHROPIC_BASE_URL` could
 send the model key to a host of its choosing. In `secretEnv` a reserved name is
 refused when the role is saved; the pod refuses one too, with exit 30
-`MalformedSecret`, if it arrives anyway. The list is `AgentEnvName` in
+`MalformedSecret`, if it arrives anyway. The list is `AgentEnvNameFor` in
 [`api/run/v1/agentenv.go`](../../api/run/v1/agentenv.go).
 
 ## `modelCredential`

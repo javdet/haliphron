@@ -59,6 +59,28 @@ func TestTheAgentEnvironmentRefusesTheEntrypointsOwnNames(t *testing.T) {
 	}
 }
 
+// GEMINI_API_KEY is a tool's key in a claude-code role and the model key in an
+// antigravity run, so it is reserved in the second alone.
+func TestAntigravitysOwnNamesAreReservedOnlyInItsRuns(t *testing.T) {
+	for _, name := range []string{"GEMINI_API_KEY", "gemini_api_key", "AGY_CLI_DISABLE_AUTO_UPDATE",
+		"ANTIGRAVITY_X", "GOOGLE_GEMINI_BASE_URL"} {
+		if AgentEnvNameFor(AgentAntigravity, name) == nil {
+			t.Errorf("%q was accepted in an antigravity run", name)
+		}
+		for _, agent := range []AgentType{AgentClaudeCode, AgentCodex, AgentOpenCode, ""} {
+			if err := AgentEnvNameFor(agent, name); err != nil {
+				t.Errorf("%q was refused for %q: %v", name, agent, err)
+			}
+		}
+	}
+	if err := AgentEnvNameFor(AgentAntigravity, "GOOGLE_APPLICATION_CREDENTIALS"); err != nil {
+		t.Errorf("gcloud's variable was refused: %v", err)
+	}
+	if AgentEnvNameFor(AgentAntigravity, "ANTHROPIC_BASE_URL") == nil {
+		t.Error("a name every run reserves was accepted")
+	}
+}
+
 func TestAClaudeCodeSettingIsPassedOnUnlessItChoosesACredentialOrAnEndpoint(t *testing.T) {
 	for _, name := range []string{"CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS", "CLAUDE_CODE_MAX_OUTPUT_TOKENS",
 		"CLAUDE_CODE_SUBAGENT_MODEL", "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"} {

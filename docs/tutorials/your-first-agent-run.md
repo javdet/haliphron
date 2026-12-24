@@ -62,8 +62,8 @@ helm install haliphron deploy/charts/haliphron \
 ```
 
 We did not name an agent image: the chart defaults to the one its release was
-cut with, `javdet/haliphron-agent:<appVersion>`. A real installation pins it by
-digest.
+cut with, for claude-code `javdet/haliphron-agent-claude-code:<appVersion>`. A
+real installation pins it by digest.
 
 Helm prints a summary, then release notes telling us which listeners are
 running. Notice the line naming the REST listener on port 8080 — that is the

@@ -95,10 +95,14 @@ spent:
   naming `llm-api-key` or `git-token`) is only on the pod's stderr (see [Go
   into the cluster](#go-into-the-cluster-if-you-have-to)). See [how to give
   runs a git token and a model key](provide-run-credentials.md).
-- **`CredentialMismatch`** — a Claude subscription token given to a codex or
-  opencode run. Point the role at a key for its agent.
+- **`CredentialMismatch`** — a Claude subscription token given to a run of
+  another agent than claude-code. Point the role at a key for its agent.
+- **`WrongAgentImage`** — the role's `image`, or the installation's image for the
+  agent, carries another agent. Like a missing key, it stops the pod before its
+  first phase, so it is only on the pod's stderr.
 - **`MCPServersUnavailable`** — MCP servers that did not come up, caught by
-  the `mcp-verify` phase.
+  the `mcp-verify` phase. For antigravity, `MCPTransportUnsupported` is a server
+  of the legacy `sse` type, which that CLI does not speak.
 - **`EnvironmentMissing`** — one of the role's
   [environments](../reference/role-spec.md#environments) is not mounted or is
   empty in the pod. Fix the cluster's `agents.environments` entry.

@@ -2,7 +2,8 @@
 # exercises the templates rather than stopping at the first required value.
 # Not an example installation: see values.yaml for what these should be.
 agent:
-  image: ghcr.io/automagicops/haliphron-agent@sha256:0000000000000000000000000000000000000000000000000000000000000000
+  images:
+    claude-code: ghcr.io/automagicops/haliphron-agent-claude-code@sha256:0000000000000000000000000000000000000000000000000000000000000000
 database:
   existingSecret: haliphron-database
 objectStorage:

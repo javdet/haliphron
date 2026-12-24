@@ -86,13 +86,14 @@ spec:
             properties:
               agent:
                 description: |-
-                  AgentType selects the runtime inside the agent image. One image serves all
-                  three; the variable switches authentication, MCP config rendering, the
-                  command line and the output parser.
+                  AgentType selects the agent CLI. Each has an image of its own, and the
+                  variable switches authentication, MCP config rendering, the command line and
+                  the output parser in the entrypoint all of them share.
                 enum:
                 - claude-code
                 - codex
                 - opencode
+                - antigravity
                 maxLength: 32
                 type: string
               clusterSelector:

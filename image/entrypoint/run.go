@@ -57,6 +57,12 @@ type Run struct {
 	// an opencode run, which the launch's permission rules have to name. Empty
 	// for the other runtimes.
 	openCode openCodeImports
+	// agyPlugins are the plugins installed for an antigravity run, by name, and
+	// the marketplace each came from.
+	agyPlugins map[string]string
+	// mcpProxy carries an antigravity run's calls to its remote MCP servers.
+	// Nil until the first is configured; it lives as long as the run.
+	mcpProxy *mcpProxy
 	// inputs are the files the inputs phase put in DirInputs, verified, in
 	// manifest order. Empty when the run has none.
 	inputs []fetchedInput

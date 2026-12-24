@@ -39,7 +39,7 @@ reference](../reference/rest-api.md#post-apiv1runs) for the full list.
 ```
 
 `role` names a [role](define-a-role.md), which supplies the tools, MCP
-servers, plugins, resources and model key. `agent` is `claude-code`, `codex` or
+servers, plugins, resources and model key. `agent` is `claude-code`, `codex`, `antigravity` or
 `opencode`, and with `model` and `max_turns` it overrides the role; nothing
 else in the role can be overridden from a run. A run cannot choose its model
 key: it gets the role's, or the default key of its agent.

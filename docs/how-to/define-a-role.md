@@ -34,7 +34,7 @@ The spec is **camelCase**, unlike the rest of the public API. The name in the
 URL is lower-case letters, digits, `-`, `_` and `.`, starting and ending with a
 letter or a digit; `Infra Coder` is refused with a 422.
 
-`agent` is `claude-code`, `codex` or `opencode`. Saving checks the plugins,
+`agent` is `claude-code`, `codex`, `opencode` or `antigravity`. Saving checks the plugins,
 the file names, the secret variables, the environment names, the model key and
 the lengths of `description` (1 KiB) and `systemPrompt` (32 KiB), and refuses a
 mistake with a 422 naming the field. It does not check the `resources`
@@ -88,7 +88,9 @@ the pod recomputes it.
 ```
 
 The `mcp-verify` phase proves the servers came up before the agent starts. A
-server that does not answer fails the run with exit 30.
+server that does not answer fails the run with exit 30. An antigravity run
+speaks streamable HTTP and stdio only: a server of the `sse` transport fails it
+too.
 
 Agent pods reach only the CIDRs allowed by the agents' NetworkPolicy, which
 excludes the cluster's own private ranges by default. An MCP server on an
@@ -171,6 +173,12 @@ packages** in the form):
 -d '{"agent": "opencode", "plugins": {"opencode": ["opencode-wakatime@1.2.0"]}}'
 ```
 
+### antigravity runs
+
+Google's Antigravity CLI installs the role's plugins from the same marketplaces:
+their skills, agents, commands and MCP servers, without their hooks. Google's own
+marketplace needs a Google account, so a run cannot use it.
+
 ### Letting a repository choose instead
 
 By default only the role's list is installed. A repository is untrusted input,
@@ -190,13 +198,19 @@ Then a repository's own `.claude/settings.<role>.json` — its
 `extraKnownMarketplaces` and `enabledPlugins` — overrides the role's list.
 Falling back, in order: that file, then the role's list, then the repository's
 plain `.claude/settings.json`, then nothing. Those files are claude-code's
-format, so only a claude-code run reads them; a codex or opencode run takes its
+format, so only a claude-code run reads them; a run of any other agent takes its
 plugin list from the role alone.
 
 An opencode run also loads the repository's `opencode.json`, `.opencode/` and
 `AGENTS.md` only under a role that trusts the repository. opencode has one switch
 for all of them, so without it the repository's `AGENTS.md` is not read either:
 put what matters in the role's `systemPrompt`, or turn the trust on.
+
+An antigravity run loads the repository's `.agents/` — hooks, MCP servers,
+plugins, agents, skills — only under a role that trusts the repository, because
+that CLI runs them without asking. Without the trust its `AGENTS.md` and
+`GEMINI.md` are not loaded either, but the agent is told where they are and may
+read them. It never reads `CLAUDE.md`.
 
 ### If a marketplace is on an internal host
 

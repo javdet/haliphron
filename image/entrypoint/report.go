@@ -128,10 +128,13 @@ func (r *Run) agentVersion() string {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	// The CLI's command is the agent's name, except Claude Code's.
+	// The CLI's command is the agent's name, with two exceptions.
 	path := string(r.cfg.Agent)
-	if r.cfg.Agent == runv1.AgentClaudeCode {
+	switch r.cfg.Agent {
+	case runv1.AgentClaudeCode:
 		path = "claude"
+	case runv1.AgentAntigravity:
+		path = agyCommand
 	}
 	result, err := r.commander.Run(ctx, Command{
 		Path: path, Args: []string{"--version"},

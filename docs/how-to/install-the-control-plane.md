@@ -11,9 +11,11 @@ You need:
   (`--set postgresql.enabled=true`) for an evaluation. Do not use that for an
   installation that has to survive a year: the subchart pins no image tag safe
   to run unattended, and the database holds the system of record.
-- **An agent image, pinned by digest.** The chart defaults to the tag of its
-  own release, `javdet/haliphron-agent:<appVersion>`; a digest is what makes
-  it reproducible.
+- **An agent image for each agent you will run, pinned by digest.** Each agent
+  has an image of its own, `javdet/haliphron-agent-<agent>`, set in
+  `agent.images.<agent>`. The chart defaults to the tags of its own release; a
+  digest is what makes a run reproducible. An agent whose image is empty is
+  refused when a run names it; the default agent's must be set.
 - **`helm dependency build`**, run before install whether or not you enable a
   subchart:
 
@@ -35,7 +37,7 @@ The only credential you have to produce is the one only you know:
 helm install haliphron deploy/charts/haliphron \
   --namespace haliphron --create-namespace \
   --set database.dsn='postgres://haliphron:...@postgres:5432/haliphron?sslmode=require' \
-  --set agent.image=javdet/haliphron-agent@sha256:... \
+  --set agent.images.claude-code=javdet/haliphron-agent-claude-code@sha256:... \
   --set ingress.api.enabled=true --set ingress.api.host=haliphron.example.com \
   --set ingress.cluster.enabled=true --set ingress.cluster.host=clusters.haliphron.example.com
 ```
@@ -67,7 +69,7 @@ helm install haliphron deploy/charts/haliphron \
   --namespace haliphron \
   --set database.existingSecret=haliphron-database \
   --set encryption.existingSecret=haliphron-kek \
-  --set agent.image=javdet/haliphron-agent@sha256:... \
+  --set agent.images.claude-code=javdet/haliphron-agent-claude-code@sha256:... \
   --set ingress.api.enabled=true --set ingress.api.host=haliphron.example.com \
   --set ingress.cluster.enabled=true --set ingress.cluster.host=clusters.haliphron.example.com
 ```

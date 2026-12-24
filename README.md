@@ -11,7 +11,7 @@
 
 # Haliphron
 
-Run headless coding agents — claude-code, codex, opencode — as one-shot Kubernetes Jobs,
+Run headless coding agents — claude-code, codex, opencode, antigravity — as one-shot Kubernetes Jobs,
 or as containers on a single Docker host, on request from a REST API, MCP, a chat bot
 (Mattermost, Slack, Telegram), an Alertmanager alert, a schedule or a web UI.
 
@@ -117,8 +117,8 @@ make fake-test
 make db-test          # needs a real PostgreSQL
 make frontend-check   # type-check the UI
 
-make images           # backend, controller, dockerhost, frontend and the agent image
-make image-build      # the agent image alone
+make images           # backend, controller, dockerhost, frontend and the agent images
+make image-build      # the agent images alone; image-build-codex for one of them
 make chart-lint chart-template chart-package
 ```
 
@@ -137,7 +137,7 @@ helm dependency build deploy/charts/haliphron
 helm install haliphron deploy/charts/haliphron \
   --namespace haliphron --create-namespace \
   --set database.dsn='postgres://...' \
-  --set agent.image=javdet/haliphron-agent@sha256:...
+  --set agent.images.claude-code=javdet/haliphron-agent-claude-code@sha256:...
 ```
 
 Then install `deploy/charts/haliphron-runtime` into every cluster that should
