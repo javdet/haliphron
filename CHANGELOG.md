@@ -14,6 +14,11 @@ of `VERSION`, and it is the tag of the published images.
   for codex's tokens. Runs of one turn were right and do not change. Needs only
   the agent images. Runs already recorded, and what they added to
   `haliphron_agent_cost_usd_total`, keep the old numbers.
+- **codex's answer is read, and its sessions go on.** The agent image did not
+  know the events the codex CLI prints. A run's result was the raw event stream
+  instead of the answer, and a session ended `SessionLost` after its first turn.
+  The result is now codex's last message, and a session resumes the CLI's thread.
+  Needs only the codex image.
 
 ## 0.8.6 — 2026-12-24
 

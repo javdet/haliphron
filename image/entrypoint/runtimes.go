@@ -679,25 +679,33 @@ func codexGatewayArgs(gateway string) []string {
 
 // codexEvent is one line of `codex exec --json`.
 type codexEvent struct {
-	Type      string `json:"type"`
-	SessionID string `json:"session_id"`
-	Message   string `json:"message"`
-	Text      string `json:"text"`
-	// Error is turn.failed's; a bare "error" event uses Message.
-	Error struct {
+	Type string `json:"type"`
+	// ThreadID is thread.started's: the id `exec resume` takes.
+	ThreadID string `json:"thread_id"`
+	// Item is item.completed's: a message, a command, a warning.
+	Item struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	} `json:"item"`
+	// Message is a bare "error" event's; turn.failed uses Error.
+	Message string `json:"message"`
+	Error   struct {
 		Message string `json:"message"`
 	} `json:"error"`
 	Usage struct {
-		InputTokens       int64 `json:"input_tokens"`
-		OutputTokens      int64 `json:"output_tokens"`
-		CachedInputTokens int64 `json:"cached_input_tokens"`
+		InputTokens           int64 `json:"input_tokens"`
+		OutputTokens          int64 `json:"output_tokens"`
+		CachedInputTokens     int64 `json:"cached_input_tokens"`
+		CacheWriteInputTokens int64 `json:"cache_write_input_tokens"`
 	} `json:"usage"`
 }
 
+// Parse keeps the last message the agent completed: codex prints what it says
+// between its commands as messages too, and the answer is the last one, as
+// claude-code's result is.
 func (codex) Parse(stdout []byte) AgentResult {
 	// `exec resume` goes on counting from where the conversation stood.
 	result := AgentResult{Usage: &runv1.Usage{}, Running: runningTotals{Tokens: true}}
-	var text []string
 
 	for _, line := range strings.Split(string(stdout), "\n") {
 		line = strings.TrimSpace(line)
@@ -708,14 +716,14 @@ func (codex) Parse(stdout []byte) AgentResult {
 		if err := json.Unmarshal([]byte(line), &event); err != nil {
 			continue
 		}
-		if event.SessionID != "" {
-			result.SessionID = event.SessionID
-			result.Usage.SessionID = event.SessionID
-		}
 		switch event.Type {
-		case "item.completed", "agent_message", "message":
-			if msg := orDefault(event.Message, event.Text); msg != "" {
-				text = append(text, msg)
+		case "thread.started":
+			result.SessionID = event.ThreadID
+			result.Usage.SessionID = event.ThreadID
+		case "item.completed":
+			// An item of type "error" is a warning the turn goes on after.
+			if event.Item.Type == "agent_message" && strings.TrimSpace(event.Item.Text) != "" {
+				result.Text = event.Item.Text
 			}
 		case "error", "turn.failed":
 			// The last one wins, as with usage: codex retries and reports each
@@ -730,16 +738,15 @@ func (codex) Parse(stdout []byte) AgentResult {
 			result.Usage.InputTokens = event.Usage.InputTokens
 			result.Usage.OutputTokens = event.Usage.OutputTokens
 			result.Usage.CacheReadTokens = event.Usage.CachedInputTokens
+			result.Usage.CacheWriteTokens = event.Usage.CacheWriteInputTokens
 			result.Usage.NumTurns++
 		}
 	}
-	if len(text) == 0 {
+	if result.Text == "" {
 		// Nothing recognisable. Keeping the raw stream is worth more than an
 		// empty result: somebody will read it.
 		result.Text = string(stdout)
-		return result
 	}
-	result.Text = strings.Join(text, "\n\n")
 	return result
 }
 

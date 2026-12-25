@@ -1083,6 +1083,8 @@ role's `image` replaces that choice, and has to carry the role's agent.
 | `maxTurns` | `--max-turns` | — | `steps` on the run's agent | counted by the hook |
 | `mcpServers` | `--mcp-config` (JSON) | `[mcp_servers.*]` in `config.toml` | `mcp.servers` in `opencode.json`, `codemode: false`, `oauth: false` | `mcp_config.json`, through the entrypoint's proxy — see below |
 | system prompt | `--append-system-prompt` | a prompt prefix | an `instructions` file | a prompt prefix |
+| answer in the output | `result` | the `text` of the last `item.completed` of type `agent_message` | the text of the last message | the agent's messages no tool call followed |
+| conversation id | `session_id` | `thread_id` of `thread.started` | `sessionID` | `conversation_id` |
 | cost in the output | `total_cost_usd` | `input_tokens` / `output_tokens` | `cost` and `tokens` of each `step_finish`, summed | no cost; the tokens of each step, summed. What subagents spent is not reported |
 
 **The main trap is the asymmetry.** codex has no analogue of `--allowedTools`

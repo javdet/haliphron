@@ -1167,8 +1167,7 @@ func TestUsageIsNormalisedForBothRuntimes(t *testing.T) {
 		h.commander.handle = func(c entrypoint.Command) (entrypoint.CommandResult, error) {
 			if c.Path == "codex" && len(c.Args) > 0 && c.Args[0] == "exec" {
 				time.Sleep(2 * time.Millisecond)
-				c.Stdout.Write([]byte(`{"type":"agent_message","session_id":"s1","message":"done"}` + "\n"))
-				c.Stdout.Write([]byte(`{"type":"turn.completed","usage":{"input_tokens":900,"output_tokens":120,"cached_input_tokens":40}}` + "\n"))
+				fmt.Fprint(c.Stdout, codexEvents("done", 1))
 			}
 			return entrypoint.CommandResult{}, nil
 		}
@@ -1178,8 +1177,15 @@ func TestUsageIsNormalisedForBothRuntimes(t *testing.T) {
 			t.Fatalf("exit %d (%v)", code, run.Failure())
 		}
 		usage := run.Report().Usage
-		if usage == nil || usage.InputTokens != 900 || usage.OutputTokens != 120 {
+		if usage == nil || usage.InputTokens != 900 || usage.OutputTokens != 100 || usage.CacheReadTokens != 40 {
 			t.Fatalf("token counts are wrong: %+v", usage)
+		}
+		if usage.SessionID != codexThread {
+			t.Errorf("the session id is %q, want %q", usage.SessionID, codexThread)
+		}
+		if result := string(h.mustObject(runv1.StorageKeyResult)); !strings.Contains(result, "done") ||
+			strings.Contains(result, "thread.started") || strings.Contains(result, "Let me look.") {
+			t.Errorf("the result is not the agent's last message:\n%s", result)
 		}
 		// The fields are present for both, which is the whole point of
 		// normalising: a backend that branched on the runtime to read a usage
@@ -1312,7 +1318,7 @@ func TestARolesSystemPromptIsAppendedToTheBuiltInInstructionAndReplacesNothing(t
 				mu.Lock()
 				sent = string(stdin)
 				mu.Unlock()
-				c.Stdout.Write([]byte(`{"type":"agent_message","session_id":"s1","message":"done"}` + "\n"))
+				fmt.Fprint(c.Stdout, codexEvents("done", 1))
 			}
 			return entrypoint.CommandResult{}, nil
 		}

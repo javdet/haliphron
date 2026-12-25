@@ -328,9 +328,7 @@ func TestACodexSessionCountsEachTurnsTokensOnce(t *testing.T) {
 	h.commander.handle = func(c entrypoint.Command) (entrypoint.CommandResult, error) {
 		if c.Path == "codex" && len(c.Args) > 0 && c.Args[0] == "exec" {
 			launches++
-			fmt.Fprintln(c.Stdout, `{"type":"agent_message","session_id":"s1","message":"done"}`)
-			fmt.Fprintf(c.Stdout, `{"type":"turn.completed","usage":{"input_tokens":%d,"cached_input_tokens":%d,"output_tokens":%d}}`+"\n",
-				900*launches, 40*launches, 100*launches)
+			fmt.Fprint(c.Stdout, codexEvents(fmt.Sprintf("answer %d", launches), launches))
 		}
 		return entrypoint.CommandResult{}, nil
 	}
@@ -339,9 +337,21 @@ func TestACodexSessionCountsEachTurnsTokensOnce(t *testing.T) {
 		if u := turn.Usage; u.InputTokens != 900 || u.OutputTokens != 100 || u.CacheReadTokens != 40 {
 			t.Errorf("turn %d has usage %+v, want its own 900, 100 and 40", i+1, u)
 		}
+		if want := fmt.Sprintf("answer %d", i+1); turn.Reply.Text != want {
+			t.Errorf("turn %d answered %q, want %q", i+1, turn.Reply.Text, want)
+		}
 	}
 	if u := report.Usage; u.InputTokens != 2700 || u.OutputTokens != 300 || u.CacheReadTokens != 120 || u.NumTurns != 3 {
 		t.Errorf("the run has usage %+v, want 2700, 300, 120 and 3 turns", u)
+	}
+	resumed := 0
+	for _, c := range h.commander.invocations("codex") {
+		if containsPair(c.Args, "resume", codexThread) {
+			resumed++
+		}
+	}
+	if launches != 3 || resumed != 2 {
+		t.Errorf("%d launches, %d of them resuming the thread; want 3 and 2", launches, resumed)
 	}
 }
 

@@ -403,6 +403,33 @@ func claudeSummary(text string) string {
 	return string(body)
 }
 
+const codexThread = "01a2ac6d-3790-7133-883e-36ceaeb74aa2"
+
+// codexEvents is what `codex exec --json` 0.177.1 prints for a launch that runs
+// one command: a warning, a remark, the command, the answer, and the tokens of
+// the whole conversation, this being its launch-th launch of 900 in, 40 of them
+// cached, and 100 out.
+func codexEvents(answer string, launch int64) string {
+	lines := []map[string]any{
+		{"type": "thread.started", "thread_id": codexThread},
+		{"type": "item.completed", "item": map[string]any{"id": "item_0", "type": "error", "message": "Model metadata not found."}},
+		{"type": "turn.started"},
+		{"type": "item.completed", "item": map[string]any{"id": "item_1", "type": "agent_message", "text": "Let me look."}},
+		{"type": "item.completed", "item": map[string]any{"id": "item_2", "type": "command_execution",
+			"command": "ls", "aggregated_output": "README.md\n", "exit_code": 0, "status": "completed"}},
+		{"type": "item.completed", "item": map[string]any{"id": "item_3", "type": "agent_message", "text": answer}},
+		{"type": "turn.completed", "usage": map[string]any{"input_tokens": 900 * launch, "cached_input_tokens": 40 * launch,
+			"cache_write_input_tokens": 0, "output_tokens": 100 * launch, "reasoning_output_tokens": 0}},
+	}
+	var b strings.Builder
+	for _, line := range lines {
+		body, _ := json.Marshal(line)
+		b.Write(body)
+		b.WriteByte('\n')
+	}
+	return b.String()
+}
+
 // gitWithChanges makes a scripted git answer as though the agent edited files:
 // a dirty work tree, a commit, and a diff against the base.
 func gitWithChanges(inner func(entrypoint.Command) (entrypoint.CommandResult, error)) func(entrypoint.Command) (entrypoint.CommandResult, error) {
