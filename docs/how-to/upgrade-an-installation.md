@@ -318,6 +318,19 @@ its CRDs have the new fields and the new agent.
   agent image, controller and control plane. With an older one of them they are
   absent.
 
+## Upgrading to 0.8.7
+
+No migrations and no CRD changes. The fixes are in the agent images, which the
+control plane's chart names; if you pinned `agent.images.<agent>`, or a role has
+an `image` of its own, move those as well.
+
+- **The cost of sessions drops to what they cost.** claude-code runs with more
+  than one turn were charged for their earlier turns again. Runs already recorded
+  keep the old cost, so a graph over the upgrade shows a step down.
+- **codex runs work without a model gateway and without a repository**, their
+  result is the agent's answer instead of the raw event stream, and their
+  sessions go on after the first turn.
+
 ## Roll back
 
 ```sh
