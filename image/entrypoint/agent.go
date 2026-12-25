@@ -112,6 +112,9 @@ type AgentResult struct {
 	SessionID string
 	ExitCode  int32
 	Usage     *runv1.Usage
+	// Running says which amounts of Usage the CLI counted from the start of the
+	// conversation it resumed. phaseRun makes them the launch's own (ownUsage).
+	Running runningTotals
 	// Error is what the CLI itself reported as its failure — claude-code's
 	// is_error result, codex's error events — or empty. It is not the model's
 	// answer, and it is often the only explanation a crash leaves: a rejected
@@ -694,6 +697,7 @@ func phaseRun(ctx context.Context, r *Run) error {
 	if r.agent.Usage == nil {
 		r.agent.Usage = &runv1.Usage{}
 	}
+	r.ownUsage()
 	// Measured by the entrypoint rather than taken from the CLI. It is the one
 	// number in the usage record the backend can cross-check against the Job
 	// duration the controller observed, and a self-reported one would be worth

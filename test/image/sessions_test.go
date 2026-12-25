@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math/big"
 	"os"
 	"slices"
 	"strings"
@@ -30,13 +31,17 @@ func sessionRun(idle, lifetime, turns int32) controlplane.RunRequest {
 
 // conversation scripts a claude whose turns answer in order. Each answer may
 // leave a turn.json; a turn beyond the script answers "nothing more".
+//
+// Its cost is the conversation's so far, every earlier turn's included, while
+// tokens and turns are the launch's own: what claude-code 2.1.332 prints when
+// it resumes.
 type conversation struct {
 	h       *harness
 	mu      sync.Mutex
 	turn    int
 	answers []turnAnswer
 	prompts []string
-	session string
+	total   float64
 }
 
 type turnAnswer struct {
@@ -44,7 +49,20 @@ type turnAnswer struct {
 	turnJSON string
 	exit     int32
 	noID     bool
+	// cost is what this turn alone spends; 0.25 when nil.
+	cost *float64
+	// killed is a CLI stopped before it printed a result. What it spent is in
+	// the conversation all the same.
+	killed bool
+	// apiError is an is_error result: no tokens, and the total as it stood.
+	apiError bool
+	// recount starts the CLI's total over before this turn.
+	recount bool
+	// noTotal prints a total of zero and leaves the CLI's own as it was.
+	noTotal bool
 }
+
+func usd(v float64) *float64 { return &v }
 
 func (cv *conversation) handle(c entrypoint.Command) (entrypoint.CommandResult, error) {
 	if c.Path != "claude" || (len(c.Args) > 0 && (c.Args[0] == "mcp" || c.Args[0] == "--version" ||
@@ -65,6 +83,17 @@ func (cv *conversation) handle(c entrypoint.Command) (entrypoint.CommandResult, 
 		prompt = readAll(c)
 	}
 	cv.prompts = append(cv.prompts, prompt)
+	if a.recount {
+		cv.total = 0
+	}
+	switch {
+	case a.apiError, a.noTotal:
+	case a.cost != nil:
+		cv.total += *a.cost
+	default:
+		cv.total += 0.25
+	}
+	total := cv.total
 	cv.mu.Unlock()
 
 	if a.turnJSON != "" {
@@ -72,8 +101,18 @@ func (cv *conversation) handle(c entrypoint.Command) (entrypoint.CommandResult, 
 			cv.h.t.Errorf("writing turn.json: %v", err)
 		}
 	}
-	body := map[string]any{"result": a.text, "num_turns": 3, "total_cost_usd": 0.25,
-		"usage": map[string]any{"input_tokens": 1000, "output_tokens": 100}}
+	if a.killed {
+		return entrypoint.CommandResult{ExitCode: a.exit}, nil
+	}
+	tokens := map[string]any{"input_tokens": 1000, "output_tokens": 100}
+	if a.apiError {
+		tokens = map[string]any{"input_tokens": 0, "output_tokens": 0}
+	}
+	if a.noTotal {
+		total = 0
+	}
+	body := map[string]any{"result": a.text, "is_error": a.apiError, "num_turns": 3,
+		"total_cost_usd": total, "usage": tokens}
 	if !a.noID {
 		body["session_id"] = "sess_conversation"
 	}
@@ -190,6 +229,137 @@ func TestASessionAnswersAMessageInTheSameConversationAndEndsWhenTheAgentIsDone(t
 	}
 	if got := len(h.cp.Reports(h.prepared.RunID)); got != 1 {
 		t.Errorf("%d completions, want one for the whole session", got)
+	}
+}
+
+// converseTo runs a session to its end, sending one message after every turn
+// but the last, and returns the turns and the completion report.
+func converseTo(t *testing.T, h *harness, turns int32) ([]runv1.TurnReport, *runv1.CompletionReport) {
+	t.Helper()
+	wait := runSession(t, h)
+	for n := int32(1); n < turns; n++ {
+		if _, ok := h.cp.WaitForTurn(h.prepared.RunID, n, 30*time.Second); !ok {
+			t.Fatalf("turn %d was never reported", n)
+		}
+		h.cp.PushMessage(h.prepared.RunID, "go on")
+	}
+	run, _ := wait()
+	reported := h.cp.Turns(h.prepared.RunID)
+	if len(reported) != int(turns) {
+		t.Fatalf("%d turns reported, want %d", len(reported), turns)
+	}
+	return reported, run.Report()
+}
+
+// sameMoney compares amounts rather than spellings: "1" and "1.000000".
+func sameMoney(t *testing.T, got runv1.MoneyUSD, want string) bool {
+	t.Helper()
+	w, _ := new(big.Rat).SetString(want)
+	if got == "" {
+		return w.Sign() == 0
+	}
+	g, ok := new(big.Rat).SetString(string(got))
+	return ok && g.Cmp(w) == 0
+}
+
+// claude-code's cost is the conversation's so far. A turn is charged for what
+// it added, and the run for what the conversation came to.
+func TestASessionIsChargedForWhatEachTurnAddedAndNotForTheRunningTotal(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		answers []turnAnswer
+		turns   []string
+		total   string
+	}{
+		{"three turns of a dollar",
+			[]turnAnswer{{cost: usd(1)}, {cost: usd(1)}, {cost: usd(1)}},
+			[]string{"1", "1", "1"}, "3"},
+		{"cents add up exactly",
+			[]turnAnswer{{cost: usd(0.4354)}, {cost: usd(0.1)}, {cost: usd(0.2)}},
+			[]string{"0.4354", "0.1", "0.2"}, "0.7354"},
+		{"a turn the API refused costs nothing",
+			[]turnAnswer{{cost: usd(1)}, {apiError: true, exit: 1}, {cost: usd(1)}},
+			[]string{"1", "0", "1"}, "2"},
+		{"what a killed turn spent is in the next turn's",
+			[]turnAnswer{{cost: usd(1)}, {cost: usd(0.5), killed: true, exit: 143}, {cost: usd(1)}},
+			[]string{"1", "0", "1.5"}, "2.5"},
+		{"a total that starts over is taken as it is",
+			[]turnAnswer{{cost: usd(1)}, {cost: usd(0.5), recount: true}, {cost: usd(0.25)}},
+			[]string{"1", "0.5", "0.25"}, "1.75"},
+		{"a turn with no total does not make the next one pay again",
+			[]turnAnswer{{cost: usd(1)}, {noTotal: true}, {cost: usd(1)}},
+			[]string{"1", "0", "1"}, "2"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			h := newHarness(t, sessionRun(600, 3600, 3))
+			h.commander.handle = (&conversation{h: h, answers: tc.answers}).handle
+			turns, report := converseTo(t, h, 3)
+
+			var tokens int64
+			for i, turn := range turns {
+				if turn.Usage == nil {
+					t.Fatalf("turn %d has no usage", i+1)
+				}
+				if !sameMoney(t, turn.Usage.TotalCostUSD, tc.turns[i]) {
+					t.Errorf("turn %d cost %q, want %s", i+1, turn.Usage.TotalCostUSD, tc.turns[i])
+				}
+				tokens += turn.Usage.InputTokens
+			}
+			if !sameMoney(t, report.Usage.TotalCostUSD, tc.total) {
+				t.Errorf("the run cost %q, want %s", report.Usage.TotalCostUSD, tc.total)
+			}
+			// claude-code's tokens are the launch's own and are only added up.
+			if report.Usage.InputTokens != tokens {
+				t.Errorf("the run has %d input tokens, its turns %d", report.Usage.InputTokens, tokens)
+			}
+		})
+	}
+}
+
+// codex counts tokens from the start of the conversation, as claude-code does
+// its cost.
+func TestACodexSessionCountsEachTurnsTokensOnce(t *testing.T) {
+	t.Parallel()
+	req := sessionRun(600, 3600, 3)
+	req.Agent = runv1.AgentCodex
+	h := newHarness(t, req)
+	var launches int64
+	h.commander.handle = func(c entrypoint.Command) (entrypoint.CommandResult, error) {
+		if c.Path == "codex" && len(c.Args) > 0 && c.Args[0] == "exec" {
+			launches++
+			fmt.Fprintln(c.Stdout, `{"type":"agent_message","session_id":"s1","message":"done"}`)
+			fmt.Fprintf(c.Stdout, `{"type":"turn.completed","usage":{"input_tokens":%d,"cached_input_tokens":%d,"output_tokens":%d}}`+"\n",
+				900*launches, 40*launches, 100*launches)
+		}
+		return entrypoint.CommandResult{}, nil
+	}
+	turns, report := converseTo(t, h, 3)
+	for i, turn := range turns {
+		if u := turn.Usage; u.InputTokens != 900 || u.OutputTokens != 100 || u.CacheReadTokens != 40 {
+			t.Errorf("turn %d has usage %+v, want its own 900, 100 and 40", i+1, u)
+		}
+	}
+	if u := report.Usage; u.InputTokens != 2700 || u.OutputTokens != 300 || u.CacheReadTokens != 120 || u.NumTurns != 3 {
+		t.Errorf("the run has usage %+v, want 2700, 300, 120 and 3 turns", u)
+	}
+}
+
+// opencode reports each step's own amounts, in a resumed session as well.
+func TestAnOpenCodeSessionAddsItsTurnsUp(t *testing.T) {
+	t.Parallel()
+	req := sessionRun(600, 3600, 2)
+	req.Agent = runv1.AgentOpenCode
+	h := openCodeHarness(t, req)
+	h.commander.handle = openCodeScript(h)
+	turns, report := converseTo(t, h, 2)
+	for i, turn := range turns {
+		if !sameMoney(t, turn.Usage.TotalCostUSD, "0.375") || turn.Usage.InputTokens != 3000 {
+			t.Errorf("turn %d has usage %+v", i+1, turn.Usage)
+		}
+	}
+	if !sameMoney(t, report.Usage.TotalCostUSD, "0.75") || report.Usage.InputTokens != 6000 {
+		t.Errorf("the run has usage %+v, want both turns'", report.Usage)
 	}
 }
 

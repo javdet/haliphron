@@ -43,6 +43,8 @@ type sessionState struct {
 	started time.Time
 	// usage is the sum of every turn's, for the completion report.
 	usage runv1.Usage
+	// counted is the CLI's own running totals as it last gave them.
+	counted runv1.Usage
 	// end is why the session ended, once it has.
 	end runv1.SessionEndReason
 }
@@ -416,6 +418,48 @@ func sessionPrompt(turnPath string) string {
 		"session can end.\n"
 }
 
+// runningTotals names the amounts a CLI counts from the start of the
+// conversation, in a launch that resumes it as well: claude-code its cost,
+// codex its tokens (§14a).
+type runningTotals struct {
+	Cost, Tokens bool
+}
+
+// ownUsage turns the CLI's running totals into what this launch added to them,
+// so that a turn's usage is its own and the session's is the sum of its turns'.
+//
+// A total of zero says nothing and leaves the last one standing. So does a turn
+// stopped before the CLI printed a result: what it spent shows in the next
+// turn's. A total lower than the last one is a count that started over, and is
+// this launch's whole.
+func (r *Run) ownUsage() {
+	if r.session == nil {
+		return
+	}
+	u, last := r.agent.Usage, &r.session.counted
+	if r.agent.Running.Cost {
+		if total, ok := parseMoney(u.TotalCostUSD); ok && total.Sign() > 0 {
+			if before, ok := parseMoney(last.TotalCostUSD); ok && total.Cmp(before) >= 0 {
+				u.TotalCostUSD, last.TotalCostUSD = formatMoney(new(big.Rat).Sub(total, before)), u.TotalCostUSD
+			} else {
+				last.TotalCostUSD = u.TotalCostUSD
+			}
+		}
+	}
+	if r.agent.Running.Tokens && (u.InputTokens > 0 || u.OutputTokens > 0) {
+		total := *u
+		if u.InputTokens >= last.InputTokens && u.OutputTokens >= last.OutputTokens &&
+			u.CacheReadTokens >= last.CacheReadTokens && u.CacheWriteTokens >= last.CacheWriteTokens {
+			u.InputTokens -= last.InputTokens
+			u.OutputTokens -= last.OutputTokens
+			u.CacheReadTokens -= last.CacheReadTokens
+			u.CacheWriteTokens -= last.CacheWriteTokens
+		}
+		last.InputTokens, last.OutputTokens = total.InputTokens, total.OutputTokens
+		last.CacheReadTokens, last.CacheWriteTokens = total.CacheReadTokens, total.CacheWriteTokens
+	}
+}
+
 // addUsage adds one turn's usage to the session's sum.
 func addUsage(sum *runv1.Usage, u *runv1.Usage) {
 	if u == nil {
@@ -446,14 +490,18 @@ func addMoney(a, b runv1.MoneyUSD) runv1.MoneyUSD {
 	if a == "" {
 		return b
 	}
-	x, ok1 := new(big.Rat).SetString(string(a))
-	y, ok2 := new(big.Rat).SetString(string(b))
+	x, ok1 := parseMoney(a)
+	y, ok2 := parseMoney(b)
 	if !ok1 || !ok2 {
 		return a
 	}
-	s := new(big.Rat).Add(x, y).FloatString(6)
-	s = strings.TrimRight(strings.TrimRight(s, "0"), ".")
-	return runv1.MoneyUSD(s)
+	return formatMoney(new(big.Rat).Add(x, y))
+}
+
+func parseMoney(m runv1.MoneyUSD) (*big.Rat, bool) { return new(big.Rat).SetString(string(m)) }
+
+func formatMoney(v *big.Rat) runv1.MoneyUSD {
+	return runv1.MoneyUSD(strings.TrimRight(strings.TrimRight(v.FloatString(6), "0"), "."))
 }
 
 // truncateUTF8 cuts s to at most n bytes without splitting a character.

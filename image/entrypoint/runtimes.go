@@ -500,6 +500,9 @@ func (claudeCode) Parse(stdout []byte) AgentResult {
 			CacheWriteTokens: parsed.Usage.CacheCreationInputTokens,
 			SessionID:        parsed.SessionID,
 		},
+		// With --resume the cost includes every earlier turn's; the tokens and
+		// the turns are this launch's alone.
+		Running: runningTotals{Cost: true},
 	}
 	if parsed.IsError {
 		// A rejected key or an unreachable API ends here, on stdout, with an
@@ -692,7 +695,8 @@ type codexEvent struct {
 }
 
 func (codex) Parse(stdout []byte) AgentResult {
-	result := AgentResult{Usage: &runv1.Usage{}}
+	// `exec resume` goes on counting from where the conversation stood.
+	result := AgentResult{Usage: &runv1.Usage{}, Running: runningTotals{Tokens: true}}
 	var text []string
 
 	for _, line := range strings.Split(string(stdout), "\n") {

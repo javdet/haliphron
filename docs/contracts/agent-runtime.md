@@ -1625,10 +1625,29 @@ the clock is. The pod has no inbound port in this either.
 entrypoint posts a `TurnReport` to `{callback}/turns`: the turn number, the
 highest seq it answered (`consumedSeq`, 0 for turn 1), its exit code and reason,
 the reply — the CLI's final message, redacted, at most 64 KiB, with the state
-and questions of `turn.json` — and that turn's usage. The controller answers 200
+and questions of `turn.json` — and that turn's usage, its own and no earlier
+turn's (see below). The controller answers 200
 once the report is on its volume. The post is retried like the completion
 webhook (section 13) and then given up: the turn is persisted whatever happens
 to its report, and the next turn may start.
+
+**A turn's usage is what that turn added.** Some CLIs, resuming a conversation,
+go on counting from its start, and the entrypoint subtracts what they had
+counted before:
+
+| Runtime | Counted from the start of the conversation | The launch's own |
+|---|---|---|
+| `claude-code` | `total_cost_usd` | tokens, turns |
+| `codex` | tokens | — (it reports no cost) |
+| `opencode` | — | cost and tokens, per step |
+| `antigravity` | the totals of its `result`, which are not read | tokens, per step |
+
+`durationMs` is measured by the entrypoint and is always the turn's own. A total
+of zero, or a turn stopped before the CLI printed a result, leaves the last
+total standing: what a stopped turn spent, when the CLI kept it, is in the next
+turn's usage. A total lower than the last one is a count that started over, and
+is that turn's whole. Check the table against the real CLI before raising its
+version.
 
 **Each turn is durable before the next one starts**, for the same reason
 `persist` follows the result at once in section 3. `result.md` and
@@ -1916,6 +1935,7 @@ needs a kubelet.
 - [ ] no schema and no file → success, `data: {}`
 - [ ] the agent produced no text → `result.md` exists and contains the stub
 - [ ] `usage` is normalized: claude-code gives cost, codex gives tokens, opencode gives both per step and they are summed, antigravity gives tokens per step and they are summed, and the fields are present for all four
+- [ ] a session's usage is the sum of its turns', each turn's its own: a cost or tokens the CLI counts from the start of the conversation are charged once
 - [ ] `usage.rateLimits` holds the last reading of each window of a Claude subscription, and is absent for a key billed per token
 - [ ] each reading in `usage.rateLimits` has `observedAt`, when the agent was told
 - [ ] with a Claude subscription key, claude-code runs with `--output-format stream-json --verbose`, and with any other key with `--output-format json`

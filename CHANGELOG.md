@@ -3,6 +3,18 @@
 All notable changes to Haliphron are recorded here. The version is the content
 of `VERSION`, and it is the tag of the published images.
 
+## Unreleased
+
+### Fixed
+
+- **A session costs what it cost.** When it resumes a conversation, claude-code
+  reports the cost of the whole conversation so far, and the agent image added
+  that up as the price of each turn: three turns of a dollar came to 6 instead of
+  3. Each turn is now charged for what it added, and so is the run. The same goes
+  for codex's tokens. Runs of one turn were right and do not change. Needs only
+  the agent images. Runs already recorded, and what they added to
+  `haliphron_agent_cost_usd_total`, keep the old numbers.
+
 ## 0.8.6 — 2026-12-24
 
 ### Added
