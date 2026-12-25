@@ -98,6 +98,12 @@ type RoleSpec struct {
 	// which the agent says what it is doing while it works. Off when absent.
 	// +optional
 	ReportProgress bool `json:"reportProgress,omitempty"`
+
+	// Delegation tells the role's agent that it may start other agents, and
+	// how: a short text in front of SystemPrompt. It grants nothing, and a role
+	// without it can still call run_agent. Off when absent.
+	// +optional
+	Delegation bool `json:"delegation,omitempty"`
 }
 
 // SecretEnvVar is one variable of a role's secretEnv.
