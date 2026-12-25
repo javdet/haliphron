@@ -318,6 +318,46 @@ func TestCodexReachesAGatewayAsAModelProviderOfItsOwn(t *testing.T) {
 	}
 }
 
+// codex exec signs in to OpenAI with CODEX_API_KEY alone, and refuses to start
+// outside a git repository without its flag. A gateway's key stays the
+// gateway's: codex reads it from the variable its provider names.
+func TestCodexSignsInAndStartsWithoutARepository(t *testing.T) {
+	t.Parallel()
+	for name, behindGateway := range map[string]bool{"OpenAI": false, "gateway": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			secrets := map[string]string{runv1.SecretKeyLLMAPIKey: "sk-the-model-key"}
+			if behindGateway {
+				secrets[runv1.SecretKeyLLMBaseURL] = gateway
+			}
+			h := newHarness(t, controlplane.RunRequest{Prompt: "hello", Agent: runv1.AgentCodex, Secrets: secrets})
+			h.commander.handle = agentScript(h, "done", "")
+			if run, code := h.executeRun(); code != runv1.ExitSuccess {
+				t.Fatalf("exit %d (%v)", code, run.Failure())
+			}
+			launched := false
+			for _, c := range h.commander.invocations("codex") {
+				if len(c.Args) == 0 || c.Args[0] != "exec" {
+					continue
+				}
+				launched = true
+				if !slices.Contains(c.Args, "--skip-git-repo-check") {
+					t.Errorf("codex would refuse to start: %q", c.Args)
+				}
+				if !slices.Contains(c.Env, "OPENAI_API_KEY=sk-the-model-key") {
+					t.Error("OPENAI_API_KEY is not the model key")
+				}
+				if got := slices.Contains(c.Env, "CODEX_API_KEY=sk-the-model-key"); got == behindGateway {
+					t.Errorf("CODEX_API_KEY given: %v", got)
+				}
+			}
+			if !launched {
+				t.Fatal("codex was never launched")
+			}
+		})
+	}
+}
+
 // A subscription token is good at Anthropic only. Paired with a gateway it
 // would be handed to whoever runs the gateway, so the pair is refused before
 // any model call even though the backend refuses to store it.

@@ -1071,7 +1071,7 @@ role's `image` replaces that choice, and has to carry the role's agent.
 
 | haliphron concept | claude-code | codex | opencode (2.x) | antigravity (`agy` 1.6) |
 |---|---|---|---|---|
-| model key | `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN`; a Claude subscription token (`sk-ant-oat…`) as `CLAUDE_CODE_OAUTH_TOKEN` alone | `OPENAI_API_KEY`; a subscription token is refused with `CredentialMismatch` | `HALIPHRON_LLM_API_KEY`, named in the provider's `env`; a subscription token is refused with `CredentialMismatch` | `GEMINI_API_KEY`, with `modelProvider: "gemini"` in `settings.json`, without which the key is not used; a subscription token is refused with `CredentialMismatch` |
+| model key | `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN`; a Claude subscription token (`sk-ant-oat…`) as `CLAUDE_CODE_OAUTH_TOKEN` alone | `OPENAI_API_KEY`, and `CODEX_API_KEY`, which is what `codex exec` signs in with, unless there is a gateway; a subscription token is refused with `CredentialMismatch` | `HALIPHRON_LLM_API_KEY`, named in the provider's `env`; a subscription token is refused with `CredentialMismatch` | `GEMINI_API_KEY`, with `modelProvider: "gemini"` in `settings.json`, without which the key is not used; a subscription token is refused with `CredentialMismatch` |
 | model | `ANTHROPIC_MODEL` and `--model` | `OPENAI_MODEL` and `-m` | `--model <provider>/<model>` | `--model` |
 | model gateway (`llm-base-url`) | `ANTHROPIC_BASE_URL` = the root, the key as `ANTHROPIC_AUTH_TOKEN` only, `ANTHROPIC_API_KEY` set empty, every `ANTHROPIC_DEFAULT_*_MODEL` and `ANTHROPIC_SMALL_FAST_MODEL` pinned to the run's model; a subscription token is refused with `CredentialMismatch` | `-c model_provider=…` declaring a provider at the root + `/v1`, `wire_api = "responses"`, `env_key = "OPENAI_API_KEY"` | a provider `haliphron-gateway`, package `@opencode/ai/providers/openai-compatible`, `baseURL` = the root + `/v1`, the run's model declared on it | `GOOGLE_GEMINI_BASE_URL` = the root, which has to serve the Gemini API (`/v1beta/models/…`); the run's model declared in `customModels`, and subagents kept on it |
 | model name | `provider/` stripped; passed as written when there is a gateway, which routes by it | the same | passed as written — the qualifier is how opencode picks the provider; a bare `claude-*`, `gpt-*`/`o*`, `gemini-*` is qualified for it; behind a gateway, `haliphron-gateway/<as written>` | `provider/` stripped; passed as written when there is a gateway |
@@ -1083,6 +1083,7 @@ role's `image` replaces that choice, and has to carry the role's agent.
 | `maxTurns` | `--max-turns` | — | `steps` on the run's agent | counted by the hook |
 | `mcpServers` | `--mcp-config` (JSON) | `[mcp_servers.*]` in `config.toml` | `mcp.servers` in `opencode.json`, `codemode: false`, `oauth: false` | `mcp_config.json`, through the entrypoint's proxy — see below |
 | system prompt | `--append-system-prompt` | a prompt prefix | an `instructions` file | a prompt prefix |
+| a run without a repository | — | `--skip-git-repo-check`, always | — | — |
 | answer in the output | `result` | the `text` of the last `item.completed` of type `agent_message` | the text of the last message | the agent's messages no tool call followed |
 | conversation id | `session_id` | `thread_id` of `thread.started` | `sessionID` | `conversation_id` |
 | cost in the output | `total_cost_usd` | `input_tokens` / `output_tokens` | `cost` and `tokens` of each `step_finish`, summed | no cost; the tokens of each step, summed. What subagents spent is not reported |
@@ -1595,7 +1596,7 @@ received since as its prompt, and goes through `run`, `parse`, `output` and
 | Runtime | Turn 1 | A later turn |
 |---|---|---|
 | `claude-code` | as in section 8 | the same arguments plus `--resume <session id>`, the id from turn 1's result |
-| `codex` | as in section 8 | `codex exec resume <session id>` with the same options |
+| `codex` | as in section 8 | `codex exec … resume <session id>` with the same options |
 | `opencode` | as in section 8 | the same arguments plus `--session <session id>` |
 | `antigravity` | as in section 8 | the same arguments plus `--conversation <session id>` |
 

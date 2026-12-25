@@ -19,6 +19,11 @@ of `VERSION`, and it is the tag of the published images.
   instead of the answer, and a session ended `SessionLost` after its first turn.
   The result is now codex's last message, and a session resumes the CLI's thread.
   Needs only the codex image.
+- **codex runs without a model gateway, and without a repository.** The key was
+  given only as `OPENAI_API_KEY`, which `codex exec` does not sign in with; it now
+  has `CODEX_API_KEY` too when there is no gateway. A run with no repository was
+  refused by the CLI ("Not inside a trusted directory") unless the role bypassed
+  permissions. Needs only the codex image.
 
 ## 0.8.6 — 2026-12-24
 

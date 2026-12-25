@@ -524,11 +524,19 @@ type codex struct{}
 func (codex) Name() runv1.AgentType { return runv1.AgentCodex }
 
 func (codex) Env(r *Run) []string {
-	return append(baseEnv(r),
+	env := append(baseEnv(r),
 		"OPENAI_API_KEY="+r.secrets.LLMAPIKey,
 		"OPENAI_MODEL="+r.modelID(),
 		"CODEX_HOME="+filepath.Join(r.layout.Home, ".codex"),
 	)
+	if r.gateway() == "" {
+		// The only variable `codex exec` signs in to OpenAI with: given
+		// OPENAI_API_KEY alone it is not logged in. Behind a gateway the
+		// provider names its own variable, and the gateway's key is no
+		// business of OpenAI's.
+		env = append(env, "CODEX_API_KEY="+r.secrets.LLMAPIKey)
+	}
+	return env
 }
 
 func (codex) PrepareMCP(r *Run) ([]string, error) {
@@ -616,7 +624,10 @@ func (codex) Launch(r *Run) Command {
 	for _, path := range r.imageInputs() {
 		args = append(args, "--image", path)
 	}
-	args = append(args, "--json")
+	// A run without a repository starts in a directory codex refuses to work in
+	// unless told otherwise. The check guards files with no history to go back
+	// to, and everything here goes with the pod.
+	args = append(args, "--json", "--skip-git-repo-check")
 	args = append(args, sandboxFor(r.cfg.PermissionMode)...)
 	// workspace-write is the working directory; the extra repositories are
 	// writable only when named.
