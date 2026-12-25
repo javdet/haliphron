@@ -165,6 +165,9 @@ func (s *Service) ScheduleAgent(ctx context.Context, parent *store.Run, in Defer
 		GiveUpAt:     giveUpAt,
 		CreatedBy:    req.CreatedBy,
 	}, s.defaults.ChildLimit())
+	if errors.Is(err, store.ErrTreeCancelled) {
+		return DeferredRun{}, treeCancelled()
+	}
 	if errors.Is(err, store.ErrTooManyChildren) {
 		return DeferredRun{}, run.TooManyChildren(current.ID, s.defaults.ChildLimit())
 	}

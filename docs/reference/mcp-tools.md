@@ -82,8 +82,8 @@ rendered for a model to read. A refusal has only the text block, and
 
 A token limited to roles reaches through these tools what it reaches through
 the [REST API](rest-api.md#role-limits). `list_runs`, `list_roles` and
-`get_role` answer only for its roles. `get_run_result` and `cancel_run` answer
-`no such run` for a run of another role or without a role. `run_agent` under
+`get_role` answer only for its roles. `get_run_result`, `cancel_run` and
+`cancel_run_tree` answer `no such run` for a run of another role or without a role. `run_agent` under
 another role, or without one, is refused with a tool error that names the
 token's roles.
 
@@ -165,6 +165,30 @@ Delivery is asynchronous: the instruction reaches the cluster on its next
 heartbeat. A run still `Queued` is cancelled at once, as over
 [REST](rest-api.md#post-apiv1runsidcancel). A per-run token reaches the same
 runs as with `get_run_result`.
+
+It stops that run alone: the runs it started go on, and the work it deferred
+still starts.
+
+## `cancel_run_tree`
+
+Stop a run, every run it started, every run those started, and the work any of
+them deferred.
+
+Scope: `runs:write`.
+
+| Argument | Type | Required |
+|---|---|---|
+| `run_id` | string | yes |
+| `reason` | string | no |
+
+It works after the run itself has ended, and none of the runs it reaches can
+start or defer another afterwards. The structured answer is the one
+[REST](rest-api.md#post-apiv1runsidcancel-tree) gives: `runs`,
+`deferred_run_ids` and `partial`.
+
+A per-run token may name its own run or any run below it, at any depth. Naming
+its own run stops the caller too; to stop only what it started, an agent names
+each child.
 
 ## `list_runs`
 

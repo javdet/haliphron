@@ -67,15 +67,15 @@ const deferredColumns = `
 // InsertRun counts children that way: an agent issuing several calls at once
 // must not have every one of them read the same count. Children already
 // started and rows still waiting both count; InsertRun checks again at fire
-// time against the children alone.
+// time against the children alone. A parent cancelled with its tree defers
+// nothing: ErrTreeCancelled.
 func (s *Store) InsertDeferred(ctx context.Context, d DeferredRun, maxChildren int32) (DeferredRun, error) {
 	var out DeferredRun
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		if err := lockParent(ctx, tx, d.ParentRunID); err != nil {
+			return err
+		}
 		if maxChildren > 0 {
-			if _, err := tx.ExecContext(ctx,
-				`SELECT id FROM runs WHERE id = $1 FOR UPDATE`, d.ParentRunID); err != nil {
-				return fmt.Errorf("store: lock parent %s: %w", d.ParentRunID, err)
-			}
 			var used int32
 			if err := tx.QueryRowContext(ctx, `
 				SELECT (SELECT count(*) FROM runs WHERE parent_run_id = $1)

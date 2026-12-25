@@ -180,6 +180,24 @@ delivery is asynchronous: the instruction reaches the cluster on its next
 heartbeat, within 10 seconds by default. A run that finishes first
 finishes — cancellation does not override a successful exit.
 
+## Stop everything it started
+
+Cancelling a run leaves its children working. When a run handed the task on —
+a classificator does, and ends in seconds — cancel its tree instead. It works
+whether or not the run itself is over:
+
+```sh
+curl -sX POST https://haliphron.example.com/api/v1/runs/$RUN_ID/cancel-tree \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"reason":"wrong task"}'
+```
+
+The answer lists the runs asked to stop and the deferred runs that will not
+start. `GET …/runs/$RUN_ID/tree` shows the same list without stopping anything.
+Runs a cluster holds stop after its next heartbeat, and until then they can
+still push. See the
+[reference](../reference/rest-api.md#post-apiv1runsidcancel-tree).
+
 ## Start it again
 
 ```sh

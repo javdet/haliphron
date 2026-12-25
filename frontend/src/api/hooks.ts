@@ -51,6 +51,7 @@ import {
   type RepositoryPolicy,
   type RunList,
   type RunRetention,
+  type RunTree,
   type RunStats,
   type Schedule,
   type ScheduleRequest,
@@ -76,6 +77,7 @@ export const keys = {
   run: (id: string) => ['run', id] as const,
   attempts: (id: string) => ['run', id, 'attempts'] as const,
   inputs: (id: string) => ['run', id, 'inputs'] as const,
+  tree: (id: string) => ['run', id, 'tree'] as const,
   logs: (id: string) => ['run', id, 'logs'] as const,
   result: (id: string, key?: string) => ['run', id, 'result', key ?? ''] as const,
   roles: () => ['roles'] as const,
@@ -239,6 +241,35 @@ export function useCancelRun(id: string) {
     onSuccess: (run) => {
       qc.setQueryData(keys.run(id), run)
       void qc.invalidateQueries({ queryKey: ['runs'] })
+    },
+  })
+}
+
+/**
+ * What is still going in a run's tree. Polled whatever the run's own state: a
+ * run that ended may have children that go on for hours, and starting more.
+ */
+export function useRunTree(id: string) {
+  return useQuery({
+    queryKey: keys.tree(id),
+    queryFn: ({ signal }) => request<RunTree>(`/runs/${encodeURIComponent(id)}/tree`, { signal }),
+    refetchInterval: LOCKS_MS,
+  })
+}
+
+export function useCancelRunTree(id: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (reason: string) =>
+      request<RunTree>(`/runs/${encodeURIComponent(id)}/cancel-tree`, {
+        method: 'POST',
+        body: { reason },
+      }),
+    onSuccess: () => {
+      // Any run may have been in the tree, so every run is read again.
+      void qc.invalidateQueries({ queryKey: ['run'] })
+      void qc.invalidateQueries({ queryKey: ['runs'] })
+      void qc.invalidateQueries({ queryKey: ['deferred-runs'] })
     },
   })
 }

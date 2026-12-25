@@ -180,7 +180,10 @@ type runResponse struct {
 
 	ParentRunID string `json:"parent_run_id,omitempty"`
 	Depth       int16  `json:"depth"`
-	ScheduleID  string `json:"schedule_id,omitempty"`
+	// TreeCancelledAt is when the run was cancelled with its tree, set on a
+	// run that had already ended too.
+	TreeCancelledAt *time.Time `json:"tree_cancelled_at,omitempty"`
+	ScheduleID      string     `json:"schedule_id,omitempty"`
 	// AlertReceiverID is the alert receiver whose notification started the run.
 	AlertReceiverID string `json:"alert_receiver_id,omitempty"`
 
@@ -269,6 +272,7 @@ func RunView(r store.Run) runResponse {
 		Session:         sessionViewOf(r),
 		ParentRunID:     string(r.ParentRunID),
 		Depth:           r.Depth,
+		TreeCancelledAt: r.TreeCancelledAt,
 		ScheduleID:      string(r.ScheduleID),
 		AlertReceiverID: string(r.AlertReceiverID),
 		CreatedBy:       r.CreatedBy,
@@ -597,7 +601,7 @@ func (s *Server) cancelRun(w http.ResponseWriter, r *http.Request, c caller) {
 	if _, ok := s.decode(w, r, &req); !ok {
 		return
 	}
-	item, err := s.app.Cancel(r.Context(), runv1.ULID(r.PathValue("id")), c.Name(), req.Reason, c.Access())
+	item, err := s.app.Cancel(r.Context(), runv1.ULID(r.PathValue("id")), c.Parent, c.Name(), req.Reason, c.Access())
 	if err != nil {
 		s.failFor(w, r, err)
 		return

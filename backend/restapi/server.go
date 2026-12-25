@@ -88,6 +88,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET "+BasePath+"/runs/{id}/inputs", s.scoped(store.ScopeRunsRead, s.runInputs))
 	mux.HandleFunc("GET "+BasePath+"/runs/{id}/inputs/{file}", s.scoped(store.ScopeRunsRead, s.runInput))
 	mux.HandleFunc("POST "+BasePath+"/runs/{id}/cancel", s.scoped(store.ScopeRunsWrite, s.cancelRun))
+	mux.HandleFunc("GET "+BasePath+"/runs/{id}/tree", s.scoped(store.ScopeRunsRead, s.runTree))
+	mux.HandleFunc("POST "+BasePath+"/runs/{id}/cancel-tree", s.scoped(store.ScopeRunsWrite, s.cancelTree))
 	mux.HandleFunc("POST "+BasePath+"/runs/{id}/retry", s.scoped(store.ScopeRunsWrite, s.retryRun))
 	mux.HandleFunc("POST "+BasePath+"/runs/{id}/messages", s.scoped(store.ScopeRunsWrite, s.postMessage))
 	mux.HandleFunc("GET "+BasePath+"/runs/{id}/messages", s.scoped(store.ScopeRunsRead, s.listMessages))
@@ -363,6 +365,12 @@ func (s *Server) failFor(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, app.ErrDeferredNotYours):
 		s.fail(w, http.StatusForbidden, "forbidden",
 			"a run's own token cancels only the deferred runs that run created", "")
+	case errors.Is(err, app.ErrRunNotYours):
+		s.fail(w, http.StatusForbidden, "forbidden",
+			"a run's own token cancels only that run and the runs it started", "")
+	case errors.Is(err, app.ErrTreeNotYours):
+		s.fail(w, http.StatusForbidden, "forbidden",
+			"a run's own token reaches only its own tree: the run and what it started", "")
 	case errors.Is(err, store.ErrDeferredSettled):
 		s.fail(w, http.StatusConflict, "deferred_settled",
 			"this deferred run is no longer waiting", "")

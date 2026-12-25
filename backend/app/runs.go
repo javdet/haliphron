@@ -17,6 +17,10 @@ import (
 // The operator's verbs, and the two reads that go to storage rather than to
 // the database.
 
+// ErrRunNotYours is an agent cancelling a run that is neither its own nor one
+// it started.
+var ErrRunNotYours = errors.New("app: a run's own token cancels only that run and the runs it started")
+
 // Cancel asks for a run to stop.
 //
 // It is asynchronous by construction and the contract is explicit about why:
@@ -24,9 +28,19 @@ import (
 // and delivered on the next heartbeat. A run that has not been leased yet is
 // cancelled outright — there is no Job to kill, and leaving it Queued would
 // hand it out afterwards.
-func (s *Service) Cancel(ctx context.Context, id runv1.ULID, by, reason string, access Access) (store.Run, error) {
-	if _, err := s.Run(ctx, id, access); err != nil {
+//
+// caller is the run whose own token asks, nil for anybody else. It is held to
+// its own run and the ones it started, here rather than in a listener, because
+// the pod's token opens REST and MCP alike.
+func (s *Service) Cancel(ctx context.Context, id runv1.ULID, caller *store.Run, by, reason string,
+	access Access) (store.Run, error) {
+
+	target, err := s.Run(ctx, id, access)
+	if err != nil {
 		return store.Run{}, err
+	}
+	if caller != nil && target.ID != caller.ID && target.ParentRunID != caller.ID {
+		return store.Run{}, ErrRunNotYours
 	}
 	r, err := s.store.RequestCancel(ctx, id, by, reason, 30)
 	if err != nil {

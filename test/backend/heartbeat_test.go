@@ -151,7 +151,7 @@ func TestCancelIsRedeliveredUntilThePhaseIsTerminal(t *testing.T) {
 		t.Fatalf("report running: %+v", problem)
 	}
 
-	if _, err := h.App.Cancel(context.Background(), admitted.ID, "operator", "changed my mind", app.Unlimited); err != nil {
+	if _, err := h.App.Cancel(context.Background(), admitted.ID, nil, "operator", "changed my mind", app.Unlimited); err != nil {
 		t.Fatalf("cancel: %v", err)
 	}
 
@@ -190,7 +190,7 @@ func TestACancellationInTheMaterialisationWindowRidesOnTheAck(t *testing.T) {
 	admitted := h.Submit()
 
 	lease := p.LeaseOne()
-	if _, err := h.App.Cancel(context.Background(), admitted.ID, "operator", "too expensive", app.Unlimited); err != nil {
+	if _, err := h.App.Cancel(context.Background(), admitted.ID, nil, "operator", "too expensive", app.Unlimited); err != nil {
 		t.Fatalf("cancel: %v", err)
 	}
 
@@ -208,7 +208,7 @@ func TestCancellingAQueuedRunEndsItImmediately(t *testing.T) {
 	p := newProbe(t, h, "east")
 	admitted := h.Submit()
 
-	if _, err := h.App.Cancel(context.Background(), admitted.ID, "operator", "wrong repo", app.Unlimited); err != nil {
+	if _, err := h.App.Cancel(context.Background(), admitted.ID, nil, "operator", "wrong repo", app.Unlimited); err != nil {
 		t.Fatalf("cancel: %v", err)
 	}
 

@@ -303,6 +303,10 @@ func (s *Service) submit(ctx context.Context, req run.SubmitRequest, links submi
 		if len(inputs) > 0 {
 			s.discardInputs(ctx, id, inputs)
 		}
+		if errors.Is(err, store.ErrTreeCancelled) {
+			s.log.Info("a run was refused because its parent was cancelled with its tree", "parent", req.ParentRunID)
+			return Submitted{}, treeCancelled()
+		}
 		if errors.Is(err, store.ErrTooManyChildren) {
 			// Worth a line of its own: a run that hits this is either a
 			// workflow that wants a bigger ceiling or an agent that has been

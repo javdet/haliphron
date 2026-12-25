@@ -127,7 +127,8 @@ var ErrTooManyChildren = errors.New("store: the parent run has started its full 
 // and counting outside the transaction that inserts would let a parent issuing
 // concurrent run_agent calls have every one of them read the same count and
 // pass. The parent row is locked first, which serialises its siblings against
-// each other and against nothing else.
+// each other, and against a cancel of the parent's tree: a parent cancelled that
+// way starts nothing more, and the insert is refused with ErrTreeCancelled.
 //
 // A run admitted from a chat message links that message in the same
 // transaction, and is rolled back with ErrChatTriggerSettled if the message
@@ -154,6 +155,11 @@ func (s *Store) InsertRun(ctx context.Context, r NewRun) error {
 	return s.inTx(ctx, func(tx *sql.Tx) error {
 		if r.MaxOpenSessions > 0 {
 			if err := checkOpenSessions(ctx, tx, r.MaxOpenSessions); err != nil {
+				return err
+			}
+		}
+		if r.ParentRunID != "" {
+			if err := lockParent(ctx, tx, r.ParentRunID); err != nil {
 				return err
 			}
 		}
@@ -214,15 +220,12 @@ func (s *Store) InsertRun(ctx context.Context, r NewRun) error {
 // complement. It counts children ever started rather than children still
 // running: a ceiling on the concurrent ones bounds nothing, because an agent
 // can start them, wait, and start more for as long as its token lives.
+//
+// The caller holds the parent's lock (lockParent), and it is what makes the
+// count mean anything: a parent making several run_agent calls at once has them
+// queue there rather than each reading a count taken before any of them
+// inserted.
 func checkChildBudget(ctx context.Context, tx *sql.Tx, parent runv1.ULID, limit int32) error {
-	// Taken before the count, and it is what makes the count mean anything: a
-	// parent making several run_agent calls at once has them queue here rather
-	// than each reading a count taken before any of them inserted.
-	if _, err := tx.ExecContext(ctx,
-		`SELECT id FROM runs WHERE id = $1 FOR UPDATE`, parent); err != nil {
-		return fmt.Errorf("store: lock parent %s: %w", parent, err)
-	}
-
 	var started int32
 	if err := tx.QueryRowContext(ctx,
 		`SELECT count(*) FROM runs WHERE parent_run_id = $1`, parent).Scan(&started); err != nil {
@@ -309,6 +312,9 @@ type Run struct {
 
 	CancelRequestedAt *time.Time
 	CancelReason      string
+	// TreeCancelledAt is when the run was reached by a cancel of a tree it is
+	// in. A run that had already ended has it too: it starts nothing more.
+	TreeCancelledAt *time.Time
 
 	ResultSummary string
 	// ResultRef is a URI carrying its scheme — file://runs/… or s3://bucket/runs/…
@@ -357,7 +363,7 @@ const runColumns = `
 	       timeout_seconds, max_cost_usd, model_credential, allowed_roles,
 	       cluster_id, lease_epoch, attempt, ack_deadline, lease_deadline,
 	       status, status_reason, status_message, failure_class, exit_code, observed_phase,
-	       cancel_requested_at, cancel_reason,
+	       cancel_requested_at, cancel_reason, tree_cancelled_at,
 	       result_summary, result_ref,
 	       cost_usd, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, num_turns,
 	       completion_received_at, created_at, queued_at, started_at, finished_at, updated_at,
@@ -499,31 +505,12 @@ func (s *Store) RequestCancel(ctx context.Context, id runv1.ULID, by, reason str
 			return ErrRunTerminal
 		}
 
-		// A run that has not been leased yet is cancelled here and now: there
-		// is no Job to kill and nothing to send a command to, and leaving it
-		// Queued would hand it out afterwards.
+		cancel := requestCancel
 		if locked.Status == clusterv1.StatusQueued {
-			if _, err := tx.ExecContext(ctx, `
-				UPDATE runs SET
-					status              = 'Cancelled',
-					observed_phase      = NULL,
-					cancel_requested_at = now(),
-					cancel_requested_by = $2,
-					cancel_reason       = $3,
-					cancel_grace_seconds= $4,
-					finished_at         = now(),
-					status_reason       = 'CancelledBeforeDispatch'
-				WHERE id = $1`, id, by, nullString(reason), grace); err != nil {
-				return fmt.Errorf("store: cancel queued run %s: %w", id, err)
-			}
-		} else if _, err := tx.ExecContext(ctx, `
-			UPDATE runs SET
-				cancel_requested_at  = COALESCE(cancel_requested_at, now()),
-				cancel_requested_by  = $2,
-				cancel_reason        = $3,
-				cancel_grace_seconds = $4
-			WHERE id = $1`, id, by, nullString(reason), grace); err != nil {
-			return fmt.Errorf("store: request cancel of %s: %w", id, err)
+			cancel = cancelQueued
+		}
+		if err := cancel(ctx, tx, []runv1.ULID{id}, by, reason, grace); err != nil {
+			return err
 		}
 
 		if err := appendAudit(ctx, tx, AuditEntry{
@@ -540,6 +527,47 @@ func (s *Store) RequestCancel(ctx context.Context, id runv1.ULID, by, reason str
 	return out, err
 }
 
+// cancelQueued ends runs that have not been leased yet, here and now: there is
+// no Job to kill and nothing to send a command to, and leaving one Queued would
+// hand it out afterwards. The caller holds the rows' locks.
+func cancelQueued(ctx context.Context, tx *sql.Tx, ids []runv1.ULID, by, reason string, grace int32) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE runs SET
+			status               = 'Cancelled',
+			observed_phase       = NULL,
+			cancel_requested_at  = now(),
+			cancel_requested_by  = $2,
+			cancel_reason        = $3,
+			cancel_grace_seconds = $4,
+			finished_at          = now(),
+			status_reason        = 'CancelledBeforeDispatch'
+		WHERE id = ANY($1::text[])`, ulidArray(ids), by, nullString(reason), grace); err != nil {
+		return fmt.Errorf("store: cancel queued runs: %w", err)
+	}
+	return nil
+}
+
+// requestCancel records the intent on runs a cluster holds. The caller holds
+// the rows' locks.
+func requestCancel(ctx context.Context, tx *sql.Tx, ids []runv1.ULID, by, reason string, grace int32) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE runs SET
+			cancel_requested_at  = COALESCE(cancel_requested_at, now()),
+			cancel_requested_by  = $2,
+			cancel_reason        = $3,
+			cancel_grace_seconds = $4
+		WHERE id = ANY($1::text[])`, ulidArray(ids), by, nullString(reason), grace); err != nil {
+		return fmt.Errorf("store: request cancel: %w", err)
+	}
+	return nil
+}
+
 // ErrRunTerminal is an operation on a run that has already ended.
 var ErrRunTerminal = errors.New("store: run has already ended")
 
@@ -551,7 +579,8 @@ var ErrRunTerminal = errors.New("store: run has already ended")
 // that, the new attempt's Pending would lose to the old attempt's terminal
 // rank and the run would never move. The ack-expiry count is cleared too: the
 // ceiling is on the scanner repeating itself, and a retry is a person deciding
-// to try again.
+// to try again. So is a cancel of the tree the run was in: the run retried may
+// start children again, and the rest of the tree stays cancelled.
 func (s *Store) Retry(ctx context.Context, id runv1.ULID, by string) (Run, error) {
 	var out Run
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
@@ -588,6 +617,9 @@ func (s *Store) Retry(ctx context.Context, id runv1.ULID, by string) (Run, error
 				cancel_requested_at = NULL,
 				cancel_requested_by = NULL,
 				cancel_reason       = NULL,
+				tree_cancelled_at   = NULL,
+				tree_cancelled_by   = NULL,
+				tree_cancel_reason  = NULL,
 				ack_deadline        = NULL,
 				lease_deadline      = NULL,
 				queued_at           = now(),
@@ -892,6 +924,7 @@ func scanRun(row rowScanner) (Run, error) {
 		phase      sql.NullString
 		cancelAt   sql.NullTime
 		cancelWhy  sql.NullString
+		treeAt     sql.NullTime
 		summary    sql.NullString
 		resultRef  sql.NullString
 		completed  sql.NullTime
@@ -907,7 +940,7 @@ func scanRun(row rowScanner) (Run, error) {
 		&r.TimeoutSeconds, &maxCost, &modelCred, pgArray(&r.AllowedRoles),
 		&cluster, &r.Epoch, &r.Attempt, &ackAt, &leaseAt,
 		&r.Status, &reason, &message, &r.FailureClass, &exitCode, &phase,
-		&cancelAt, &cancelWhy,
+		&cancelAt, &cancelWhy, &treeAt,
 		&summary, &resultRef,
 		&r.CostUSD, &r.InputTokens, &r.OutputTokens, &r.CacheReadTokens, &r.CacheWriteTokens, &r.NumTurns,
 		&completed, &r.CreatedAt, &r.QueuedAt, &startedAt, &finishedAt, &r.UpdatedAt,
@@ -941,6 +974,7 @@ func scanRun(row rowScanner) (Run, error) {
 	r.ObservedPhase = runv1.Phase(phase.String)
 	r.CancelRequestedAt = timePtr(cancelAt)
 	r.CancelReason = cancelWhy.String
+	r.TreeCancelledAt = timePtr(treeAt)
 	r.ResultSummary = summary.String
 	r.ResultRef = resultRef.String
 	r.CompletionReceivedAt = timePtr(completed)

@@ -4,6 +4,7 @@ import {
   isLive,
   useAttempts,
   useCancelRun,
+  useCancelRunTree,
   useInputs,
   useClusters,
   useDeferredRuns,
@@ -12,6 +13,7 @@ import {
   useResult,
   useRetryRun,
   useRun,
+  useRunTree,
 } from '../api/hooks'
 import { DeleteRunDialog } from '../components/DeleteRunDialog'
 import { RunTokensCard } from '../components/ApiTokens'
@@ -32,7 +34,7 @@ import {
   tokens,
 } from '../components/ui'
 import { downloadInput } from '../api/client'
-import type { Attempt, Run, RunRepo } from '../api/types'
+import type { Attempt, Run, RunRepo, RunTree } from '../api/types'
 
 type Tab = 'result' | 'logs' | 'attempts'
 
@@ -207,6 +209,14 @@ function Summary({ run }: { run: Run }) {
                   {run.parent_run_id}
                 </Link>{' '}
                 <span className="faint">depth {run.depth}</span>
+              </dd>
+            </>
+          )}
+          {run.tree_cancelled_at && (
+            <>
+              <dt>Tree cancelled</dt>
+              <dd>
+                <Time at={run.tree_cancelled_at} />
               </dd>
             </>
           )}
@@ -515,6 +525,77 @@ function CancelDialog({ id, onClose }: { id: string; onClose: () => void }) {
   )
 }
 
+function CancelTreeDialog({ id, tree, onClose }: { id: string; tree: RunTree; onClose: () => void }) {
+  const cancel = useCancelRunTree(id)
+  const [reason, setReason] = useState('')
+  const deferred = tree.deferred_run_ids.length
+  return (
+    <Dialog
+      title="Cancel this run and everything it started"
+      onClose={onClose}
+      footer={
+        <>
+          <button className="ghost" onClick={onClose}>
+            Keep running
+          </button>
+          <button
+            className="danger"
+            disabled={cancel.isPending}
+            onClick={() => cancel.mutate(reason, { onSuccess: onClose })}
+          >
+            {cancel.isPending ? 'Cancelling…' : 'Cancel tree'}
+          </button>
+        </>
+      }
+    >
+      <ErrorBanner error={cancel.error} what="cancel the run tree" />
+      {tree.runs.length > 0 && (
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Stops</th>
+                <th>Role</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {tree.runs.map((r) => (
+                <tr key={r.run_id}>
+                  <td className="mono small">{r.run_id === id ? 'this run' : r.run_id}</td>
+                  <td>{r.role || <span className="faint">default</span>}</td>
+                  <td>
+                    <StatusBadge status={r.status} />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {deferred > 0 && (
+        <p className="small" style={{ margin: 0 }}>
+          {deferred} deferred run{deferred === 1 ? '' : 's'} will not start.
+        </p>
+      )}
+      {tree.partial && (
+        <div className="banner warn" role="status">
+          <div className="small">
+            Part of this tree is outside your token's roles. It is not listed, and it will keep running.
+          </div>
+        </div>
+      )}
+      <p className="small muted" style={{ margin: 0 }}>
+        Runs a cluster holds stop after its next heartbeat. What they already pushed stays pushed. None of
+        these runs can start another one, including any started since this list was read.
+      </p>
+      <Field label="Reason" hint="Recorded in the audit log.">
+        <input value={reason} onChange={(e) => setReason(e.target.value)} />
+      </Field>
+    </Dialog>
+  )
+}
+
 export function RunDetailPage() {
   const { id = '' } = useParams()
   const navigate = useNavigate()
@@ -524,6 +605,12 @@ export function RunDetailPage() {
   const retry = useRetryRun(id)
   const [tab, setTab] = useState<Tab>('result')
   const [cancelling, setCancelling] = useState(false)
+  const tree = useRunTree(id)
+  const [cancellingTree, setCancellingTree] = useState(false)
+  // Offered when there is more to stop than the run itself, which has a button
+  // of its own while it is live.
+  const hasTree =
+    !!tree.data && (tree.data.runs.some((r) => r.run_id !== id) || tree.data.deferred_run_ids.length > 0)
   const [deleting, setDeleting] = useState(false)
 
   if (run.isLoading) {
@@ -563,6 +650,11 @@ export function RunDetailPage() {
           {live && (
             <button className="danger" onClick={() => setCancelling(true)}>
               Cancel
+            </button>
+          )}
+          {hasTree && (
+            <button className="danger" onClick={() => setCancellingTree(true)}>
+              Cancel tree
             </button>
           )}
           {!live && (
@@ -605,6 +697,9 @@ export function RunDetailPage() {
       </div>
 
       {cancelling && <CancelDialog id={id} onClose={() => setCancelling(false)} />}
+      {cancellingTree && tree.data && (
+        <CancelTreeDialog id={id} tree={tree.data} onClose={() => setCancellingTree(false)} />
+      )}
       {deleting && (
         <DeleteRunDialog
           runId={id}

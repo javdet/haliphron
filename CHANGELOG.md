@@ -3,6 +3,27 @@
 All notable changes to Haliphron are recorded here. The version is the content
 of `VERSION`, and it is the tag of the published images.
 
+## Unreleased
+
+### Added
+
+- **Cancel a run and everything it started.** `cancel` stops one run: its
+  children go on, and the work it deferred still starts. The new
+  `POST /runs/{id}/cancel-tree`, the MCP tool `cancel_run_tree` and **Cancel
+  tree** on the run page stop the run, every run below it and every deferred run
+  they left waiting. It works after the run itself has ended, which is the usual
+  case for a classificator. None of those runs can start another one afterwards,
+  a child being started at that moment included. `GET /runs/{id}/tree` shows what
+  would be stopped. An agent may cancel only its own run and those below it.
+  Needs only the control plane; adds migration 0040.
+
+### Fixed
+
+- **An agent cannot cancel a stranger's run over REST.** The token in an agent's
+  pod opens the REST API too, and `POST /runs/{id}/cancel` did not check whose run
+  it was, as `cancel_run` over MCP does. It now takes the agent's own run and the
+  runs it started, and answers `403` for any other. Needs only the control plane.
+
 ## 0.8.7 — 2026-12-25
 
 ### Fixed
