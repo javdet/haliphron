@@ -318,6 +318,46 @@ func TestCodexReachesAGatewayAsAModelProviderOfItsOwn(t *testing.T) {
 	}
 }
 
+// codex exec signs in to OpenAI with CODEX_API_KEY alone, and refuses to start
+// outside a git repository without its flag. A gateway's key stays the
+// gateway's: codex reads it from the variable its provider names.
+func TestCodexSignsInAndStartsWithoutARepository(t *testing.T) {
+	t.Parallel()
+	for name, behindGateway := range map[string]bool{"OpenAI": false, "gateway": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			secrets := map[string]string{runv1.SecretKeyLLMAPIKey: "sk-the-model-key"}
+			if behindGateway {
+				secrets[runv1.SecretKeyLLMBaseURL] = gateway
+			}
+			h := newHarness(t, controlplane.RunRequest{Prompt: "hello", Agent: runv1.AgentCodex, Secrets: secrets})
+			h.commander.handle = agentScript(h, "done", "")
+			if run, code := h.executeRun(); code != runv1.ExitSuccess {
+				t.Fatalf("exit %d (%v)", code, run.Failure())
+			}
+			launched := false
+			for _, c := range h.commander.invocations("codex") {
+				if len(c.Args) == 0 || c.Args[0] != "exec" {
+					continue
+				}
+				launched = true
+				if !slices.Contains(c.Args, "--skip-git-repo-check") {
+					t.Errorf("codex would refuse to start: %q", c.Args)
+				}
+				if !slices.Contains(c.Env, "OPENAI_API_KEY=sk-the-model-key") {
+					t.Error("OPENAI_API_KEY is not the model key")
+				}
+				if got := slices.Contains(c.Env, "CODEX_API_KEY=sk-the-model-key"); got == behindGateway {
+					t.Errorf("CODEX_API_KEY given: %v", got)
+				}
+			}
+			if !launched {
+				t.Fatal("codex was never launched")
+			}
+		})
+	}
+}
+
 // A subscription token is good at Anthropic only. Paired with a gateway it
 // would be handed to whoever runs the gateway, so the pair is refused before
 // any model call even though the backend refuses to store it.
@@ -1167,8 +1207,7 @@ func TestUsageIsNormalisedForBothRuntimes(t *testing.T) {
 		h.commander.handle = func(c entrypoint.Command) (entrypoint.CommandResult, error) {
 			if c.Path == "codex" && len(c.Args) > 0 && c.Args[0] == "exec" {
 				time.Sleep(2 * time.Millisecond)
-				c.Stdout.Write([]byte(`{"type":"agent_message","session_id":"s1","message":"done"}` + "\n"))
-				c.Stdout.Write([]byte(`{"type":"turn.completed","usage":{"input_tokens":900,"output_tokens":120,"cached_input_tokens":40}}` + "\n"))
+				fmt.Fprint(c.Stdout, codexEvents("done", 1))
 			}
 			return entrypoint.CommandResult{}, nil
 		}
@@ -1178,8 +1217,15 @@ func TestUsageIsNormalisedForBothRuntimes(t *testing.T) {
 			t.Fatalf("exit %d (%v)", code, run.Failure())
 		}
 		usage := run.Report().Usage
-		if usage == nil || usage.InputTokens != 900 || usage.OutputTokens != 120 {
+		if usage == nil || usage.InputTokens != 900 || usage.OutputTokens != 100 || usage.CacheReadTokens != 40 {
 			t.Fatalf("token counts are wrong: %+v", usage)
+		}
+		if usage.SessionID != codexThread {
+			t.Errorf("the session id is %q, want %q", usage.SessionID, codexThread)
+		}
+		if result := string(h.mustObject(runv1.StorageKeyResult)); !strings.Contains(result, "done") ||
+			strings.Contains(result, "thread.started") || strings.Contains(result, "Let me look.") {
+			t.Errorf("the result is not the agent's last message:\n%s", result)
 		}
 		// The fields are present for both, which is the whole point of
 		// normalising: a backend that branched on the runtime to read a usage
@@ -1312,7 +1358,7 @@ func TestARolesSystemPromptIsAppendedToTheBuiltInInstructionAndReplacesNothing(t
 				mu.Lock()
 				sent = string(stdin)
 				mu.Unlock()
-				c.Stdout.Write([]byte(`{"type":"agent_message","session_id":"s1","message":"done"}` + "\n"))
+				fmt.Fprint(c.Stdout, codexEvents("done", 1))
 			}
 			return entrypoint.CommandResult{}, nil
 		}

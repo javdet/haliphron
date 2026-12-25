@@ -3,6 +3,28 @@
 All notable changes to Haliphron are recorded here. The version is the content
 of `VERSION`, and it is the tag of the published images.
 
+## 0.8.7 — 2026-12-25
+
+### Fixed
+
+- **A session costs what it cost.** When it resumes a conversation, claude-code
+  reports the cost of the whole conversation so far, and the agent image added
+  that up as the price of each turn: three turns of a dollar came to 6 instead of
+  3. Each turn is now charged for what it added, and so is the run. The same goes
+  for codex's tokens. Runs of one turn were right and do not change. Needs only
+  the agent images. Runs already recorded, and what they added to
+  `haliphron_agent_cost_usd_total`, keep the old numbers.
+- **codex's answer is read, and its sessions go on.** The agent image did not
+  know the events the codex CLI prints. A run's result was the raw event stream
+  instead of the answer, and a session ended `SessionLost` after its first turn.
+  The result is now codex's last message, and a session resumes the CLI's thread.
+  Needs only the codex image.
+- **codex runs without a model gateway, and without a repository.** The key was
+  given only as `OPENAI_API_KEY`, which `codex exec` does not sign in with; it now
+  has `CODEX_API_KEY` too when there is no gateway. A run with no repository was
+  refused by the CLI ("Not inside a trusted directory") unless the role bypassed
+  permissions. Needs only the codex image.
+
 ## 0.8.6 — 2026-12-24
 
 ### Added
