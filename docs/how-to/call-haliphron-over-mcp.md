@@ -162,7 +162,8 @@ parent. Only the parent's working repository is inherited, not its extra ones:
 a child that should work in several repositories passes `repos` itself. Cost is
 charged to the right budget because the chain is recorded. A child also keeps
 its parent's role limit, so it can be started only under a role its parent's
-team may use.
+team may use. A role may narrow this further with
+[`canStart`](../reference/role-spec.md#canstart).
 
 Two ceilings bound this, both on the control-plane chart:
 

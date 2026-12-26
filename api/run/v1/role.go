@@ -104,6 +104,13 @@ type RoleSpec struct {
 	// without it can still call run_agent. Off when absent.
 	// +optional
 	Delegation bool `json:"delegation,omitempty"`
+
+	// CanStart is the roles the role's runs may start others under, its own
+	// included only when named. Absent is not empty: absent takes the limit of
+	// the run that started this one, or none for a run nobody's agent started;
+	// empty starts nothing. A continuation of the run itself is not counted.
+	// +optional
+	CanStart []string `json:"canStart,omitzero"` // omitempty would drop the empty list, and say "any"
 }
 
 // SecretEnvVar is one variable of a role's secretEnv.

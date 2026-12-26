@@ -685,6 +685,10 @@ func toolError(err error) toolResult {
 	if errorsAs(err, &notAllowed) {
 		return failed(notAllowed.Error())
 	}
+	var notStartable *app.NotStartableError
+	if errorsAs(err, &notStartable) {
+		return failed(notStartable.Error())
+	}
 	if errorsIs(err, store.ErrNotFound) {
 		return failed("no such run")
 	}

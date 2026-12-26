@@ -142,6 +142,8 @@ type prepared struct {
 	// modelCredential is empty when neither the role nor the agent's default
 	// gives one.
 	modelCredential string
+	// startable is the role's canStart, nil when it does not say.
+	startable []string
 }
 
 // prepare applies admission's rules to a request and renders its spec,
@@ -212,12 +214,24 @@ func (s *Service) prepare(ctx context.Context, req run.SubmitRequest) (prepared,
 	if err != nil {
 		return prepared{}, err
 	}
-	return prepared{id: id, spec: spec, modelCredential: credential}, nil
+	p := prepared{id: id, spec: spec, modelCredential: credential}
+	if role != nil {
+		p.startable = role.CanStart
+	}
+	return p, nil
 }
 
 // submit admits one run, with whatever it answers to linked in its own insert.
 func (s *Service) submit(ctx context.Context, req run.SubmitRequest, links submitLinks) (Submitted, error) {
 	chat := links.chat
+	// Not for a deferred row's fire. That run is its parent going on, under the
+	// role the parent already has, and a role that starts nobody may still wait.
+	// First, so that an agent is not told whether a role it may not start exists.
+	if req.ParentRunID != "" && links.deferred == "" {
+		if err := s.checkStartable(ctx, req); err != nil {
+			return Submitted{}, err
+		}
+	}
 	if req.ParentRunID != "" && chat == nil {
 		// A child of a run started from chat answers the same person, and is
 		// told where they are the way its parent was. Done here rather than
@@ -290,6 +304,7 @@ func (s *Service) submit(ctx context.Context, req run.SubmitRequest, links submi
 		MaxCostUSD:      req.MaxCostUSD,
 		ModelCredential: p.modelCredential,
 		AllowedRoles:    req.AllowedRoles,
+		StartableRoles:  p.startable,
 		ClusterID:       cluster,
 		MaxChildren:     s.defaults.ChildLimit(),
 		ChatTrigger:     chat,

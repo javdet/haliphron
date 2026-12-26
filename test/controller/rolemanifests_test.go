@@ -192,6 +192,23 @@ func TestARoleSavedThroughTheAPIRewritesItsManifestUntilTheRepositoryPutsItBack(
 	}
 }
 
+// An empty canStart starts nothing and an absent one starts anything, so the
+// empty list has to come through the API server and back.
+func TestAnEmptyCanStartIsNotLostBetweenTheManifestAndTheRole(t *testing.T) {
+	r := newRoles(t)
+	r.apply("reviewer", `{"canStart":[]}`)
+	r.reconcile("reviewer")
+	if raw, _, _ := r.Backend.Role("reviewer"); !strings.Contains(strings.ReplaceAll(string(raw), " ", ""), `"canStart":[]`) {
+		t.Errorf("the role is %s", raw)
+	}
+
+	r.Backend.PutRole("reviewer", `{"model":"by-admin","canStart":[]}`)
+	r.reconcile("reviewer")
+	if cr := r.expect("reviewer", metav1.ConditionTrue, agentrunv1alpha1.ReasonRoleOverridden); cr.Spec.CanStart == nil {
+		t.Errorf("the manifest lost the empty list: %+v", cr.Spec)
+	}
+}
+
 func TestWhenBothChangedTheAPIWins(t *testing.T) {
 	r := newRoles(t)
 	r.apply("coder", `{"model":"m1"}`)

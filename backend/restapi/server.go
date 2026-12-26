@@ -338,6 +338,8 @@ func (s *Server) failFor(w http.ResponseWriter, r *http.Request, err error) {
 		keyInUse *store.ModelCredentialInUseError
 		// notAllowed is a role the caller's limit does not reach.
 		notAllowed *app.RoleNotPermittedError
+		// notStartable is a role the calling run may not start others under.
+		notStartable *app.NotStartableError
 	)
 	if s.failForSession(w, err) {
 		return
@@ -365,6 +367,8 @@ func (s *Server) failFor(w http.ResponseWriter, r *http.Request, err error) {
 			"a run's own token cannot remove another run's lock", "")
 	case errors.As(err, &notAllowed):
 		s.fail(w, http.StatusForbidden, "forbidden", notAllowed.Error(), "role")
+	case errors.As(err, &notStartable):
+		s.fail(w, http.StatusForbidden, "forbidden", notStartable.Error(), "role")
 	case errors.Is(err, app.ErrDeferredNotYours):
 		s.fail(w, http.StatusForbidden, "forbidden",
 			"a run's own token cancels only the deferred runs that run created", "")
