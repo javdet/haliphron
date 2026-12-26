@@ -199,7 +199,7 @@ func TestARunACancelledTreeReachedStartsAndDefersNothingMore(t *testing.T) {
 	}
 
 	// An operator's retry is a decision to go on with that run.
-	if _, err := h.App.Retry(ctx, root.ID, "test", app.Unlimited); err != nil {
+	if _, err := h.App.Retry(ctx, root.ID, nil, "test", app.Unlimited); err != nil {
 		t.Fatal(err)
 	}
 	if got := h.Run(root.ID); got.Status != "Queued" || got.TreeCancelledAt != nil {
@@ -435,5 +435,35 @@ func TestAnAgentCancelsOverRESTOnlyItsOwnRunAndTheOnesItStarted(t *testing.T) {
 		if status := h.call(t, token, http.MethodPost, path(id), nil, nil); status != http.StatusAccepted {
 			t.Errorf("cancel of %s = %d, want 202", id, status)
 		}
+	}
+}
+
+// A retry is an operator's: it pays for a run again, past the limit on children,
+// and it lifts the mark of a cancelled tree. No run's own token may ask for one.
+func TestAnAgentCannotRetryAnyRun(t *testing.T) {
+	h := newHarness(t)
+	agent, stranger := h.Submit(), h.Submit()
+	child := h.offspring(agent)
+	h.endRun(child.ID)
+	h.cancelTree(stranger.ID)
+	token := h.runToken(t, agent.ID)
+	path := func(id runv1.ULID) string { return "/api/v1/runs/" + string(id) + "/retry" }
+
+	for name, r := range map[string]store.Run{"own run": agent, "child": child, "stranger": stranger} {
+		before := h.Run(r.ID)
+		if status := h.call(t, token, http.MethodPost, path(r.ID), nil, nil); status != http.StatusForbidden {
+			t.Errorf("retry of its %s = %d, want 403", name, status)
+		}
+		if got := h.Run(r.ID); got.Epoch != before.Epoch || got.Status != before.Status {
+			t.Errorf("a refused retry changed its %s: %s, epoch %d", name, got.Status, got.Epoch)
+		}
+	}
+	if h.Run(stranger.ID).TreeCancelledAt == nil {
+		t.Error("a refused retry lifted the mark of a cancelled tree")
+	}
+
+	operator := h.Token(store.ScopeRunsWrite, store.ScopeRunsRead)
+	if status := h.call(t, operator, http.MethodPost, path(child.ID), nil, nil); status != http.StatusAccepted {
+		t.Errorf("an operator's retry = %d, want 202", status)
 	}
 }

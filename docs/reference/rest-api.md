@@ -414,6 +414,10 @@ spec and the storage prefix are kept, `epoch` rises, `attempt` goes back to 1,
 and the run is `Queued` again with `status_reason` `OperatorRetry`. It keeps the
 role limit it was admitted under, whoever retries it.
 
+A `run-mcp` token cannot retry any run, its own included: `403 forbidden`. An
+agent that wants the work done again starts a child, which counts against its
+limit on children.
+
 ## Sessions
 
 A run whose role keeps a **session** stays after the agent's answer: its pod

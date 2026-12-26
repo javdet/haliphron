@@ -23,6 +23,11 @@ of `VERSION`, and it is the tag of the published images.
   pod opens the REST API too, and `POST /runs/{id}/cancel` did not check whose run
   it was, as `cancel_run` over MCP does. It now takes the agent's own run and the
   runs it started, and answers `403` for any other. Needs only the control plane.
+- **An agent cannot retry a run.** `POST /runs/{id}/retry` accepted an agent's own
+  token for any run, a stranger's or one cancelled with its tree included. A retry
+  is not a new child, so the limit on children did not count it. It now answers
+  `403` to every per-run token. Tokens an operator issues work as before. Needs
+  only the control plane.
 - **A role can tell its agent that it may start other agents.** With the new
   `delegation` field on, a short text goes in front of the role's `systemPrompt`:
   choose a role by its description with `list_roles`, start it with `run_agent`,
@@ -31,7 +36,6 @@ of `VERSION`, and it is the tag of the published images.
   nothing: the tools are offered to every run as before. Needs the control plane
   with `mcpEndpoint` set, and the runtime chart's CRD for a role kept as an
   `AgentRole` manifest.
-
 
 ## 0.8.7 — 2026-12-25
 

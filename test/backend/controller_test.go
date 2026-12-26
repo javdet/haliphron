@@ -184,7 +184,7 @@ func TestAReassignedRunIsAbandonedByItsFormerHolder(t *testing.T) {
 	}
 
 	// An operator retries the run: ownership is revoked and the epoch rises.
-	if _, err := h.App.Retry(ctx, admitted.ID, "operator", app.Unlimited); err != nil {
+	if _, err := h.App.Retry(ctx, admitted.ID, nil, "operator", app.Unlimited); err != nil {
 		t.Fatalf("retry: %v", err)
 	}
 	before := len(c.SentFor(admitted.ID))

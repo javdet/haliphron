@@ -622,7 +622,7 @@ func (s *Server) deleteRun(w http.ResponseWriter, r *http.Request, c caller) {
 }
 
 func (s *Server) retryRun(w http.ResponseWriter, r *http.Request, c caller) {
-	item, err := s.app.Retry(r.Context(), runv1.ULID(r.PathValue("id")), c.Name(), c.Access())
+	item, err := s.app.Retry(r.Context(), runv1.ULID(r.PathValue("id")), c.Parent, c.Name(), c.Access())
 	if err != nil {
 		s.failFor(w, r, err)
 		return
