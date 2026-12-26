@@ -84,6 +84,8 @@ export interface Run {
 
   parent_run_id?: string
   depth: number
+  /** When it was cancelled with its tree; set on a run that had already ended too. */
+  tree_cancelled_at?: string
   /** The schedule that fired it, or that an operator ran now. */
   schedule_id?: string
   /** The alert receiver whose Alertmanager notification started it. */
@@ -94,6 +96,15 @@ export interface Run {
   created_at: string
   started_at?: string
   finished_at?: string
+}
+
+/** The part of a run's tree that is not over: what cancelling the tree stops. */
+export interface RunTree {
+  run_id: string
+  runs: { run_id: string; parent_run_id?: string; role?: string; status: RunStatus | string }[]
+  deferred_run_ids: string[]
+  /** Part of the tree is outside this token's roles, and is neither listed nor cancelled. */
+  partial: boolean
 }
 
 /** One repository of a run with several, as it was asked for. */

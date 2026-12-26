@@ -65,7 +65,7 @@ those roles. It never reaches a run without a role.
 | What | A limited token |
 |---|---|
 | `GET /runs`, `GET /stats/runs`, `GET /stats/roles`, `GET /deferred-runs` | lists or counts only the runs of its roles; a `role` filter outside them lists nothing |
-| `GET /runs/{id}` and its `result`, `logs`, `attempts` and `inputs`; `POST /runs/{id}/cancel` and `/retry` | `404 not_found` for a run of another role or without a role |
+| `GET /runs/{id}` and its `result`, `logs`, `attempts` and `inputs`; `GET /runs/{id}/tree`; `POST /runs/{id}/cancel`, `/cancel-tree` and `/retry` | `404 not_found` for a run of another role or without a role |
 | `GET /roles`, `GET /roles/{name}` | only its roles; another role is `404 not_found` |
 | `POST /runs` | `403 forbidden`, `field` `role`, for a role outside the limit or no role |
 | `/schedules`, `/alert-receivers` and their deliveries and suppressions (reads) | only those whose template names one of its roles; another is `404 not_found` |
@@ -346,11 +346,64 @@ Scope: `runs:write`. Body: `{"reason": "..."}` — `reason` is optional.
 
 Returns `202` and a [run object](#the-run-object). A run that has already ended
 is refused with `409 run_terminal`. The run's per-run token is revoked at once.
+A `run-mcp` token may cancel its own run and the runs it started; any other is
+`403 forbidden`.
 
 A run still `Queued` is cancelled on the spot: no cluster holds it, and it
 reads `Cancelled` with `status_reason` `CancelledBeforeDispatch`. For any other
 run delivery is asynchronous: the instruction is recorded and reaches the
 cluster on its next heartbeat. See [the pull model](../explanation/the-pull-model.md).
+
+It stops this run alone. The runs it started go on, and the work it deferred
+still starts; to stop those too, cancel the tree.
+
+### `POST /api/v1/runs/{id}/cancel-tree`
+
+Scope: `runs:write`. Body: `{"reason": "..."}` — `reason` is optional.
+
+Cancels a run, every run it started, every run those started, and every
+[deferred run](#locks-and-deferred-runs) any of them left waiting. The run named may have
+ended already, and may be anywhere in a tree: what is above it and beside it is
+not touched. Returns `202` and what it asked to stop:
+
+```json
+{
+  "run_id": "01K…",
+  "runs": [
+    {"run_id": "01K…", "parent_run_id": "01K…", "role": "coder", "status": "Running"}
+  ],
+  "deferred_run_ids": ["01K…"],
+  "partial": false
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `runs` | the runs that had not ended. One still `Queued` is cancelled on the spot and reads `Cancelled`; any other keeps its status until its cluster stops it, as with [`cancel`](#post-apiv1runsidcancel) |
+| `deferred_run_ids` | the deferred runs cancelled; they will not start |
+| `partial` | `true` when part of the tree is outside the token's [role limit](#role-limits). That part is not listed and goes on |
+
+Empty lists mean that the whole tree had ended. That is not an error, and
+neither is asking twice.
+
+Every run reached, ended ones included, gets `tree_cancelled_at`. From then on
+it can neither start a run nor defer one (`422 invalid_request`, `field`
+`parent_run_id`), so a run starting a child at the moment of the command leaves
+nothing behind. A run that had failed and that its cluster was about to try
+again is cancelled when the next attempt starts. The per-run tokens are revoked
+at once. An operator's [retry](#post-apiv1runsidretry) of one run lifts the mark
+from that run.
+
+A `run-mcp` token may name its own run or any run below it; any other is
+`403 forbidden`.
+
+What the runs pushed before they stopped stays pushed. A run started with an
+ordinary token, even from inside an agent, has no parent and is in no tree.
+
+### `GET /api/v1/runs/{id}/tree`
+
+Scope: `runs:read`. What `cancel-tree` would stop if it were called now, in the
+same shape. It changes nothing.
 
 ### `POST /api/v1/runs/{id}/retry`
 
@@ -481,6 +534,7 @@ when it is set.
 | `progress` | object | the latest line the agent reported with [`report_progress`](mcp-tools.md#report_progress): `message` and `reported_at`; absent before the first |
 | `session` | object | a run with a [session](#sessions) only: `state` (`starting`, `working`, `awaiting` the person, `closing` or `ended`), `turn`, `unanswered_messages`, `idle_timeout_seconds`, `max_lifetime_seconds`, `max_turns`, `end_reason`, `close_requested_at` |
 | `parent_run_id` | ULID | omitted when the run has no parent |
+| `tree_cancelled_at` | timestamp | when the run was reached by [`cancel-tree`](#post-apiv1runsidcancel-tree), ended or not; omitted otherwise |
 | `depth` | integer | 0 for a run with no parent |
 | `schedule_id` | ULID | the schedule that fired the run or was run now; omitted otherwise, and cleared when the schedule is deleted |
 | `alert_receiver_id` | ULID | the alert receiver whose Alertmanager notification started the run; omitted otherwise, and cleared when the receiver is deleted |

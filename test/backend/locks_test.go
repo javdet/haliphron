@@ -30,7 +30,7 @@ import (
 // endRun cancels a run that was never leased, which ends it outright.
 func (h *harness) endRun(id runv1.ULID) {
 	h.t.Helper()
-	if _, err := h.App.Cancel(context.Background(), id, "test", "done", app.Unlimited); err != nil {
+	if _, err := h.App.Cancel(context.Background(), id, nil, "test", "done", app.Unlimited); err != nil {
 		h.t.Fatalf("end run %s: %v", id, err)
 	}
 	if got := h.Run(id).Status; got != "Cancelled" {

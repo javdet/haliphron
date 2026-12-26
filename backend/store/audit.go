@@ -33,9 +33,13 @@ const (
 
 	AuditRunSubmitted = "run.submitted"
 	AuditRunCancelled = "run.cancelled"
-	AuditRunRetried   = "run.retried"
-	AuditRunUnknown   = "run.marked_unknown"
-	AuditRunDeleted   = "run.deleted"
+	// AuditRunTreeCancelled is on the run the command named; every run it
+	// stopped has a run.cancelled of its own.
+	AuditRunTreeCancelled = "run.tree_cancelled"
+
+	AuditRunRetried = "run.retried"
+	AuditRunUnknown = "run.marked_unknown"
+	AuditRunDeleted = "run.deleted"
 
 	AuditClusterRegistered = "cluster.registered"
 	AuditClusterRevoked    = "cluster.revoked"

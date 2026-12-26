@@ -7,6 +7,22 @@ of `VERSION`, and it is the tag of the published images.
 
 ### Added
 
+- **Cancel a run and everything it started.** `cancel` stops one run: its
+  children go on, and the work it deferred still starts. The new
+  `POST /runs/{id}/cancel-tree`, the MCP tool `cancel_run_tree` and **Cancel
+  tree** on the run page stop the run, every run below it and every deferred run
+  they left waiting. It works after the run itself has ended, which is the usual
+  case for a classificator. None of those runs can start another one afterwards,
+  a child being started at that moment included. `GET /runs/{id}/tree` shows what
+  would be stopped. An agent may cancel only its own run and those below it.
+  Needs only the control plane; adds migration 0040.
+
+### Fixed
+
+- **An agent cannot cancel a stranger's run over REST.** The token in an agent's
+  pod opens the REST API too, and `POST /runs/{id}/cancel` did not check whose run
+  it was, as `cancel_run` over MCP does. It now takes the agent's own run and the
+  runs it started, and answers `403` for any other. Needs only the control plane.
 - **A role can tell its agent that it may start other agents.** With the new
   `delegation` field on, a short text goes in front of the role's `systemPrompt`:
   choose a role by its description with `list_roles`, start it with `run_agent`,
@@ -15,6 +31,7 @@ of `VERSION`, and it is the tag of the published images.
   nothing: the tools are offered to every run as before. Needs the control plane
   with `mcpEndpoint` set, and the runtime chart's CRD for a role kept as an
   `AgentRole` manifest.
+
 
 ## 0.8.7 — 2026-12-25
 

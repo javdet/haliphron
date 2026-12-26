@@ -204,12 +204,21 @@ func writeObservation(ctx context.Context, tx *sql.Tx, locked lockedRun,
 			failure_class  = COALESCE($8, failure_class),
 			exit_code      = COALESCE($9, exit_code),
 			started_at     = CASE WHEN $10 THEN COALESCE(started_at, now()) ELSE started_at END,
-			finished_at    = CASE WHEN $11 THEN now() ELSE NULL END
+			finished_at    = CASE WHEN $11 THEN now() ELSE NULL END,
+			cancel_requested_at = CASE WHEN $12 THEN COALESCE(cancel_requested_at, tree_cancelled_at)
+			                           ELSE cancel_requested_at END,
+			cancel_requested_by = CASE WHEN $12 THEN COALESCE(cancel_requested_by, tree_cancelled_by)
+			                           ELSE cancel_requested_by END,
+			cancel_reason       = CASE WHEN $12 THEN COALESCE(cancel_reason, tree_cancel_reason)
+			                           ELSE cancel_reason END
 		WHERE id = $1`,
 		obs.RunID, attempt, clusterID, string(obs.Phase), run.StoredStatus(obs.Phase),
 		nullString(obs.Reason), nullString(truncate(obs.Message, 1024)),
 		nullString(string(obs.FailureClass)), nullInt32(obs.ExitCode),
-		obs.Phase.Rank() >= runv1.PhaseRunning.Rank(), obs.Phase.IsTerminal())
+		obs.Phase.Rank() >= runv1.PhaseRunning.Rank(), obs.Phase.IsTerminal(),
+		// A run that had failed when its tree was cancelled, and that its
+		// controller started again by itself: the cancel is owed now.
+		decision.NewAttempt)
 	if err != nil {
 		if isGuardViolation(err) {
 			// The guard refused a write the decision table said was legal,

@@ -185,7 +185,7 @@ func (s *Service) fire(ctx context.Context, row store.Schedule, now time.Time) (
 	// a replica that lost the fence cancel the run the winner just admitted.
 	if row.ConcurrencyPolicy == ConcurrencyReplace {
 		for _, id := range live {
-			_, err := s.Cancel(ctx, id, req.CreatedBy,
+			_, err := s.Cancel(ctx, id, nil, req.CreatedBy,
 				fmt.Sprintf("replaced by run %s of schedule %s", submitted.Run.ID, row.Name), Unlimited)
 			if err != nil && !errors.Is(err, store.ErrRunTerminal) {
 				s.log.Error("could not cancel a run the schedule replaced",

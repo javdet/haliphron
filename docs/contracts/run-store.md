@@ -481,6 +481,7 @@ controller rollout gives two replicas asking at the same moment. Without
 | `runs_lease_expiry (lease_deadline) WHERE status IN ('Dispatched','Starting','Running')` | scanner 2 |
 | `runs_active_by_cluster (cluster_id) WHERE status IN (…non-terminal…)` | heartbeat reconciliation |
 | `runs_cancel_pending (cluster_id) WHERE cancel_requested_at IS NOT NULL AND …` | cancellation delivery |
+| `runs_tree ((lineage[1])) WHERE cardinality(lineage) > 0` | the runs of a tree, by its root |
 
 What is selective in each of these paths is the status, which almost every row
 left long ago. A year of operation means millions of terminal rows; the queue and
@@ -1106,6 +1107,42 @@ another path. Saving a row counts it against the parent's fan-out with the
 children already started, under the parent's row lock. `InsertRun` counts again
 at fire time, against the children alone.
 
+### Cancelling a run tree
+
+**`CancelTree` stops a run, every run below it and every deferred run they left
+waiting, in one transaction** (0040). The run named may have ended. Members are
+found by `runs.lineage`, never by walking `parent_run_id`, which deleting a run
+clears on its children.
+
+**Every run it reaches is marked, ended ones included.** `tree_cancelled_at`,
+`tree_cancelled_by` and `tree_cancel_reason` are written only by `CancelTree`
+and cleared only by an operator's `Retry`, for the run retried. The mark is not
+`cancel_requested_at`: that column says a live run was asked to stop. Beside the
+mark, a `Queued` run becomes `Cancelled` at once, any other live run gets
+`cancel_requested_at`, `waiting` deferred rows become `cancelled`, and per-run
+tokens are revoked.
+
+**No child outlives it.** `InsertRun` and `InsertDeferred` take the parent's row
+lock before anything else and refuse a marked parent with `ErrTreeCancelled`
+(`lockParent`). `CancelTree` locks the whole tree `FOR UPDATE` before it marks,
+and reads the tree again until a pass finds no run it has not locked: a child
+inserted while it waited for the parent's lock is not in the first pass's
+snapshot. A child is therefore committed and found, or refused. Never insert a
+child or a deferred row without `lockParent`, and never mark after one pass.
+
+**The mark outlives an attempt.** A `Failed` run may be between two attempts of
+its controller. The first accepted report of a higher attempt copies the mark
+into `cancel_requested_at`, and the `cancel` command follows from there.
+
+**A role limit applies to each run.** A run the caller's limit does not reach is
+neither cancelled nor marked, and `RunTree.Partial` reports that something
+outside the limit is not over. `run.cancelled` is recorded for each run stopped,
+with the tree's top in `tree`, and `run.tree_cancelled` once on the run named.
+
+A transaction that holds many runs can deadlock with the expiry statements,
+which update several runs in no fixed order. `CancelTree` then starts again, up
+to three times.
+
 ### Run notes
 
 **A note is written by a run and read down its lineage** (0018). `run_notes`
@@ -1429,6 +1466,8 @@ That is also why the contract gives the commands no acknowledgements: an
 acknowledgement would have to be stored and to expire. A command queue table would
 add exactly the state that was decided against, plus the need to keep it in
 agreement with `runs`. Cancellation is four columns in `runs` and a partial index.
+Cancelling a tree adds no command: it sets the same four columns on each run
+([Cancelling a run tree](#cancelling-a-run-tree)).
 
 ---
 
@@ -1548,6 +1587,16 @@ The lock statements are store and `app` together, so they are exercised in
 - [x] `UnsetLocks` with another run's id or name removes nothing
 - [x] two concurrent fires of one deferred row admit one run; a deferred row fires only after its lock goes, as a child with the parent, depth, cost ceiling and chat follow-up row; one past `give_up_at` expires
 - [x] deferred rows count against the parent's child limit
+
+Cancelling a tree is store and `app` together, so it is exercised in
+[test/backend](../../test/backend) (`tree_test.go`):
+
+- [x] a tree whose root and a middle run have ended: every live descendant stops, the deferred row never fires, ended runs keep their status, and another tree is untouched; a second cancel stops nothing and succeeds
+- [x] a subtree stops alone, and a tree is whole after a middle run is deleted
+- [x] a run the cancel reached starts and defers nothing more, until an operator retries it
+- [x] children, grandchildren and deferred fires racing the cancel: nothing in the tree is live afterwards
+- [x] a running descendant is told on the next heartbeat and its token is revoked; a run between two attempts is cancelled when the next one reports
+- [x] an agent cancels its own run and those below it, and no other, over MCP and REST; a role-limited token stops its part and is told there is more
 
 The schema half of run notes is checked here (`notes_test.go`):
 

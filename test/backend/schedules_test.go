@@ -255,7 +255,7 @@ func TestForbidSkipsWhileAPreviousRunIsLive(t *testing.T) {
 		t.Errorf("a skip moved last_run_id to %s", skipped.LastRunID)
 	}
 
-	if _, err := h.App.Cancel(context.Background(), first, "test", "done", app.Unlimited); err != nil {
+	if _, err := h.App.Cancel(context.Background(), first, nil, "test", "done", app.Unlimited); err != nil {
 		t.Fatal(err)
 	}
 	if got := h.FireAt(due.Add(2*time.Hour + time.Second)); got.Submitted != 1 {

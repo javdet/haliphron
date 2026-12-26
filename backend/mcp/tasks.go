@@ -265,7 +265,7 @@ func (s *Server) cancelTask(r *http.Request, c Caller, raw json.RawMessage) (any
 			Message: fmt.Sprintf("Cannot cancel task: already in terminal status '%s'", status)}
 	}
 
-	cancelled, err := s.app.Cancel(r.Context(), item.ID, c.Name(), "cancelled through tasks/cancel", c.Access())
+	cancelled, err := s.app.Cancel(r.Context(), item.ID, c.Parent, c.Name(), "cancelled through tasks/cancel", c.Access())
 	if err != nil {
 		switch {
 		case errorsIs(err, store.ErrRunTerminal):

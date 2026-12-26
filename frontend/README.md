@@ -29,7 +29,7 @@ is the one component that has to change when that arrives.
 | Page | What it does |
 |---|---|
 | Runs | Filter by status, role, agent and text; submit a run, against one repository or several (**Add repository**); delete a finished run; page with the `before` cursor. A run with several repositories shows "+N" |
-| Run | Status, accounting, source; result, logs and the attempt ledger; for a run with several repositories, where each was cloned and from which base; the files attached to it; the locks it holds and the runs it deferred or was deferred from; the run's MCP token, revocable while live; cancel, retry, delete (the token goes with the run) |
+| Run | Status, accounting, source; result, logs and the attempt ledger; for a run with several repositories, where each was cloned and from which base; the files attached to it; the locks it holds and the runs it deferred or was deferred from; the run's MCP token, revocable while live; cancel, cancel tree (while anything the run started or deferred is not over, whatever the run's own state), retry, delete (the token goes with the run) |
 | Schedules | Create, edit, enable/disable and delete schedules (cron, timezone, concurrency policy, starting deadline, the run template); run now; next fire and what the last fire did |
 | Schedule | One schedule's definition and template, and every run it started |
 | Alerts | Alertmanager receivers: create, edit and delete (role, template, suppression window, the chat channel to answer in); show the `hla_` credential once at create |

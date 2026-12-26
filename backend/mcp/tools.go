@@ -122,6 +122,21 @@ func toolDefinitions(c Caller, tasks bool) []tool {
 			},
 		},
 		{
+			Name:  "cancel_run_tree",
+			Title: "Cancel a run and everything it started",
+			Description: "Stop a run, every run it started, every run those started, and the work any of them deferred. " +
+				"Works after the run itself has ended. None of them can start another run afterwards. " +
+				"Delivery is asynchronous, as with cancel_run.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"run_id": map[string]any{"type": "string"},
+					"reason": map[string]any{"type": "string"},
+				},
+				"required": []string{"run_id"},
+			},
+		},
+		{
 			Name:        "list_runs",
 			Title:       "List runs",
 			Description: "Recent runs, most recent first.",
@@ -223,6 +238,8 @@ func (s *Server) call(r *http.Request, c Caller, raw json.RawMessage) (any, *rpc
 		return s.getRunResult(r, c, args)
 	case "cancel_run":
 		return s.cancelRun(r, c, args)
+	case "cancel_run_tree":
+		return s.cancelRunTree(r, c, args)
 	case "list_runs":
 		return s.listRuns(r, c, args)
 	case "list_roles":
@@ -504,11 +521,45 @@ func (s *Server) cancelRun(r *http.Request, c Caller, raw json.RawMessage) (any,
 		return failed("this token does not reach that run"), nil
 	}
 
-	cancelled, err := s.app.Cancel(r.Context(), id, c.Name(), args.Reason, c.Access())
+	cancelled, err := s.app.Cancel(r.Context(), id, c.Parent, c.Name(), args.Reason, c.Access())
 	if err != nil {
 		return toolError(err), nil
 	}
 	return ok(fmt.Sprintf("cancellation requested for %s", id), restapi.RunView(cancelled)), nil
+}
+
+// cancelRunTree leaves the question of which trees an agent may cancel to app:
+// it is any run below its own, at any depth, which is wider than mayRead.
+func (s *Server) cancelRunTree(r *http.Request, c Caller, raw json.RawMessage) (any, *rpcError) {
+	var args runIDArgs
+	if err := json.Unmarshal(raw, &args); err != nil {
+		return nil, &rpcError{Code: codeInvalidParams, Message: "arguments could not be read"}
+	}
+	if !c.Token.Allows(store.ScopeRunsWrite) {
+		return failed("this token cannot cancel runs"), nil
+	}
+	id := runv1.ULID(args.RunID)
+	if !run.ValidULID(id) {
+		return failed("run_id is not an identifier this system issues"), nil
+	}
+
+	tree, err := s.app.CancelTree(r.Context(), id, c.Parent, c.Name(), c.Via(), args.Reason, c.Access())
+	if errorsIs(err, app.ErrTreeNotYours) {
+		return failed("this token does not reach that run"), nil
+	}
+	if err != nil {
+		return toolError(err), nil
+	}
+
+	text := fmt.Sprintf("cancellation requested for the tree of %s: %d run(s) and %d deferred run(s)",
+		id, len(tree.Runs), len(tree.Deferred))
+	for _, m := range tree.Runs {
+		text += fmt.Sprintf("\n%s  %s", m.ID, m.Status)
+	}
+	if tree.Partial {
+		text += "\nPart of the tree is outside this token's roles and was not cancelled."
+	}
+	return ok(text, restapi.TreeView(id, tree)), nil
 }
 
 type listRunsArgs struct {

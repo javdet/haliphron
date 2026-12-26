@@ -1122,6 +1122,8 @@ GET    /api/v1/runs/{id}                status, usage, result_ref
 GET    /api/v1/runs/{id}/result         streamed from the volume, or a 302 in object-store mode
 GET    /api/v1/runs/{id}/logs           reading chunks from the artifact store, with a cursor
 POST   /api/v1/runs/{id}/cancel         asynchronous, arrives with the next heartbeat
+GET    /api/v1/runs/{id}/tree           what cancel-tree would stop
+POST   /api/v1/runs/{id}/cancel-tree    the run, everything below it and what they deferred; the run may be over
 POST   /api/v1/runs/{id}/retry
 
 POST   /api/v1/workflows                create/update (a new version)        -- phase 3, not built
@@ -1182,7 +1184,7 @@ Errors are RFC 9457 with two extensions: a stable `code` and an **`action` instr
 
 `run_agent`, `run_workflow`, `run_job`, `get_run_result`, `get_workflow_result`, `cancel_run`, `list_roles`, `list_workflows`, plus configuration tools for the "without a UI" scenario.
 
-As built there are no workflow tools, and schedules are managed rather than started as jobs: `run_agent`, `get_run_result`, `list_runs`, `cancel_run`, `list_clusters`, `list_roles`, `get_role`, `put_role`, `delete_role`, `inspect_marketplace`, `list_schedules`, `put_schedule`, `delete_schedule` and `run_schedule`.
+As built there are no workflow tools, and schedules are managed rather than started as jobs: `run_agent`, `get_run_result`, `list_runs`, `cancel_run`, `cancel_run_tree`, `list_clusters`, `list_roles`, `get_role`, `put_role`, `delete_role`, `inspect_marketplace`, `list_schedules`, `put_schedule`, `delete_schedule` and `run_schedule`.
 
 A per-run token also gets the coordination tools: `set_lock`, `unset_lock`, `list_locks` and `schedule_agent` ([cooperative locks](explanation/cooperative-locks.md)), and `put_note`, `get_note`, `list_notes` and `delete_note`. Notes are what a run has learned, written down for the runs it starts. A run reads its own notes and its ancestors', and never a child's or a sibling's. Notes are stored in day partitions that are dropped whole ([run notes](explanation/run-notes.md)). `report_progress`, offered only when the run's role sets `reportProgress`, is one line saying what the run is doing now, shown in the chat thread it came from and in every read of the run, with the run's secrets masked. The full list is in the [MCP reference](reference/mcp-tools.md).
 

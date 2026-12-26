@@ -344,7 +344,7 @@ func TestTheRunListFiltersAndPages(t *testing.T) {
 	second := h.Submit(func(r *run.SubmitRequest) {
 		r.RepoURL = "https://gitlab.com/example/other"
 	})
-	if _, err := h.App.Cancel(context.Background(), first.ID, "operator", "not needed", app.Unlimited); err != nil {
+	if _, err := h.App.Cancel(context.Background(), first.ID, nil, "operator", "not needed", app.Unlimited); err != nil {
 		t.Fatalf("cancel: %v", err)
 	}
 

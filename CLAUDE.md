@@ -252,6 +252,15 @@ and never revive an expired lock's `seq`.
 Every replica's scheduler loop fires due rows, with no leader. Never write `state = 'submitted'`
 from another path.
 
+**A cancelled tree has no survivors, because a child's insert and the cancel take the same lock.**
+`CancelTree` (`backend/store/tree.go`) finds a tree by `runs.lineage`, locks every run of it, ended
+ones included, re-reads until a pass finds nothing new, and marks each with `tree_cancelled_at`.
+`InsertRun` and `InsertDeferred` call `lockParent` first and refuse a marked parent. Never insert a
+child or a deferred row without it, and never collapse the re-read into one pass: a child committed
+while the first pass waited is not in its snapshot. The mark is not `cancel_requested_at`: it is set
+on ended runs too, becomes a cancel request when a controller's own retry brings a `Failed` run back,
+and is cleared only by an operator's `Retry`. `Cancel` still stops one run and leaves its children.
+
 **An alert's suppression window advances only inside `InsertRun`.** `linkAlertFire`
 (`backend/store/alerts.go`) claims a run's alerts with `INSERT … ON CONFLICT (receiver_id,
 fingerprint) DO UPDATE … WHERE suppressed_until <= now()`, in fingerprint order, in the run's own

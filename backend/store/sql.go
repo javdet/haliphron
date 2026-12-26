@@ -213,3 +213,10 @@ func isGuardViolation(err error) bool {
 	}
 	return pg.Code == "23000"
 }
+
+// isDeadlock reports whether PostgreSQL ended this transaction to break a
+// deadlock. Nothing of it was written, and running it again is the remedy.
+func isDeadlock(err error) bool {
+	var pg *pgconn.PgError
+	return errors.As(err, &pg) && pg.Code == "40P01"
+}
