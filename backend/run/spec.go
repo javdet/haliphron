@@ -285,6 +285,10 @@ type Role struct {
 	// ReportProgress offers the role's runs report_progress. Material: the
 	// backend reads it when a run lists its tools and when it reports.
 	ReportProgress bool
+
+	// Delegation puts the platform's text about starting other agents in front
+	// of SystemPrompt. Material, like it. It grants nothing.
+	Delegation bool
 }
 
 // SecretEnvVar is one variable of a role's secretEnv.

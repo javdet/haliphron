@@ -478,6 +478,8 @@ export interface RoleSpec {
   resources?: RoleResources
   /** Offers the role's runs report_progress: a status line while they work. */
   reportProgress?: boolean
+  /** Tells the role's agent how to start other agents. It grants nothing. */
+  delegation?: boolean
 
   [key: string]: unknown
 }

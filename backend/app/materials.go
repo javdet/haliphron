@@ -227,6 +227,22 @@ func (s *Service) agentEnv(ctx context.Context, runID runv1.ULID, spec runv1.Ren
 	return string(encoded), secretValues, nil
 }
 
+// delegationPrompt is what a role with delegation set is told about starting
+// other agents. It says how, and leaves when to the role: the tools are offered
+// to every run, and what an agent cannot infer from them is that a child
+// without a role gets the caller's, that it sees none of the caller's work, and
+// that its result is not delivered.
+//
+// Rendered here rather than in the image, so that it reaches a role pinned to
+// an older image too.
+const delegationPrompt = `You may hand work to other agents through the haliphron MCP server:
+- Call list_roles to see the roles you can start an agent under, and choose by their descriptions.
+- Start the agent with run_agent. Always set role: left out, the new run gets your own role.
+- The new agent sees neither this conversation nor your files. Write a prompt that stands on its own. If it needs your changes, push them first and name the branch in the prompt and in base_branch.
+- run_agent returns before the work is done, and the result is not sent to you. If you need it, call get_run_result with wait_seconds until the run has ended.
+Do this when your instructions ask for it, or when another role clearly fits a part of the task better than yours. Otherwise do the work yourself.
+`
+
 // renderRoleConfig is the role's files plus the documents the control plane
 // renders from the role itself, each under its reserved key.
 //
@@ -260,8 +276,18 @@ func (s *Service) renderRoleConfig(runID runv1.ULID, role *run.Role) (map[string
 	// Only when it says something. An empty file would tell the pod the role
 	// had an opinion, and the log line would say a prompt was appended when
 	// nothing was.
-	if strings.TrimSpace(role.SystemPrompt) != "" {
-		rendered[runv1.RoleConfigKeySystemPrompt] = role.SystemPrompt
+	prompt := role.SystemPrompt
+	if strings.TrimSpace(prompt) == "" {
+		prompt = ""
+	}
+	// Only with an endpoint: without one the pod gets no haliphron server, and
+	// the text would send the agent looking for tools it does not have.
+	if role.Delegation && s.limits.MCPEndpoint != "" {
+		// In front, so that the role has the last word on when to delegate.
+		prompt = strings.TrimSpace(delegationPrompt + "\n" + prompt)
+	}
+	if prompt != "" {
+		rendered[runv1.RoleConfigKeySystemPrompt] = prompt
 	}
 
 	reserved := []string{runv1.RoleConfigKeyPlugins, runv1.RoleConfigKeySystemPrompt}
