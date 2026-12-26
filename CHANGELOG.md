@@ -45,6 +45,12 @@ of `VERSION`, and it is the tag of the published images.
   inputs, and the prompts of every deferred run. It now reads what it reads over
   MCP: its own run, the runs it started and the ones it waited for. Tokens an
   operator issues work as before. Needs only the control plane.
+- **An agent does not read the platform's configuration over REST.** The token in an
+  agent's pod could read the whole spec of every role its limit allowed, system
+  prompts and `env` values included, and the prompts of schedules and alert
+  receivers. MCP never showed it those. `GET /roles` now gives it names and
+  descriptions, and the rest answers `403`. Tokens an operator issues work as
+  before. Needs only the control plane.
 - **Deferred work keeps its run's branch, agent and model.** `schedule_agent` started
   the new run on `main`, with the role's agent and model, even when the run it
   continues was started with others. Needs only the control plane.

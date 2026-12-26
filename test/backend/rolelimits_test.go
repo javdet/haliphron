@@ -2,8 +2,10 @@ package backend
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -496,5 +498,56 @@ func TestARoleLimitedTokenReachesOnlyItsRunsThroughMCP(t *testing.T) {
 	if result, isError := h.callTool(t, team, "run_agent",
 		map[string]any{"prompt": "review", "role": "reviewer"}); !isError {
 		t.Errorf("run_agent started a run under another role: %+v", result)
+	}
+}
+
+func TestAnAgentReadsNoConfigurationOverREST(t *testing.T) {
+	h := newHarness(t)
+	const secret = "the reviewer's own instructions"
+	if _, err := h.Store.UpsertRole(context.Background(), "reviewer", json.RawMessage(
+		`{"description":"Reviews a change","systemPrompt":"`+secret+`","env":[{"name":"A","value":"`+secret+`"}]}`),
+		"someone@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	rc := h.alertReceiver(t, nil)
+	var schedule struct {
+		ID string `json:"id"`
+	}
+	if status := h.call(t, h.Token(store.ScopeAdmin), http.MethodPost, "/api/v1/schedules", map[string]any{
+		"name": "nightly", "cron": "0 3 * * *", "run": map[string]any{"prompt": secret, "role": "reviewer"},
+	}, &schedule); status != http.StatusCreated || schedule.ID == "" {
+		t.Fatalf("create a schedule: status %d, id %q", status, schedule.ID)
+	}
+
+	agent := h.runToken(t, h.Submit().ID)
+	paths := []string{
+		"/api/v1/roles/reviewer", "/api/v1/roles/nobody", "/api/v1/schedules", "/api/v1/schedules/" + schedule.ID,
+		"/api/v1/alert-receivers", "/api/v1/alert-receivers/" + rc.ID,
+		"/api/v1/alert-receivers/" + rc.ID + "/deliveries", "/api/v1/alert-receivers/" + rc.ID + "/suppressions",
+	}
+	for _, path := range paths {
+		if status := h.call(t, agent, http.MethodGet, path, nil, nil); status != http.StatusForbidden {
+			t.Errorf("GET %s with a run's token: status %d, want 403", path, status)
+		}
+	}
+
+	var list json.RawMessage
+	if status := h.call(t, agent, http.MethodGet, "/api/v1/roles", nil, &list); status != http.StatusOK {
+		t.Fatalf("list roles: status %d", status)
+	}
+	if !strings.Contains(string(list), "Reviews a change") {
+		t.Errorf("an agent cannot choose a role by its description: %s", list)
+	}
+	for _, kept := range []string{secret, "someone@example.com"} {
+		if strings.Contains(string(list), kept) {
+			t.Errorf("an agent was shown %q: %s", kept, list)
+		}
+	}
+
+	// An operator's token with the same scope reads all of it.
+	for _, path := range append(paths[:1:1], paths[2:]...) {
+		if status := h.call(t, h.Token(store.ScopeRunsRead), http.MethodGet, path, nil, nil); status != http.StatusOK {
+			t.Errorf("GET %s with runs:read: status %d, want 200", path, status)
+		}
 	}
 }

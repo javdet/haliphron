@@ -146,6 +146,9 @@ func ParseCron(expr, timezone string) (CronSchedule, error) {
 
 // Schedules lists the schedules whose template's role the access reaches.
 func (s *Service) Schedules(ctx context.Context, access Access) ([]Schedule, error) {
+	if access.Caller != nil {
+		return nil, ErrConfigurationFromAgent
+	}
 	rows, err := s.store.ListSchedules(ctx)
 	if err != nil {
 		return nil, err
@@ -166,6 +169,9 @@ func (s *Service) Schedules(ctx context.Context, access Access) ([]Schedule, err
 // Schedule reads one schedule. A schedule whose template's role the access
 // does not reach is not found.
 func (s *Service) Schedule(ctx context.Context, id runv1.ULID, access Access) (Schedule, error) {
+	if access.Caller != nil {
+		return Schedule{}, ErrConfigurationFromAgent
+	}
 	row, err := s.store.ScheduleByID(ctx, id)
 	if err != nil {
 		return Schedule{}, err

@@ -581,7 +581,7 @@ func TestARunsOwnTokenCannotManageSchedules(t *testing.T) {
 		map[string]any{"enabled": false}, nil); status != http.StatusForbidden {
 		t.Errorf("patch with a run's token: status %d, want 403", status)
 	}
-	if status := h.call(t, perRun.Secret, http.MethodGet, "/api/v1/schedules", nil, nil); status != http.StatusOK {
-		t.Errorf("list with a run's token: status %d, want 200", status)
+	if status := h.call(t, perRun.Secret, http.MethodGet, "/api/v1/schedules", nil, nil); status != http.StatusForbidden {
+		t.Errorf("list with a run's token: status %d, want 403", status)
 	}
 }
