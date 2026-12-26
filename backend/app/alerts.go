@@ -156,6 +156,9 @@ func (e *AlertPayloadError) Error() string { return "alert payload: " + e.Detail
 // AlertReceivers lists the receivers whose template's role the access
 // reaches.
 func (s *Service) AlertReceivers(ctx context.Context, access Access) ([]AlertReceiver, error) {
+	if access.Caller != nil {
+		return nil, ErrConfigurationFromAgent
+	}
 	rows, err := s.store.ListAlertReceivers(ctx)
 	if err != nil {
 		return nil, err
@@ -176,6 +179,9 @@ func (s *Service) AlertReceivers(ctx context.Context, access Access) ([]AlertRec
 // AlertReceiver reads one receiver. A receiver whose template's role the
 // access does not reach is not found.
 func (s *Service) AlertReceiver(ctx context.Context, id runv1.ULID, access Access) (AlertReceiver, error) {
+	if access.Caller != nil {
+		return AlertReceiver{}, ErrConfigurationFromAgent
+	}
 	row, err := s.store.AlertReceiverByID(ctx, id)
 	if err != nil {
 		return AlertReceiver{}, err

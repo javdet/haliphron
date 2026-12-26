@@ -1676,6 +1676,7 @@ Role limits are store and `app` together, so they are exercised in
 - [x] a token without a limit still reaches every run, a run without a role included
 - [x] a limited token lists, reads, cancels and retries only runs of its roles; any other run is not found
 - [x] a limited token starts runs only under its roles, never without one, and the run records the limit
+- [x] a run's own token reads no role spec, schedule or alert receiver over REST, only the names and descriptions of roles
 - [x] a run's own token is held to the limit its run was admitted under, through MCP and REST alike, and its children record the same limit
 - [x] a child records its parent's limit whatever the request carries
 - [x] a schedule saved by a limited token records the limit, and its fire is admitted under it

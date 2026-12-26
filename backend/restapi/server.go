@@ -357,6 +357,9 @@ func (s *Server) failFor(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, app.ErrAlertReceiverFromAgent):
 		s.fail(w, http.StatusForbidden, "forbidden",
 			"alert receivers are managed by operators; a run's own token cannot create or change one", "")
+	case errors.Is(err, app.ErrConfigurationFromAgent):
+		s.fail(w, http.StatusForbidden, "forbidden",
+			"a run's own token cannot read the platform's configuration; GET /roles lists the roles it can start a run under", "")
 	case errors.Is(err, app.ErrLockFromAgent):
 		s.fail(w, http.StatusForbidden, "forbidden",
 			"a run's own token cannot remove another run's lock", "")
