@@ -338,7 +338,10 @@ use them. Turn `delegation` on to tell it how, and say in its instructions when:
 
 The agent chooses by the roles' descriptions, so write those for it (see
 [List roles over MCP](#list-roles-over-mcp)). Waiting for the other agent counts
-against this run's own timeout. Leave `delegation` off for the reviewer, or the
+against this run's own timeout and holds its slot. For work that takes longer than
+a few minutes, tell the role to wait by ending: "start the three reviews, then call
+`schedule_agent` with `wait_for_runs` and finish" (see
+[Waiting for child runs](../explanation/waiting-for-child-runs.md)). Leave `delegation` off for the reviewer, or the
 two may go on starting each other until the depth limit. It needs `mcpEndpoint`
 set on the installation. See
 [`delegation`](../reference/role-spec.md#delegation).

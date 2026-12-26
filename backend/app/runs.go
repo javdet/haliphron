@@ -35,7 +35,7 @@ var ErrRunNotYours = errors.New("app: a run's own token cancels only that run an
 func (s *Service) Cancel(ctx context.Context, id runv1.ULID, caller *store.Run, by, reason string,
 	access Access) (store.Run, error) {
 
-	target, err := s.Run(ctx, id, access)
+	target, err := s.Run(ctx, id, access.rolesOnly())
 	if err != nil {
 		return store.Run{}, err
 	}
@@ -127,17 +127,24 @@ func (s *Service) Run(ctx context.Context, id runv1.ULID, access Access) (store.
 	if err != nil {
 		return store.Run{}, err
 	}
-	if !access.AllowsRole(r.Role) {
+	if !access.reads(r) {
 		return store.Run{}, store.ErrNotFound
 	}
 	return r, nil
 }
 
 // Runs lists the runs the access reaches. A role the filter asks for and the
-// limit does not reach lists nothing.
+// limit does not reach lists nothing. A run's own token lists what that run
+// started, not what the installation is doing.
 func (s *Service) Runs(ctx context.Context, f store.RunFilter, access Access) ([]store.Run, error) {
 	if access.Limited() {
 		f.Roles = access.Roles
+	}
+	if access.Caller != nil {
+		if f.Parent != "" && f.Parent != access.Caller.ID {
+			return nil, nil
+		}
+		f.Parent = access.Caller.ID
 	}
 	return s.store.ListRuns(ctx, f)
 }
@@ -320,7 +327,7 @@ func (s *Service) LogChunkBody(ctx context.Context, id runv1.ULID, name string, 
 
 // Attempts returns a run's ledger: one row per attempt, with what it cost.
 func (s *Service) Attempts(ctx context.Context, id runv1.ULID, access Access) ([]store.Attempt, error) {
-	if access.Limited() {
+	if access.bounded() {
 		if _, err := s.Run(ctx, id, access); err != nil {
 			return nil, err
 		}
@@ -402,7 +409,10 @@ func (s *Service) WaitForResult(ctx context.Context, id runv1.ULID, timeout time
 // The report is usually seconds behind the terminal status — the sweeper reads
 // it back out of storage — but a result that was never written would otherwise
 // hold that caller for ever.
-const resultCollectionGrace = 5 * time.Minute
+//
+// The store's, because it applies the same rule in SQL to the runs a deferred run
+// waits for (settledRun): change ResultSettled and that one together.
+const resultCollectionGrace = store.ResultGrace
 
 // ResultSettled reports whether a run has ended with everything it is going to
 // have: its report collected, an ending that never produces one, or a report

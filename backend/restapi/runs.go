@@ -183,7 +183,10 @@ type runResponse struct {
 	// TreeCancelledAt is when the run was cancelled with its tree, set on a
 	// run that had already ended too.
 	TreeCancelledAt *time.Time `json:"tree_cancelled_at,omitempty"`
-	ScheduleID      string     `json:"schedule_id,omitempty"`
+	// ContinuedBy is the work the run deferred, still waiting or started: its
+	// own status says only how it exited.
+	ContinuedBy []store.Continuation `json:"continued_by,omitempty"`
+	ScheduleID  string               `json:"schedule_id,omitempty"`
 	// AlertReceiverID is the alert receiver whose notification started the run.
 	AlertReceiverID string `json:"alert_receiver_id,omitempty"`
 
@@ -273,6 +276,7 @@ func RunView(r store.Run) runResponse {
 		ParentRunID:     string(r.ParentRunID),
 		Depth:           r.Depth,
 		TreeCancelledAt: r.TreeCancelledAt,
+		ContinuedBy:     r.ContinuedBy,
 		ScheduleID:      string(r.ScheduleID),
 		AlertReceiverID: string(r.AlertReceiverID),
 		CreatedBy:       r.CreatedBy,

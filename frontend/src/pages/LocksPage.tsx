@@ -148,6 +148,17 @@ export function DeferredRunsTable({ rows, compact }: { rows: DeferredRun[]; comp
                   </td>
                 )}
                 <td className="small">
+                  {d.wait_for_runs.map((r) => (
+                    <div key={r.run_id} className="nowrap">
+                      run{' '}
+                      <Link to={`/runs/${r.run_id}`} className="mono">
+                        {r.run_id}
+                      </Link>{' '}
+                      {d.state === 'waiting' && (
+                        <span className={r.done ? 'faint' : ''}>{r.done ? 'done' : 'not done'}</span>
+                      )}
+                    </div>
+                  ))}
                   {d.wait_for_locks.map((l) => (
                     <div key={l.lock_id} className="nowrap">
                       <span className="mono">{l.lock_id}</span>{' '}
@@ -174,6 +185,9 @@ export function DeferredRunsTable({ rows, compact }: { rows: DeferredRun[]; comp
                 </td>
                 <td className="small nowrap">
                   <Time at={d.give_up_at} />
+                  {d.state === 'waiting' && d.wait_for_runs.length > 0 && (
+                    <div className="faint">then starts with what is done</div>
+                  )}
                 </td>
                 <td className="nowrap">
                   {d.state === 'waiting' && (
@@ -219,7 +233,7 @@ function DeferredCard() {
       {rows.length === 0 && !deferred.isLoading && (
         <Empty>
           {state === 'waiting'
-            ? 'Nothing is waiting. An agent defers the rest of its task with schedule_agent when what it needs is locked.'
+            ? 'Nothing is waiting. An agent defers the rest of its task with schedule_agent when what it needs is locked, or to wait for runs it started.'
             : 'No deferred runs.'}
         </Empty>
       )}

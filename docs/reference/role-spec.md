@@ -529,7 +529,9 @@ agent that it may start other agents through the haliphron MCP server: choose a
 role by its description with [`list_roles`](mcp-tools.md#list_roles), start it
 with [`run_agent`](mcp-tools.md#run_agent) and always name the `role`, push what
 the other agent has to see, and read the result with
-[`get_run_result`](mcp-tools.md#get_run_result). When to do it is for the role's
+[`get_run_result`](mcp-tools.md#get_run_result), or hand the rest of the task to
+a run that starts when the others are done, with
+[`schedule_agent`](mcp-tools.md#waiting-for-runs). When to do it is for the role's
 `systemPrompt` to say.
 
 ```json

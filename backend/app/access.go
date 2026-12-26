@@ -32,10 +32,18 @@ import (
 // is what stops a team limited to one role from reaching every other through
 // the run_agent calls of an agent it started.
 
-// Access is what a caller's role limit reaches.
+// Access is what a caller reaches: a role limit, and for a run's own token the
+// runs that run may read.
 type Access struct {
 	// Roles is the limit, nil for none. A limit that is set is never empty.
 	Roles []string
+	// Caller is the run whose own token is asking, nil for anybody else. It
+	// reads itself, the runs it started, and the runs it was started to
+	// continue after (store.Run.ReadableRuns) — nothing else, or one
+	// compromised agent reads every result in the installation. The rule is
+	// here and not in a listener because the pod's token opens REST and MCP
+	// alike.
+	Caller *store.Run
 }
 
 // Unlimited is the access of a caller with no role limit: an admin's or an
@@ -46,13 +54,31 @@ var Unlimited = Access{}
 // to its run's limit rather than to anything stored on the token.
 func AccessOf(token store.Token, parent *store.Run) Access {
 	if parent != nil {
-		return Access{Roles: parent.AllowedRoles}
+		return Access{Roles: parent.AllowedRoles, Caller: parent}
 	}
 	return Access{Roles: token.AllowedRoles}
 }
 
 // Limited reports whether the access has a role limit.
 func (a Access) Limited() bool { return a.Roles != nil }
+
+// bounded reports whether some run may be out of the access's reach, so that
+// a use case which would not otherwise read the run has to.
+func (a Access) bounded() bool { return a.Limited() || a.Caller != nil }
+
+// rolesOnly is the access without the bound on what an agent reads, for the
+// commands that have a rule of their own about whose runs an agent may name:
+// Cancel, and the tree commands, which reach any depth.
+func (a Access) rolesOnly() Access { return Access{Roles: a.Roles} }
+
+// reads reports whether the access reaches a run.
+func (a Access) reads(r store.Run) bool {
+	if !a.AllowsRole(r.Role) {
+		return false
+	}
+	return a.Caller == nil || r.ID == a.Caller.ID || r.ParentRunID == a.Caller.ID ||
+		slices.Contains(a.Caller.ReadableRuns, r.ID)
+}
 
 // AllowsRole reports whether the limit reaches a role. The empty role, a run
 // without one, is reached only without a limit.

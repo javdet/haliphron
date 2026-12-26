@@ -465,15 +465,12 @@ func (s *Server) getRunResult(r *http.Request, c Caller, raw json.RawMessage) (a
 		return failed("run_id is not an identifier this system issues"), nil
 	}
 
+	if !c.mayRead() {
+		return failed(outOfReach), nil
+	}
 	item, err := s.app.Run(r.Context(), id, c.Access())
 	if err != nil {
-		return toolError(err), nil
-	}
-	if !s.mayRead(c, item) {
-		// A per-run token reaches its own run and the runs it started, and
-		// nothing else. Otherwise one compromised agent reads every result in
-		// the installation.
-		return failed("this token does not reach that run"), nil
+		return c.runError(err), nil
 	}
 
 	if args.WaitSeconds > 0 {
@@ -491,6 +488,16 @@ func (s *Server) getRunResult(r *http.Request, c Caller, raw json.RawMessage) (a
 // has one. A pull request the agent opened is in the summary, in its words.
 func runText(item store.Run) string {
 	text := fmt.Sprintf("run %s is %s", item.ID, item.ReportedStatus())
+	for _, next := range item.ContinuedBy {
+		// Its status is about its own exit: without this line a reader takes
+		// Succeeded for the end of the work.
+		if next.RunID != "" {
+			text += fmt.Sprintf("\nIt handed the rest of its task to run %s.", next.RunID)
+		} else {
+			text += fmt.Sprintf("\nIt handed the rest of its task to a later run, which has not started yet (deferred run %s).",
+				next.DeferredID)
+		}
+	}
 	if progress := progressText(item); progress != "" {
 		text += "\n" + progress
 	}
@@ -513,23 +520,18 @@ func (s *Server) cancelRun(r *http.Request, c Caller, raw json.RawMessage) (any,
 		return failed("run_id is not an identifier this system issues"), nil
 	}
 
-	item, err := s.app.Run(r.Context(), id, c.Access())
-	if err != nil {
-		return toolError(err), nil
+	if !c.mayRead() {
+		return failed(outOfReach), nil
 	}
-	if !s.mayRead(c, item) {
-		return failed("this token does not reach that run"), nil
-	}
-
 	cancelled, err := s.app.Cancel(r.Context(), id, c.Parent, c.Name(), args.Reason, c.Access())
 	if err != nil {
-		return toolError(err), nil
+		return c.runError(err), nil
 	}
 	return ok(fmt.Sprintf("cancellation requested for %s", id), restapi.RunView(cancelled)), nil
 }
 
 // cancelRunTree leaves the question of which trees an agent may cancel to app:
-// it is any run below its own, at any depth, which is wider than mayRead.
+// it is any run below its own, at any depth, which is wider than what it reads.
 func (s *Server) cancelRunTree(r *http.Request, c Caller, raw json.RawMessage) (any, *rpcError) {
 	var args runIDArgs
 	if err := json.Unmarshal(raw, &args); err != nil {
@@ -545,7 +547,7 @@ func (s *Server) cancelRunTree(r *http.Request, c Caller, raw json.RawMessage) (
 
 	tree, err := s.app.CancelTree(r.Context(), id, c.Parent, c.Name(), c.Via(), args.Reason, c.Access())
 	if errorsIs(err, app.ErrTreeNotYours) {
-		return failed("this token does not reach that run"), nil
+		return failed(outOfReach), nil
 	}
 	if err != nil {
 		return toolError(err), nil
@@ -575,10 +577,6 @@ func (s *Server) listRuns(r *http.Request, c Caller, raw json.RawMessage) (any, 
 	}
 
 	filter := store.RunFilter{Status: args.Status, Role: args.Role, Limit: args.Limit}
-	if c.Parent != nil {
-		// An agent lists what it started, not what the installation is doing.
-		filter.Parent = c.Parent.ID
-	}
 
 	runs, err := s.app.Runs(r.Context(), filter, c.Access())
 	if err != nil {
@@ -645,15 +643,21 @@ func (s *Server) listClusters(r *http.Request) (any, *rpcError) {
 	return ok(joinLines(lines), map[string]any{"clusters": items}), nil
 }
 
-// mayRead bounds what a per-run token reaches: its own run, its parent's other
-// children, and the runs it started itself. A token that reached every run
-// would turn one compromised agent into a reader of every result in the
-// installation.
-func (s *Server) mayRead(c Caller, item store.Run) bool {
-	if c.Parent == nil {
-		return c.Token.Allows(store.ScopeRunsRead)
+// outOfReach answers for a run an agent may not read and for one that does not
+// exist alike.
+const outOfReach = "this token does not reach that run"
+
+// mayRead reports whether the caller may read runs at all. Which runs is
+// app.Access's: a per-run token's own, the ones it started, and the ones it was
+// started to continue after.
+func (c Caller) mayRead() bool { return c.Parent != nil || c.Token.Allows(store.ScopeRunsRead) }
+
+// runError renders a failure to reach the run a call named.
+func (c Caller) runError(err error) toolResult {
+	if errorsIs(err, app.ErrRunNotYours) || (c.Parent != nil && errorsIs(err, store.ErrNotFound)) {
+		return failed(outOfReach)
 	}
-	return item.ID == c.Parent.ID || item.ParentRunID == c.Parent.ID
+	return toolError(err)
 }
 
 // ok is a successful tool result: text for the model, structure for a program.

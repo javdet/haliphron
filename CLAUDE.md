@@ -261,6 +261,15 @@ while the first pass waited is not in its snapshot. The mark is not `cancel_requ
 on ended runs too, becomes a cancel request when a controller's own retry brings a `Failed` run back,
 and is cleared only by an operator's `Retry`. `Cancel` still stops one run and leaves its children.
 
+**A run that waits for runs is replaced, never resumed, and "done" is the work and not the run.** A
+`deferred_runs` row with `wait_for_runs` (0041) fires when its parent has ended and every named run, and
+every run that continues one, has settled (`unfinishedOf`, `settledRun` in `backend/store/deferred.go`;
+the latter is `app.ResultSettled` in SQL, change them together). `give_up_at` ends only the wait for the
+runs. It is stored as `waiting_runs`, which the version before does not fire, and read as `waiting`: use
+`waitingStates` in SQL, never the literal. One per parent. `runs.readable_runs` is written only by
+`InsertRun` and only grants reading; what a run's own token reads is `Access.reads` in `app/access.go`,
+for REST and MCP alike. Never put a waited run's answer into the continuation's prompt.
+
 **An alert's suppression window advances only inside `InsertRun`.** `linkAlertFire`
 (`backend/store/alerts.go`) claims a run's alerts with `INSERT … ON CONFLICT (receiver_id,
 fingerprint) DO UPDATE … WHERE suppressed_until <= now()`, in fingerprint order, in the run's own

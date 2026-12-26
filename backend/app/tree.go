@@ -59,7 +59,7 @@ func (s *Service) LiveTree(ctx context.Context, id runv1.ULID, caller *store.Run
 // own run or any below it, so one that a repository's prompt injection took
 // over cannot stop work it did not start.
 func (s *Service) checkTree(ctx context.Context, id runv1.ULID, caller *store.Run, access Access) error {
-	if _, err := s.Run(ctx, id, access); err != nil {
+	if _, err := s.Run(ctx, id, access.rolesOnly()); err != nil {
 		return err
 	}
 	if caller == nil {

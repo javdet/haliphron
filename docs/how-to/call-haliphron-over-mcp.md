@@ -116,7 +116,12 @@ Or make the submission itself block:
 ```
 
 Both hold a connection open. For anything long, submit asynchronously and call
-`get_run_result` on a loop.
+`get_run_result` on a loop. An agent that Haliphron started has a third way, which
+holds nothing: [`schedule_agent` with
+`wait_for_runs`](../reference/mcp-tools.md#waiting-for-runs).
+
+A run that ended may have handed the rest of its task to another one. Its answer
+then has `continued_by`; follow the `run_id` there for the result.
 
 ## Let the host do the polling: tasks
 

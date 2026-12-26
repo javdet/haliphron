@@ -132,7 +132,7 @@ takes it into its head to order by it would look wrong.
 
 | Group | Columns | Written by | When |
 |---|---|---|---|
-| admission | `spec`, `prompt`, `prompt_sha256`, `agent`, `model`, `timeout_seconds`, `repo_*`, `model_credential`, `lineage`, `allowed_roles` | backend | once, at `INSERT` |
+| admission | `spec`, `prompt`, `prompt_sha256`, `agent`, `model`, `timeout_seconds`, `repo_*`, `model_credential`, `lineage`, `allowed_roles`, `readable_runs` | backend | once, at `INSERT` |
 | ownership | `cluster_id`, `lease_epoch`, `attempt`, `ack_deadline`, `lease_deadline`, `ack_expiries` | backend | lease, ack, heartbeat, expiry; `ack_expiries` is reset only by an operator's retry |
 | observation | `status`, `observed_phase`, the result, the cost | backend, from the controller's reports | ingest |
 
@@ -1080,13 +1080,14 @@ and their holders never saw it.
 `ForceUnsetLock` is the operator's path (REST, `admin`). The trigger, the expiry
 and the sweeper are the only other ways a lock row goes.
 
-**A deferred run is a request waiting for locks, a time, or both.**
+**A deferred run is a request waiting for locks, a time, runs (below), or
+several of these.**
 `deferred_runs.template` is the run request in the public snake_case shape,
 like `schedules.run`. It is checked against admission when the row is saved.
 `wait_for_locks` holds lock ids, not names, because names are not unique across
 runs. A waited id with no live row counts as gone. A CHECK requires at least one
-lock or a `not_before`, and another says `finished_at` is NULL exactly while
-`state = 'waiting'`. The row is not a `runs.status`: nothing a cluster could
+lock, run or `not_before`, and another says `finished_at` is NULL exactly while
+the row waits (`waiting` or `waiting_runs`). The row is not a `runs.status`: nothing a cluster could
 lease exists until it fires, so no contract changes.
 
 **A deferred row becomes a run only inside `InsertRun`.** A fire reads due rows
@@ -1097,15 +1098,60 @@ lease exists until it fires, so no contract changes.
 
 ```sql
 UPDATE deferred_runs SET state = 'submitted', run_id = $run, finished_at = now()
-WHERE id = $id AND state = 'waiting'
+WHERE id = $id AND state IN ('waiting', 'waiting_runs')
 ```
 
 and a statement that changes no row rolls the insert back with
 `ErrDeferredSettled`. Two replicas firing one row admit one run. A cancel or
 an expiry that lands first also wins. Never write `state = 'submitted'` from
 another path. Saving a row counts it against the parent's fan-out with the
-children already started, under the parent's row lock. `InsertRun` counts again
-at fire time, against the children alone.
+children already started, under the parent's row lock. `InsertRun` counts again,
+for every child, the children and the rows still waiting, without the row it is
+the fire of: a place given to a continuation is not taken by a later child.
+
+**A row may wait for runs, and then it is what its parent becomes** (0041).
+`wait_for_runs` holds ids of runs the parent started or may read. The fire's
+conditions are all in `DueDeferred`:
+
+- the parent has ended. A continuation never runs beside its parent;
+- the *work* of every named run is done: the run, and every run reached from it
+  through `deferred_runs.parent_run_id → run_id`, has settled, and none of them
+  has a row still waiting. Settled is `app.ResultSettled` in SQL (`settledRun`):
+  ended with the report collected, ended without ever having been dispatched, or
+  ended five minutes ago. Change the two together;
+- or, instead of the second, `give_up_at` has passed. It ends the wait for runs,
+  not the wait for the parent, and `ExpireDeferred` ends such a row only while a
+  lock it also waits for is live.
+
+Nothing signals the end of a run. The scheduler loop of every replica reads the
+state, so there is no event to lose and no order of ending and saving to get
+wrong.
+
+**Such a row is stored as `waiting_runs`, and read as `waiting`.** In a rolling
+update the previous version fires any row in `waiting` whose locks are gone. No
+reader outside the store sees the second name.
+
+**One per parent**, by the partial unique index `deferred_runs_one_continuation`;
+`InsertDeferred` refuses the second under the parent's lock. A second attempt of
+the parent starts from nothing and defers again, and would otherwise be continued
+twice. `RequestCancel` and `Retry` of the parent end the row in their own
+transaction. A row waiting only for locks or a time is left alone by both.
+
+**`runs.readable_runs` is what a continuation may read beside its own children.**
+`InsertRun` writes it from the runs that were waited for and whatever continued
+them, and nothing else does; the trigger `runs_readable_runs_guard` refuses any
+change. It grants reading and nothing more.
+
+**Retention keeps what is waited for.** `deleteEndedRuns` skips every run under
+the parent of a `waiting_runs` row, the parent, the runs the row names and those
+below them, and the `readable_runs` of a run that has not ended. An operator's
+`DeleteRun` does not ask: a named run that is gone counts as done, and deleting
+the parent deletes the row.
+
+**A schedule sees through a hand-off.** `LiveContinuationsOfSchedule` walks up
+from the live runs and waiting rows to the schedule's runs, for deferred rows of
+every kind, so `Forbid` skips and `Replace` cancels work a run of the schedule
+handed on.
 
 ### Cancelling a run tree
 
@@ -1119,7 +1165,7 @@ clears on its children.
 and cleared only by an operator's `Retry`, for the run retried. The mark is not
 `cancel_requested_at`: that column says a live run was asked to stop. Beside the
 mark, a `Queued` run becomes `Cancelled` at once, any other live run gets
-`cancel_requested_at`, `waiting` deferred rows become `cancelled`, and per-run
+`cancel_requested_at`, waiting deferred rows become `cancelled`, and per-run
 tokens are revoked.
 
 **No child outlives it.** `InsertRun` and `InsertDeferred` take the parent's row
@@ -1587,6 +1633,19 @@ The lock statements are store and `app` together, so they are exercised in
 - [x] `UnsetLocks` with another run's id or name removes nothing
 - [x] two concurrent fires of one deferred row admit one run; a deferred row fires only after its lock goes, as a child with the parent, depth, cost ceiling and chat follow-up row; one past `give_up_at` expires
 - [x] deferred rows count against the parent's child limit
+
+Waiting for runs is store and `app` together too (`waitruns_test.go`, and
+`locks_test.go` in `test/store` for the schema):
+
+- [x] a continuation starts only when its parent and every run it waits for are done, once across four replicas, and is told their ids and statuses but none of their words
+- [x] a run that deferred its own work is not done until that work is, and the end of the chain is readable
+- [x] a report still on its way holds the continuation, for the grace and no longer
+- [x] giving up starts it with what is done, after the parent has ended; a held lock expires it instead
+- [x] cancelling, retrying or tree-cancelling the parent ends it; a run is continued once
+- [x] only the caller's own work can be waited for, and only it is readable afterwards, over MCP and REST
+- [x] the previous version's query does not find the row
+- [x] retention keeps what a waiting or live continuation needs, and nothing after it
+- [x] `Forbid` skips while handed-on work waits or runs, and `Replace` cancels it
 
 Cancelling a tree is store and `app` together, so it is exercised in
 [test/backend](../../test/backend) (`tree_test.go`):

@@ -139,14 +139,18 @@ Scope: `runs:read`.
 | `run_id` | string | yes | |
 | `wait_seconds` | integer | no | wait this long for the run to finish before answering |
 
-A per-run token reaches only its own run and the runs it started; any other
-is refused with `this token does not reach that run`. Any other token needs
+A per-run token reaches only its own run, the runs it started, and, for a run
+started by [`schedule_agent`](#schedule_agent) with `wait_for_runs`, the runs it
+waited for and whatever continued them. Any other is refused with
+`this token does not reach that run`. Any other token needs
 `runs:read`.
 
 The text is the run's status, the latest line it reported with
 [`report_progress`](#report_progress) while it is still working, and its result
 summary. A pull request the agent
 opened is in the summary, in the agent's own words; the platform records none.
+A run that deferred the rest of its task says so, with the run that continues it
+once that has started: its own status is not the end of the work.
 A deferred run started with
 `schedule_agent` works in the same repositories as the run that deferred it.
 
@@ -543,23 +547,27 @@ No prompt, result or credential of the holder is returned.
 
 ### `schedule_agent`
 
-Hands the rest of the task to a new run, which starts once none of the given
-locks is held, at a time, or both. The calling run should then finish.
+Hands the rest of the task to a new run, which starts once the given runs are
+done, none of the given locks is held, a time has come, or all of these. The
+calling run should then finish.
 
 | Argument | Type | Required | Default | Notes |
 |---|---|---|---|---|
 | `prompt` | string | yes | — | The rest of the task, written to stand on its own |
+| `wait_for_runs` | array of string | no | — | `run_id` values of runs the caller started, at most 32. See [below](#waiting-for-runs) |
 | `wait_for_locks` | array of string | no | — | `lock_id` values. Names are not accepted: they are not unique across runs |
 | `not_before` | string | no | — | RFC 3339 |
 | `give_up_after_seconds` | integer | no | 86400 | 60 to 604800 |
-| `model` | string | no | the role's, then installation default | |
+| `model` | string | no | the calling run's | |
+| `base_branch` | string | no | the calling run's | the branch the new run clones, for a caller that pushed its work |
 | `timeout_seconds` | integer | no | installation default | 60 to 86400 |
 
-At least one of `wait_for_locks` and `not_before` is required, and
-`not_before` must be earlier than the time the run gives up. The new run is a
-child of the calling run. It inherits the role, the repositories and the cost
-ceiling, is one level deeper, and counts against the parent's limit of children
-(`HALIPHRON_MAX_RUN_CHILDREN`, 10 by default). A run started from chat replies
+At least one of `wait_for_runs`, `wait_for_locks` and `not_before` is required,
+and `not_before` must be earlier than the time the run gives up. The new run is a
+child of the calling run. It inherits the role, the agent, the repositories, the
+priority and the cost ceiling, is one level deeper, and counts against the
+parent's limit of children (`HALIPHRON_MAX_RUN_CHILDREN`, 10 by default) from the
+moment it is saved. A run started from chat replies
 in the same thread when the continuation ends. The request is checked against
 admission when the tool is called, so a deleted role or a bad timeout is
 refused now, not when the run starts.
@@ -569,14 +577,45 @@ If every lock it names has already been released and there is no
 itself. If the run cannot start before `give_up_after_seconds` passes, it
 expires. A run that admission refuses when it is due also expires, with the
 reason. The answer is
-`{"deferred_id": "…", "state": "waiting", "give_up_at": "…", "wait_for_locks": [...], "not_before": …}`.
+`{"deferred_id": "…", "state": "waiting", "give_up_at": "…", "wait_for_locks": [...], "wait_for_runs": [...], "not_before": …}`.
 
 When the locks go, every run waiting on them starts. If two of them want the
 same thing, both call `set_lock`, and the protocol makes the later one yield
 and defer again.
 
 The calling run usually ends `Succeeded`, which means only that it exited with
-code 0. The run's page in the UI shows that it deferred work.
+code 0. The run's page in the UI shows that it deferred work, and every read of
+the run has it in `continued_by`.
+
+#### Waiting for runs
+
+With `wait_for_runs` the calling run does not have to stay alive for the runs it
+started. See [Waiting for child runs](../explanation/waiting-for-child-runs.md)
+for when to use it and what it costs.
+
+- Only the caller's own work can be named: the runs it started, and the runs it
+  was itself started after. Any other id is refused.
+- The new run starts when the calling run has ended and every named run is done.
+  A run is done when it has ended, in any status, with its result collected (or
+  five minutes after the end, if the result never came), **and so has whatever
+  continues it**: a run that called `schedule_agent` itself is not done when it
+  exits.
+- A calling run with a session has ended only when the session has.
+- When `give_up_after_seconds` passes, the new run starts with what is done, and
+  is told which runs are not. It does not expire, unless a lock it also waits for
+  is still held.
+- A run can have one such continuation waiting. A second call is refused with the
+  `deferred_id` of the first.
+- If every named run is already done and there is nothing else to wait for,
+  nothing is saved, and the answer tells the agent to carry on itself.
+- Cancelling or retrying the calling run while the continuation waits cancels the
+  continuation. After the calling run has ended, use `cancel_run_tree`, or cancel
+  the deferred run.
+
+The new run's prompt begins with a block written by the platform: the ids, roles
+and statuses of the runs waited for. Their answers are not in it. The new run
+reads them with [`get_run_result`](#get_run_result), and may not cancel those
+runs.
 
 ## Run notes
 

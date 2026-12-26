@@ -258,7 +258,7 @@ func InputServedType(mediaType string) string {
 // OpenRunInput streams one input of a run to a reader of the run, by its file
 // name. ErrNotFound for a name the manifest does not have.
 func (s *Service) OpenRunInput(ctx context.Context, id runv1.ULID, file string, access Access) (store.RunInput, io.ReadCloser, error) {
-	if access.Limited() {
+	if access.bounded() {
 		if _, err := s.Run(ctx, id, access); err != nil {
 			return store.RunInput{}, nil, err
 		}

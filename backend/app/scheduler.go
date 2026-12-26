@@ -144,15 +144,30 @@ func (s *Service) fire(ctx context.Context, row store.Schedule, now time.Time) (
 		}
 	}
 
-	var live []runv1.ULID
+	var live, waiting []runv1.ULID
 	if row.ConcurrencyPolicy != ConcurrencyAllow {
 		if live, err = s.store.LiveRunsOfSchedule(ctx, row.ID); err != nil {
 			return "", err
 		}
+		// A run that deferred the rest of its task has ended and its work has
+		// not: what continues it counts as the run.
+		continued, deferred, err := s.store.LiveContinuationsOfSchedule(ctx, row.ID)
+		if err != nil {
+			return "", err
+		}
+		live, waiting = append(live, continued...), deferred
 	}
-	if row.ConcurrencyPolicy == ConcurrencyForbid && len(live) > 0 {
-		return s.advance(ctx, row, fence, fence.Next, store.ScheduleSkipped, fmt.Sprintf(
-			"run %s is still live and the policy is Forbid", live[0]))
+	if row.ConcurrencyPolicy == ConcurrencyForbid {
+		busy := ""
+		switch {
+		case len(live) > 0:
+			busy = fmt.Sprintf("run %s is still live", live[0])
+		case len(waiting) > 0:
+			busy = fmt.Sprintf("work an earlier run deferred is still waiting (deferred run %s)", waiting[0])
+		}
+		if busy != "" {
+			return s.advance(ctx, row, fence, fence.Next, store.ScheduleSkipped, busy+" and the policy is Forbid")
+		}
 	}
 
 	req := sch.Template
@@ -184,6 +199,14 @@ func (s *Service) fire(ctx context.Context, row store.Schedule, now time.Time) (
 	// Replace cancels only once this fire has won. Cancelling first would let
 	// a replica that lost the fence cancel the run the winner just admitted.
 	if row.ConcurrencyPolicy == ConcurrencyReplace {
+		// The rows first: ending the run a row waits for would make it due.
+		for _, id := range waiting {
+			_, err := s.CancelDeferred(ctx, id, nil, req.CreatedBy, req.CreatedVia, Unlimited)
+			if err != nil && !errors.Is(err, store.ErrDeferredSettled) {
+				s.log.Error("could not cancel deferred work the schedule replaced",
+					"schedule", row.ID, "deferred", id, "error", err)
+			}
+		}
 		for _, id := range live {
 			_, err := s.Cancel(ctx, id, nil, req.CreatedBy,
 				fmt.Sprintf("replaced by run %s of schedule %s", submitted.Run.ID, row.Name), Unlimited)

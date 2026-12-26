@@ -81,23 +81,37 @@ func lockToolDefinitions(c Caller) []tool {
 		{
 			Name:  "schedule_agent",
 			Title: "Defer the rest of the task",
-			Description: "Hand the rest of your task to a new run that starts once the given locks are released " +
-				"(and/or at a time), then finish. Use it when set_lock or list_locks shows that the infrastructure " +
-				"you need is busy. The new run is a child of this one: same role, repository and budget. Write the " +
-				"prompt so it stands on its own: what is done, what is left, and that it must set its own lock " +
-				"first. If this tool fails, do not start the change.",
+			Description: "Hand the rest of your task to a new run that starts once the given runs are done, the given " +
+				"locks are released, and/or at a time, then finish. The new run is a child of this one, with the same " +
+				"role, repository, base branch and budget, and it counts as one of the runs you may start. It sees " +
+				"neither this conversation nor your files: push what it needs, and write the prompt so it stands on " +
+				"its own — what is done and what is left.\n\n" +
+				"wait_for_runs: use it after run_agent, when you need the results and the runs may take longer than a " +
+				"few minutes. Waiting for them yourself uses up your own time limit and holds a place they may need. " +
+				"The new run starts when this run has ended and all of those are done, including what they deferred " +
+				"themselves; it is told their ids and statuses, and may read them with get_run_result. A run is " +
+				"continued this way once.\n\n" +
+				"wait_for_locks: use it when set_lock or list_locks shows that the infrastructure you need is busy. " +
+				"Say in the prompt that the new run must set its own lock first. If this tool fails, do not start " +
+				"the change.",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
 					"prompt": map[string]any{"type": "string", "description": "The rest of the task."},
 					"wait_for_locks": map[string]any{"type": "array", "items": map[string]any{"type": "string"},
 						"description": "lock_id values from list_locks or set_lock. The run starts when none is held."},
+					"wait_for_runs": map[string]any{"type": "array", "items": map[string]any{"type": "string"},
+						"maxItems":    app.MaxWaitForRuns,
+						"description": "run_id values of runs you started. The run starts when all of them are done, however they ended."},
 					"not_before": map[string]any{"type": "string", "format": "date-time",
 						"description": "RFC 3339. Do not start before this time."},
 					"give_up_after_seconds": map[string]any{"type": "integer",
 						"minimum": int(app.MinGiveUpAfter / time.Second), "maximum": int(app.MaxGiveUpAfter / time.Second),
-						"description": "Stop waiting after this long. Default one day."},
-					"model":           map[string]any{"type": "string"},
+						"description": "Stop waiting after this long. Default one day. With wait_for_runs the run then starts " +
+							"with what is done; otherwise it never starts."},
+					"model": map[string]any{"type": "string", "description": "Default: this run's."},
+					"base_branch": map[string]any{"type": "string",
+						"description": "Default: this run's. Name the branch you pushed if the new run is to go on from it."},
 					"timeout_seconds": map[string]any{"type": "integer", "minimum": 60, "maximum": 86400},
 				},
 				"required": []string{"prompt"},
@@ -218,9 +232,11 @@ func (s *Server) listLocks(r *http.Request, c Caller) (any, *rpcError) {
 type scheduleAgentArgs struct {
 	Prompt             string   `json:"prompt"`
 	WaitForLocks       []string `json:"wait_for_locks,omitempty"`
+	WaitForRuns        []string `json:"wait_for_runs,omitempty"`
 	NotBefore          string   `json:"not_before,omitempty"`
 	GiveUpAfterSeconds int64    `json:"give_up_after_seconds,omitempty"`
 	Model              string   `json:"model,omitempty"`
+	BaseBranch         string   `json:"base_branch,omitempty"`
 	TimeoutSeconds     int32    `json:"timeout_seconds,omitempty"`
 }
 
@@ -240,10 +256,14 @@ func (s *Server) scheduleAgent(r *http.Request, c Caller, raw json.RawMessage) (
 		Prompt:         args.Prompt,
 		GiveUpAfter:    time.Duration(args.GiveUpAfterSeconds) * time.Second,
 		Model:          args.Model,
+		BaseBranch:     args.BaseBranch,
 		TimeoutSeconds: args.TimeoutSeconds,
 	}
 	for _, id := range args.WaitForLocks {
 		in.WaitForLocks = append(in.WaitForLocks, runv1.ULID(id))
+	}
+	for _, id := range args.WaitForRuns {
+		in.WaitForRuns = append(in.WaitForRuns, runv1.ULID(id))
 	}
 	if args.NotBefore != "" {
 		at, err := time.Parse(time.RFC3339, args.NotBefore)
@@ -259,26 +279,45 @@ func (s *Server) scheduleAgent(r *http.Request, c Caller, raw json.RawMessage) (
 		if errorsAs(err, &gone) {
 			return failed(gone.Error()), nil
 		}
+		var done app.RunsAlreadyDoneError
+		if errorsAs(err, &done) {
+			return failed(done.Error()), nil
+		}
+		var continued *app.AlreadyContinuedError
+		if errorsAs(err, &continued) {
+			return failed(continued.Error()), nil
+		}
 		return lockError(err), nil
 	}
 
-	text := fmt.Sprintf("deferred run %s is waiting", d.ID)
+	var waits []string
+	if len(d.WaitForRuns) > 0 {
+		waits = append(waits, "for this run to end and run(s) "+joinIDs(d.WaitForRuns)+" to be done")
+	}
 	if len(d.WaitForLocks) > 0 {
-		ids := make([]string, 0, len(d.WaitForLocks))
-		for _, id := range d.WaitForLocks {
-			ids = append(ids, string(id))
-		}
-		text += " for lock(s) " + strings.Join(ids, ", ") + " to be released"
+		waits = append(waits, "for lock(s) "+joinIDs(d.WaitForLocks)+" to be released")
 	}
 	if d.NotBefore != nil {
-		text += " and not before " + d.NotBefore.UTC().Format(time.RFC3339)
+		waits = append(waits, "not before "+d.NotBefore.UTC().Format(time.RFC3339))
 	}
-	text += fmt.Sprintf("; it gives up at %s. Finish now: do not start the deferred work yourself.",
-		d.GiveUpAt.UTC().Format(time.RFC3339))
+	givesUp := "gives up"
+	if len(d.WaitForRuns) > 0 {
+		givesUp = "stops waiting for the runs, and starts with what is done,"
+	}
+	text := fmt.Sprintf("deferred run %s is waiting %s; it %s at %s. Finish now: do not start the deferred work yourself.",
+		d.ID, strings.Join(waits, " and "), givesUp, d.GiveUpAt.UTC().Format(time.RFC3339))
 	return ok(text, map[string]any{
 		"deferred_id": string(d.ID), "state": d.State, "give_up_at": d.GiveUpAt,
-		"wait_for_locks": d.WaitForLocks, "not_before": d.NotBefore,
+		"wait_for_locks": d.WaitForLocks, "wait_for_runs": d.WaitForRuns, "not_before": d.NotBefore,
 	}), nil
+}
+
+func joinIDs(ids []runv1.ULID) string {
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		out = append(out, string(id))
+	}
+	return strings.Join(out, ", ")
 }
 
 // lockView is a lock as a program reads it. self, when set, marks the
