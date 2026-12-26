@@ -31,7 +31,7 @@ func TestAReportUnderAStaleEpochChangesNothing(t *testing.T) {
 
 	// An operator retries the run, which is a revocation of ownership: the
 	// epoch rises and the old holder's next message is stale.
-	if _, err := h.App.Retry(context.Background(), admitted.ID, "operator", app.Unlimited); err != nil {
+	if _, err := h.App.Retry(context.Background(), admitted.ID, nil, "operator", app.Unlimited); err != nil {
 		t.Fatalf("retry: %v", err)
 	}
 	before := h.Run(admitted.ID)
@@ -439,7 +439,7 @@ func TestACompletionUnderAStaleEpochIsRefusedWithAbandon(t *testing.T) {
 	if _, problem := p.Ack(lease.RunID, lease.Epoch); problem != nil {
 		t.Fatalf("ack: %+v", problem)
 	}
-	if _, err := h.App.Retry(context.Background(), admitted.ID, "operator", app.Unlimited); err != nil {
+	if _, err := h.App.Retry(context.Background(), admitted.ID, nil, "operator", app.Unlimited); err != nil {
 		t.Fatalf("retry: %v", err)
 	}
 

@@ -53,6 +53,14 @@ func (s *Service) Cancel(ctx context.Context, id runv1.ULID, caller *store.Run, 
 	return r, nil
 }
 
+// ErrRetryFromAgent is a retry asked for with a per-run token.
+//
+// A retry is a person deciding to pay for a run again. It is not a new child, so
+// the limit on children does not count it, and it lifts the mark a cancelled tree
+// leaves: an agent that could retry could spend without a bound, on its own run,
+// a child's or a stranger's. It is refused for all of them, not only for others'.
+var ErrRetryFromAgent = errors.New("app: a run's own token cannot retry a run")
+
 // Retry starts a new ownership of a run that ended or got stuck.
 //
 // The epoch rises and the attempt resets, which is what makes the previous
@@ -60,7 +68,12 @@ func (s *Service) Cancel(ctx context.Context, id runv1.ULID, caller *store.Run, 
 // spec and the storage prefix are the same: a retry is a replay of what was
 // admitted, not a new admission. The run keeps the role limit it was admitted
 // under, whoever retries it.
-func (s *Service) Retry(ctx context.Context, id runv1.ULID, by string, access Access) (store.Run, error) {
+//
+// caller is the run whose own token asks, nil for anybody else.
+func (s *Service) Retry(ctx context.Context, id runv1.ULID, caller *store.Run, by string, access Access) (store.Run, error) {
+	if caller != nil {
+		return store.Run{}, ErrRetryFromAgent
+	}
 	if _, err := s.Run(ctx, id, access); err != nil {
 		return store.Run{}, err
 	}

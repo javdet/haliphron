@@ -103,7 +103,7 @@ func TestARetryIsAReplayOfWhatWasAdmitted(t *testing.T) {
 	h := newHarness(t)
 	admitted := h.Submit()
 
-	retried, err := h.App.Retry(context.Background(), admitted.ID, "operator", app.Unlimited)
+	retried, err := h.App.Retry(context.Background(), admitted.ID, nil, "operator", app.Unlimited)
 	if err != nil {
 		t.Fatalf("retry: %v", err)
 	}

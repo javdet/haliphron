@@ -365,6 +365,9 @@ func (s *Server) failFor(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, app.ErrDeferredNotYours):
 		s.fail(w, http.StatusForbidden, "forbidden",
 			"a run's own token cancels only the deferred runs that run created", "")
+	case errors.Is(err, app.ErrRetryFromAgent):
+		s.fail(w, http.StatusForbidden, "forbidden",
+			"a retry is an operator's decision; a run's own token cannot retry a run", "")
 	case errors.Is(err, app.ErrRunNotYours):
 		s.fail(w, http.StatusForbidden, "forbidden",
 			"a run's own token cancels only that run and the runs it started", "")
