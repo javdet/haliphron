@@ -65,6 +65,10 @@ type NewRun struct {
 	// be, whatever its caller passes here.
 	AllowedRoles []string
 
+	// ReadableRuns are the runs a continuation may read beside its own
+	// children: the ones it was started after.
+	ReadableRuns []runv1.ULID
+
 	// ClusterID is placement's answer, if there was one at admission. A run
 	// admitted while no cluster is eligible waits unassigned rather than being
 	// refused: clusters come and go, and a request that fails because a
@@ -164,7 +168,7 @@ func (s *Store) InsertRun(ctx context.Context, r NewRun) error {
 			}
 		}
 		if r.ParentRunID != "" && r.MaxChildren > 0 {
-			if err := checkChildBudget(ctx, tx, r.ParentRunID, r.MaxChildren); err != nil {
+			if err := checkChildBudget(ctx, tx, r.ParentRunID, r.DeferredID, r.MaxChildren); err != nil {
 				return err
 			}
 		}
@@ -221,14 +225,22 @@ func (s *Store) InsertRun(ctx context.Context, r NewRun) error {
 // running: a ceiling on the concurrent ones bounds nothing, because an agent
 // can start them, wait, and start more for as long as its token lives.
 //
+// The work it deferred and that has not started counts too, except the row this
+// run is the fire of. Otherwise a run could start its last child in the place
+// its continuation was given, and the continuation would be refused when it is
+// due, with nobody left to tell.
+//
 // The caller holds the parent's lock (lockParent), and it is what makes the
 // count mean anything: a parent making several run_agent calls at once has them
 // queue there rather than each reading a count taken before any of them
 // inserted.
-func checkChildBudget(ctx context.Context, tx *sql.Tx, parent runv1.ULID, limit int32) error {
+func checkChildBudget(ctx context.Context, tx *sql.Tx, parent, firing runv1.ULID, limit int32) error {
 	var started int32
 	if err := tx.QueryRowContext(ctx,
-		`SELECT count(*) FROM runs WHERE parent_run_id = $1`, parent).Scan(&started); err != nil {
+		`SELECT (SELECT count(*) FROM runs WHERE parent_run_id = $1)
+		      + (SELECT count(*) FROM deferred_runs
+		         WHERE parent_run_id = $1 AND state IN `+waitingStates+` AND id::text <> $2::text)`,
+		parent, string(firing)).Scan(&started); err != nil {
 		return fmt.Errorf("store: count children of %s: %w", parent, err)
 	}
 	if started >= limit {
@@ -247,20 +259,21 @@ func insertRun(ctx context.Context, tx *sql.Tx, r NewRun) error {
 		                  spec, prompt, prompt_sha256, agent, model, role_name,
 		                  repo_url, repo_provider, base_branch,
 		                  timeout_seconds, max_cost_usd, cluster_id, schedule_id, alert_receiver_id,
-		                  model_credential, status, lineage, allowed_roles)
+		                  model_credential, status, lineage, allowed_roles, readable_runs)
 		VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10, $11, $12,
 		        $13, $14, $15, $16, $17::numeric, $18, $19, $21, $22, 'Queued',
 		        coalesce((SELECT (p.lineage::text[] || p.id::text)::ulid[]
 		                  FROM runs p WHERE p.id = $20), '{}'),
 		        CASE WHEN $20 IS NULL THEN $23::text[]
-		             ELSE (SELECT p.allowed_roles FROM runs p WHERE p.id = $20) END)`,
+		             ELSE (SELECT p.allowed_roles FROM runs p WHERE p.id = $20) END,
+		        $24::text[]::ulid[])`,
 		r.ID, nullString(string(r.ParentRunID)), r.Depth, r.CreatedBy, r.CreatedVia, r.Priority,
 		[]byte(r.Spec), r.Prompt, r.PromptSHA256, string(r.Agent), r.Model, nullString(r.Role),
 		nullString(r.RepoURL), string(provider), nullString(r.BaseBranch),
 		r.TimeoutSeconds, nullString(string(r.MaxCostUSD)), nullString(string(r.ClusterID)),
 		nullString(string(r.ScheduleID)), nullString(string(r.ParentRunID)),
 		nullString(string(r.AlertReceiverID)), nullString(r.ModelCredential),
-		rolesArray(r.AllowedRoles))
+		rolesArray(r.AllowedRoles), ulidArray(r.ReadableRuns))
 	if err != nil {
 		return fmt.Errorf("store: insert run %s: %w", r.ID, err)
 	}
@@ -296,6 +309,12 @@ type Run struct {
 	// AllowedRoles is the role limit the run was admitted under, nil for
 	// none. Its own per-run token is held to it.
 	AllowedRoles []string
+	// ReadableRuns are the runs this one was started to continue after. Its
+	// own token reads them, beside itself and its children.
+	ReadableRuns []runv1.ULID
+	// ContinuedBy is the work the run deferred, started or still waiting: its
+	// status says how it exited, and this says that the work goes on.
+	ContinuedBy []Continuation
 
 	ClusterID     runv1.ULID
 	Epoch         int64
@@ -344,6 +363,14 @@ type Run struct {
 	Session *RunSession
 }
 
+// Continuation is a deferred run of a run: waiting, or the run it became.
+type Continuation struct {
+	DeferredID runv1.ULID `json:"deferred_id"`
+	State      string     `json:"state"`
+	// RunID is empty while it waits, and when that run was deleted.
+	RunID runv1.ULID `json:"run_id,omitempty"`
+}
+
 // ReportedStatus is the status as a caller outside the database sees it: the
 // stored value, except that a terminal run whose report has not arrived is
 // CompletedWithoutResult. The run_status domain deliberately has no value for
@@ -360,7 +387,7 @@ const runColumns = `
 	SELECT id, parent_run_id, depth, created_by, created_via, priority, schedule_id,
 	       alert_receiver_id, spec, prompt_sha256, agent, model, role_name,
 	       repo_url, repo_provider, base_branch,
-	       timeout_seconds, max_cost_usd, model_credential, allowed_roles,
+	       timeout_seconds, max_cost_usd, model_credential, allowed_roles, readable_runs::text[],
 	       cluster_id, lease_epoch, attempt, ack_deadline, lease_deadline,
 	       status, status_reason, status_message, failure_class, exit_code, observed_phase,
 	       cancel_requested_at, cancel_reason, tree_cancelled_at,
@@ -370,7 +397,12 @@ const runColumns = `
 	       spec -> 'session', session_user_seq, session_answered_seq, session_turn, session_state,
 	       session_end_reason, session_close_requested_at, session_close_requested_by,
 	       (SELECT p.message FROM run_progress p WHERE p.run_id = runs.id),
-	       (SELECT p.reported_at FROM run_progress p WHERE p.run_id = runs.id)`
+	       (SELECT p.reported_at FROM run_progress p WHERE p.run_id = runs.id),
+	       (SELECT json_agg(json_build_object('deferred_id', d.id, 'run_id', coalesce(d.run_id::text, ''),
+	                          'state', CASE d.state WHEN 'waiting_runs' THEN 'waiting' ELSE d.state END)
+	                        ORDER BY d.created_at, d.id)
+	        FROM deferred_runs d
+	        WHERE d.parent_run_id = runs.id AND d.state IN ('waiting', 'waiting_runs', 'submitted'))`
 
 // RunByID reads one run.
 func (s *Store) RunByID(ctx context.Context, id runv1.ULID) (Run, error) {
@@ -512,6 +544,9 @@ func (s *Store) RequestCancel(ctx context.Context, id runv1.ULID, by, reason str
 		if err := cancel(ctx, tx, []runv1.ULID{id}, by, reason, grace); err != nil {
 			return err
 		}
+		if err := cancelContinuation(ctx, tx, id, by, "the run that deferred this work was cancelled"); err != nil {
+			return err
+		}
 
 		if err := appendAudit(ctx, tx, AuditEntry{
 			Actor: by, ActorKind: "user", Action: AuditRunCancelled,
@@ -628,6 +663,9 @@ func (s *Store) Retry(ctx context.Context, id runv1.ULID, by string) (Run, error
 				completion_received_at = NULL
 			WHERE id = $1`, id, nullString(string(cluster))); err != nil {
 			return fmt.Errorf("store: retry %s: %w", id, err)
+		}
+		if err := cancelContinuation(ctx, tx, id, by, "the run that deferred this work was retried"); err != nil {
+			return err
 		}
 
 		if err := appendAudit(ctx, tx, AuditEntry{
@@ -933,11 +971,13 @@ func scanRun(row rowScanner) (Run, error) {
 		sess       sessionColumns
 		progress   sql.NullString
 		progressAt sql.NullTime
+		readable   []string
+		continued  []byte
 	)
 	err := row.Scan(&r.ID, &parent, &r.Depth, &r.CreatedBy, &r.CreatedVia, &r.Priority, &schedule,
 		&alertRecv, &r.Spec, &r.PromptSHA256, &r.Agent, &r.Model, &role,
 		&repoURL, &r.RepoProvider, &baseBranch,
-		&r.TimeoutSeconds, &maxCost, &modelCred, pgArray(&r.AllowedRoles),
+		&r.TimeoutSeconds, &maxCost, &modelCred, pgArray(&r.AllowedRoles), pgArray(&readable),
 		&cluster, &r.Epoch, &r.Attempt, &ackAt, &leaseAt,
 		&r.Status, &reason, &message, &r.FailureClass, &exitCode, &phase,
 		&cancelAt, &cancelWhy, &treeAt,
@@ -946,7 +986,7 @@ func scanRun(row rowScanner) (Run, error) {
 		&completed, &r.CreatedAt, &r.QueuedAt, &startedAt, &finishedAt, &r.UpdatedAt,
 		&sess.spec, &sess.userSeq, &sess.answeredSeq, &sess.turn, &sess.state,
 		&sess.endReason, &sess.closeAt, &sess.closeBy,
-		&progress, &progressAt)
+		&progress, &progressAt, &continued)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return Run{}, err
@@ -957,6 +997,12 @@ func scanRun(row rowScanner) (Run, error) {
 	if r.Session, err = sess.decode(); err != nil {
 		return Run{}, err
 	}
+	if len(continued) > 0 {
+		if err := json.Unmarshal(continued, &r.ContinuedBy); err != nil {
+			return Run{}, fmt.Errorf("store: decode what continues run %s: %w", r.ID, err)
+		}
+	}
+	r.ReadableRuns = toULIDs(readable)
 	r.ParentRunID = runv1.ULID(parent.String)
 	r.ScheduleID = runv1.ULID(schedule.String)
 	r.AlertReceiverID = runv1.ULID(alertRecv.String)

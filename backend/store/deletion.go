@@ -101,6 +101,11 @@ func whyRunNotDeleted(ctx context.Context, tx *sql.Tx, id runv1.ULID) error {
 // to, the run is kept rather than deleted — the direction a retention bug should
 // fail in.
 //
+// A run that somebody is waiting for is kept, whatever its age: everything under
+// a run whose continuation waits for runs, the runs that continuation names, and
+// what a continuation that has not ended was given to read. A Failed run may be
+// kept for an hour only, and a wait may last a week.
+//
 // SKIP LOCKED because the row lock is how the report and retry paths serialise
 // on a run. A run somebody is acting on right now is not the one to delete, and
 // the next pass will find it again if it is still eligible.
@@ -134,12 +139,22 @@ func (s *Store) deleteEndedRuns(ctx context.Context, statuses string, cutoff tim
 		rows, err := tx.QueryContext(ctx, `
 			DELETE FROM runs
 			WHERE id IN (
-				SELECT id FROM runs
-				WHERE status IN `+statuses+`
-				  AND finished_at < $1
-				ORDER BY finished_at
+				SELECT r.id FROM runs r
+				WHERE r.status IN `+statuses+`
+				  AND r.finished_at < $1
+				  AND NOT EXISTS (
+					SELECT 1 FROM deferred_runs d
+					WHERE d.state = 'waiting_runs'
+					  AND (d.parent_run_id = r.id
+					       OR d.parent_run_id::text = ANY(r.lineage::text[])
+					       OR r.id::text = ANY(d.wait_for_runs::text[])
+					       OR r.lineage::text[] && d.wait_for_runs::text[]))
+				  AND r.id NOT IN (
+					SELECT unnest(c.readable_runs) FROM runs c
+					WHERE cardinality(c.readable_runs) > 0 AND c.status NOT IN `+terminalStatuses+`)
+				ORDER BY r.finished_at
 				LIMIT $2
-				FOR UPDATE SKIP LOCKED)
+				FOR UPDATE OF r SKIP LOCKED)
 			RETURNING id, status, created_by, cost_usd, finished_at`, cutoff, limit)
 		if err != nil {
 			return fmt.Errorf("store: delete finished runs: %w", err)

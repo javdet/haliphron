@@ -79,6 +79,12 @@ limited token reaches the same roles as the token, and so do the children it
 starts. A schedule records the limit of whoever last saved it, and its fires
 are admitted under that limit. "Run now" is admitted under the caller's limit.
 
+A `run-mcp` token has a second bound, on which runs it reads: its own run, the
+runs it started, and the runs it was started to continue after. `GET /runs/{id}`
+and everything below it, except `/tree`, answer `404 not_found` for any other,
+`GET /runs` lists the runs it started, and `GET /deferred-runs` lists the work it
+deferred.
+
 Locks, clusters, model credentials (including
 [`GET /stats/model-credentials`](#get-apiv1statsmodel-credentials)) and the
 installation's settings are not limited by role.
@@ -355,7 +361,9 @@ run delivery is asynchronous: the instruction is recorded and reaches the
 cluster on its next heartbeat. See [the pull model](../explanation/the-pull-model.md).
 
 It stops this run alone. The runs it started go on, and the work it deferred
-still starts; to stop those too, cancel the tree.
+until a lock is free or a time comes still starts; to stop those too, cancel the
+tree. Work it deferred until [other runs are done](mcp-tools.md#waiting-for-runs)
+is what the run itself would have become, and is cancelled with it.
 
 ### `POST /api/v1/runs/{id}/cancel-tree`
 
@@ -538,6 +546,7 @@ when it is set.
 | `progress` | object | the latest line the agent reported with [`report_progress`](mcp-tools.md#report_progress): `message` and `reported_at`; absent before the first |
 | `session` | object | a run with a [session](#sessions) only: `state` (`starting`, `working`, `awaiting` the person, `closing` or `ended`), `turn`, `unanswered_messages`, `idle_timeout_seconds`, `max_lifetime_seconds`, `max_turns`, `end_reason`, `close_requested_at` |
 | `parent_run_id` | ULID | omitted when the run has no parent |
+| `continued_by` | array | the work the run deferred, waiting or started: `[{"deferred_id", "state", "run_id"}]`, `run_id` empty while it waits; omitted when there is none |
 | `tree_cancelled_at` | timestamp | when the run was reached by [`cancel-tree`](#post-apiv1runsidcancel-tree), ended or not; omitted otherwise |
 | `depth` | integer | 0 for a run with no parent |
 | `schedule_id` | ULID | the schedule that fired the run or was run now; omitted otherwise, and cleared when the schedule is deleted |
@@ -589,7 +598,7 @@ Scope: `runs:write`. Returns `201` and a [schedule object](#the-schedule-object)
 | `cron` | string | yes | — | five fields (`minute hour day-of-month month day-of-week`), or `@hourly`, `@daily`, `@weekly`, `@monthly`, `@yearly`. `@every`, a `CRON_TZ=` or `TZ=` prefix, and an expression that never fires are refused |
 | `timezone` | string | no | `UTC` | an IANA name such as `Europe/Berlin` (not `Local`); the cron is read in it, across daylight saving |
 | `enabled` | boolean | no | `true` | |
-| `concurrency_policy` | string | no | `Forbid` | `Allow`, `Forbid` (skip a fire while an earlier run is live) or `Replace` (cancel the earlier live runs) |
+| `concurrency_policy` | string | no | `Forbid` | `Allow`, `Forbid` (skip a fire while an earlier run is live) or `Replace` (cancel the earlier live runs). Work an earlier run deferred, waiting or started, counts as that run |
 | `starting_deadline_seconds` | integer | no | none | positive; a fire later than this after its slot — after an outage — is dropped as `missed` |
 | `run` | object | yes | — | the template: the fields of [`POST /api/v1/runs`](#post-apiv1runs) except `async` and `wait_seconds` |
 
@@ -841,7 +850,8 @@ and not suppressed, so the group's next notification carries them.
 Agents set locks and defer work through MCP (see
 [Resource locks](mcp-tools.md#resource-locks)). These endpoints let an operator
 see what agents hold and what is waiting, force-release a lock, and cancel a
-waiting run.
+waiting run. A deferred run may also wait for other runs to be done (see
+[Waiting for runs](mcp-tools.md#waiting-for-runs)).
 
 ### `GET /api/v1/locks`
 
@@ -904,9 +914,10 @@ only the rows its own run created; any other is `403 forbidden`.
 | `parent_run_id` | ULID | the run that deferred the work; the run this becomes is its child |
 | `state` | string | `waiting`, `submitted`, `expired` or `cancelled` |
 | `run` | object | the request, in the shape of [`POST /api/v1/runs`](#post-apiv1runs) |
-| `wait_for_locks` | array | `{"lock_id": "…", "live": true}`; it starts when no entry is `live` |
+| `wait_for_locks` | array | `{"lock_id": "…", "live": true}`; it does not start while an entry is `live` |
+| `wait_for_runs` | array | `{"run_id": "…", "done": true}`; with any entry it starts when every one is `done` and its parent has ended. A run is `done` when it, and whatever continues it, has ended with its result collected. Always `true` on a row that no longer waits |
 | `not_before` | timestamp | omitted when not set |
-| `give_up_at` | timestamp | a row still waiting at this time expires |
+| `give_up_at` | timestamp | a row still waiting at this time expires; one that waits for runs starts instead, with what is done, unless a lock it waits for is still live |
 | `run_id` | ULID | the run it became, once `submitted` |
 | `reason` | string | why it expired or was cancelled |
 | `created_by`, `created_at`, `finished_at` | string, timestamp | |

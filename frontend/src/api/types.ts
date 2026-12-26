@@ -86,6 +86,8 @@ export interface Run {
   depth: number
   /** When it was cancelled with its tree; set on a run that had already ended too. */
   tree_cancelled_at?: string
+  /** Work it deferred, waiting or started: its own status says only how it exited. */
+  continued_by?: { deferred_id: string; state: DeferredState; run_id?: string }[]
   /** The schedule that fired it, or that an operator ran now. */
   schedule_id?: string
   /** The alert receiver whose Alertmanager notification started it. */
@@ -957,7 +959,7 @@ export interface Lock {
 
 export type DeferredState = 'waiting' | 'submitted' | 'expired' | 'cancelled'
 
-/** A run request waiting for locks to be released, for a time, or both. */
+/** A run request waiting for locks to be released, for runs to be done, for a time, or for several of these. */
 export interface DeferredRun {
   deferred_id: string
   /** The run that deferred the work; the run this becomes is its child. */
@@ -965,6 +967,8 @@ export interface DeferredRun {
   state: DeferredState
   run: RunTemplate
   wait_for_locks: { lock_id: string; live: boolean }[]
+  /** With any of these it also waits for its parent to end, and starts anyway at give_up_at. */
+  wait_for_runs: { run_id: string; done: boolean }[]
   not_before?: string
   give_up_at: string
   /** The run it became, once submitted. */

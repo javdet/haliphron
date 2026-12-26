@@ -37,6 +37,9 @@ Almost every awkward mechanism in the system is downstream of one of these.
 
 - [About what "Succeeded" means](what-succeeded-means.md) — exit code 0, and
   deliberately nothing more.
+- [About waiting for child runs](waiting-for-child-runs.md) — a run can wait
+  for the runs it started by ending. When that is the better way, and what it
+  costs.
 - [About artifact modes](artifact-modes.md) — relay or object storage, why the
   awkward one is the default, and how to choose.
 - [About credentials and the key encryption key](credentials-and-the-key-encryption-key.md)

@@ -187,3 +187,46 @@ func TestADeferredRunWaitsForSomethingAndIsFinishedExactlyWhenItIsNotWaiting(t *
 		t.Error("a deferred run waits on something that is not a lock id")
 	}
 }
+
+func TestADeferredRunThatWaitsForRunsHasAStateOfItsOwnAndIsOnePerParent(t *testing.T) {
+	t.Parallel()
+	conn := newDB(t)
+	f := seed(t, conn)
+	insert := func(state, runs string) error {
+		_, err := conn.Exec(`
+			INSERT INTO deferred_runs (id, parent_run_id, template, not_before, wait_for_runs, state, give_up_at, created_by)
+			VALUES ($1, $2, '{}', now(), $3::text[]::ulid[], $4, now() + interval '1 day', 'test')`,
+			newULID(t), f.runID, runs, state)
+		return err
+	}
+	waited := "{" + newULID(t) + "}"
+
+	// A replica of the previous version starts what is in 'waiting'.
+	if err := insert("waiting", waited); err == nil {
+		t.Error("a row that waits for runs was stored where the previous version would start it")
+	}
+	if err := insert("waiting_runs", "{}"); err == nil {
+		t.Error("a row waits for runs and names none")
+	}
+	if err := insert("waiting_runs", waited); err != nil {
+		t.Fatalf("insert: %v", err)
+	}
+	if err := insert("waiting_runs", waited); err == nil {
+		t.Error("a run has two continuations waiting for runs")
+	}
+	if err := insert("waiting", "{}"); err != nil {
+		t.Errorf("a wait for a time beside it: %v", err)
+	}
+	if _, err := conn.Exec(`UPDATE deferred_runs SET state = 'submitted' WHERE state = 'waiting_runs'`); err == nil {
+		t.Error("a wait for runs ended without a finished_at")
+	}
+}
+
+func TestWhatARunMayReadIsFixedAtAdmission(t *testing.T) {
+	t.Parallel()
+	conn := newDB(t)
+	f := seed(t, conn)
+	if _, err := conn.Exec(`UPDATE runs SET readable_runs = ARRAY[$2]::ulid[] WHERE id = $1`, f.runID, newULID(t)); err == nil {
+		t.Error("a run was given another run to read after its admission")
+	}
+}

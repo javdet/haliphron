@@ -218,6 +218,48 @@ func (s *Store) LiveRunsOfSchedule(ctx context.Context, id runv1.ULID) ([]runv1.
 	return scanIDs(rows)
 }
 
+// LiveContinuationsOfSchedule lists what is still going of work the schedule's
+// runs handed on: the live runs that continue one of them, and the deferred rows
+// that have not started. A run that deferred the rest of its task has ended, so
+// LiveRunsOfSchedule does not see that its work has not.
+//
+// It walks up from what is live, which is little, rather than down from every
+// run the schedule ever had.
+func (s *Store) LiveContinuationsOfSchedule(ctx context.Context, id runv1.ULID) (runs, deferred []runv1.ULID, err error) {
+	rows, err := s.db.QueryContext(ctx, `
+		WITH RECURSIVE up(leaf, waiting, at) AS (
+			SELECT d.id::text, true, d.parent_run_id::text
+			FROM deferred_runs d WHERE d.state IN `+waitingStates+`
+			UNION
+			SELECT r.id::text, false, d.parent_run_id::text
+			FROM deferred_runs d JOIN runs r ON r.id = d.run_id
+			WHERE r.status NOT IN `+terminalStatuses+`
+			UNION
+			SELECT up.leaf, up.waiting, d.parent_run_id::text
+			FROM up JOIN deferred_runs d ON d.run_id = up.at)
+		SELECT DISTINCT up.leaf, up.waiting FROM up JOIN runs r ON r.id = up.at
+		WHERE r.schedule_id = $1 ORDER BY up.leaf`, id)
+	if err != nil {
+		return nil, nil, fmt.Errorf("store: live continuations of schedule %s: %w", id, err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var (
+			leaf    runv1.ULID
+			waiting bool
+		)
+		if err := rows.Scan(&leaf, &waiting); err != nil {
+			return nil, nil, fmt.Errorf("store: scan a continuation of schedule %s: %w", id, err)
+		}
+		if waiting {
+			deferred = append(deferred, leaf)
+		} else {
+			runs = append(runs, leaf)
+		}
+	}
+	return runs, deferred, rows.Err()
+}
+
 // linkScheduleFire is the fence, inside the run's own insert.
 //
 // It runs before the run row is written. The UPDATE takes the schedule's row

@@ -122,6 +122,9 @@ type submitLinks struct {
 	fire     *store.ScheduleFire
 	// deferred is the deferred run this admission is the fire of.
 	deferred runv1.ULID
+	// readable are the runs that deferred run waited for, which its run may
+	// read. Not a field of the request: no caller names them.
+	readable []runv1.ULID
 	// alertReceiver is the alert receiver whose notification the run
 	// answers, and alert the alerts it claims for the receiver's window.
 	alertReceiver runv1.ULID
@@ -293,6 +296,7 @@ func (s *Service) submit(ctx context.Context, req run.SubmitRequest, links submi
 		ScheduleID:      links.schedule,
 		ScheduleFire:    links.fire,
 		DeferredID:      links.deferred,
+		ReadableRuns:    links.readable,
 
 		AlertReceiverID: links.alertReceiver,
 		AlertFire:       links.alert,

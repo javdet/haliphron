@@ -16,9 +16,38 @@ of `VERSION`, and it is the tag of the published images.
   a child being started at that moment included. `GET /runs/{id}/tree` shows what
   would be stopped. An agent may cancel only its own run and those below it.
   Needs only the control plane; adds migration 0040.
+- **A run can wait for the runs it started without holding a pod.**
+  `schedule_agent` takes `wait_for_runs`: the agent starts others, writes down
+  what is left and ends, and a new run starts when they are all done, work they
+  deferred themselves included. Until now an agent had to wait in its pod, on its
+  own timeout and in a slot its children may have needed. The new run may read the
+  results of the runs it waited for. If the wait takes longer than
+  `give_up_after_seconds`, it starts with what is done. Every read of a run now has
+  `continued_by`, so that `Succeeded` is not taken for the end of the work. See
+  [Waiting for child runs](docs/explanation/waiting-for-child-runs.md). Needs only
+  the control plane; adds migration 0041.
+- `schedule_agent` takes `base_branch`, for an agent that pushed its work and wants
+  it continued from there.
+
+### Changed
+
+- **A schedule counts work its last run deferred as that run.** With `Forbid` it
+  skips while such work waits or runs, and `Replace` cancels it. Until now the
+  schedule saw only that its run had ended, and started a second copy beside it.
+- Work a run deferred and that has not started counts against its limit on children
+  when it starts another one. Until now it could start its last child in that place,
+  and the deferred work was then refused when it was due.
 
 ### Fixed
 
+- **An agent reads only its own runs over REST.** The token in an agent's pod could
+  read every run its role limit allowed through `GET /runs`, with results, logs and
+  inputs, and the prompts of every deferred run. It now reads what it reads over
+  MCP: its own run, the runs it started and the ones it waited for. Tokens an
+  operator issues work as before. Needs only the control plane.
+- **Deferred work keeps its run's branch, agent and model.** `schedule_agent` started
+  the new run on `main`, with the role's agent and model, even when the run it
+  continues was started with others. Needs only the control plane.
 - **An agent cannot cancel a stranger's run over REST.** The token in an agent's
   pod opens the REST API too, and `POST /runs/{id}/cancel` did not check whose run
   it was, as `cancel_run` over MCP does. It now takes the agent's own run and the

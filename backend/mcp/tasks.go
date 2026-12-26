@@ -181,7 +181,7 @@ type taskIDParams struct {
 // taskNotFound is the answer for a task that does not exist and for one this
 // caller does not reach alike. The specification binds a task to the
 // authorization context it was created in, and here that context is the
-// token's reach — mayRead, the same bound get_run_result has — so a run the
+// token's reach — app.Access, the same bound get_run_result has — so a run the
 // token cannot read is not a task it can see.
 var taskNotFound = &rpcError{Code: codeInvalidParams, Message: "Failed to retrieve task: Task not found"}
 
@@ -202,7 +202,7 @@ func (s *Server) taskFor(r *http.Request, c Caller, raw json.RawMessage) (store.
 		s.log.Error("could not read the run behind a task", "run", id, "error", err)
 		return store.Run{}, &rpcError{Code: codeInternalError, Message: "the task could not be read"}
 	}
-	if !s.mayRead(c, item) {
+	if !c.mayRead() {
 		return store.Run{}, taskNotFound
 	}
 	return item, nil

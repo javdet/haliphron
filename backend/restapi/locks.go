@@ -77,19 +77,28 @@ type deferredLock struct {
 	Live bool `json:"live"`
 }
 
+type deferredWaitedRun struct {
+	RunID string `json:"run_id"`
+	// Done is whether the run, and whatever continues it, has ended with its
+	// result collected. Always true on a row that no longer waits.
+	Done bool `json:"done"`
+}
+
 type deferredResponse struct {
 	DeferredID   string         `json:"deferred_id"`
 	ParentRunID  string         `json:"parent_run_id"`
 	State        string         `json:"state"`
 	Run          runFields      `json:"run"`
 	WaitForLocks []deferredLock `json:"wait_for_locks"`
-	NotBefore    *time.Time     `json:"not_before,omitempty"`
-	GiveUpAt     time.Time      `json:"give_up_at"`
-	RunID        string         `json:"run_id,omitempty"`
-	Reason       string         `json:"reason,omitempty"`
-	CreatedBy    string         `json:"created_by"`
-	CreatedAt    time.Time      `json:"created_at"`
-	FinishedAt   *time.Time     `json:"finished_at,omitempty"`
+	// WaitForRuns also makes the row wait for its parent to end.
+	WaitForRuns []deferredWaitedRun `json:"wait_for_runs"`
+	NotBefore   *time.Time          `json:"not_before,omitempty"`
+	GiveUpAt    time.Time           `json:"give_up_at"`
+	RunID       string              `json:"run_id,omitempty"`
+	Reason      string              `json:"reason,omitempty"`
+	CreatedBy   string              `json:"created_by"`
+	CreatedAt   time.Time           `json:"created_at"`
+	FinishedAt  *time.Time          `json:"finished_at,omitempty"`
 }
 
 func deferredView(d app.DeferredRun) deferredResponse {
@@ -101,12 +110,21 @@ func deferredView(d app.DeferredRun) deferredResponse {
 	for _, id := range d.WaitForLocks {
 		locks = append(locks, deferredLock{LockID: string(id), Live: live[id]})
 	}
+	unfinished := make(map[runv1.ULID]bool, len(d.UnfinishedRuns))
+	for _, id := range d.UnfinishedRuns {
+		unfinished[id] = true
+	}
+	runs := make([]deferredWaitedRun, 0, len(d.WaitForRuns))
+	for _, id := range d.WaitForRuns {
+		runs = append(runs, deferredWaitedRun{RunID: string(id), Done: !unfinished[id]})
+	}
 	return deferredResponse{
 		DeferredID:   string(d.ID),
 		ParentRunID:  string(d.ParentRunID),
 		State:        d.State,
 		Run:          runFieldsOf(d.Template),
 		WaitForLocks: locks,
+		WaitForRuns:  runs,
 		NotBefore:    d.NotBefore,
 		GiveUpAt:     d.GiveUpAt,
 		RunID:        string(d.RunID),

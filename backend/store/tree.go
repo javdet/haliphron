@@ -99,7 +99,7 @@ func (s *Store) LiveTree(ctx context.Context, root runv1.ULID, roles []string) (
 
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id FROM deferred_runs
-		WHERE parent_run_id = ANY($1::text[]) AND state = 'waiting' ORDER BY id`, ulidArray(reached))
+		WHERE parent_run_id = ANY($1::text[]) AND state IN `+waitingStates+` ORDER BY id`, ulidArray(reached))
 	if err != nil {
 		return RunTree{}, fmt.Errorf("store: waiting deferred runs of the tree of %s: %w", root, err)
 	}
@@ -302,7 +302,7 @@ func waitingOutside(ctx context.Context, q treeQueryer, members []TreeMember, re
 	var waiting bool
 	if err := q.QueryRowContext(ctx, `
 		SELECT EXISTS (SELECT 1 FROM deferred_runs
-		               WHERE state = 'waiting' AND parent_run_id = ANY($1::text[])
+		               WHERE state IN `+waitingStates+` AND parent_run_id = ANY($1::text[])
 		                 AND NOT (parent_run_id = ANY($2::text[])))`,
 		ulidArray(all), ulidArray(reached)).Scan(&waiting); err != nil {
 		return false, fmt.Errorf("store: deferred runs outside a role limit: %w", err)
@@ -317,7 +317,7 @@ func cancelDeferredOf(ctx context.Context, tx *sql.Tx, parents []runv1.ULID, c T
 	reason := truncate(fmt.Sprintf("cancelled by %s with the tree of run %s", c.By, c.Root), 1024)
 	rows, err := tx.QueryContext(ctx, `
 		UPDATE deferred_runs SET state = 'cancelled', reason = $2, finished_at = now()
-		WHERE parent_run_id = ANY($1::text[]) AND state = 'waiting'
+		WHERE parent_run_id = ANY($1::text[]) AND state IN `+waitingStates+`
 		RETURNING id, parent_run_id`, ulidArray(parents), reason)
 	if err != nil {
 		return nil, fmt.Errorf("store: cancel the deferred runs of the tree of %s: %w", c.Root, err)

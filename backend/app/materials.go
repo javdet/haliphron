@@ -239,7 +239,7 @@ const delegationPrompt = `You may hand work to other agents through the haliphro
 - Call list_roles to see the roles you can start an agent under, and choose by their descriptions.
 - Start the agent with run_agent. Always set role: left out, the new run gets your own role.
 - The new agent sees neither this conversation nor your files. Write a prompt that stands on its own. If it needs your changes, push them first and name the branch in the prompt and in base_branch.
-- run_agent returns before the work is done, and the result is not sent to you. If you need it, call get_run_result with wait_seconds until the run has ended.
+- run_agent returns before the work is done, and the result is not sent to you. If you need it, either call get_run_result with wait_seconds until the run has ended, or, when the work may take longer than a few minutes, call schedule_agent with wait_for_runs and finish: a new run then starts with your prompt when those runs are done. Waiting yourself uses your own time limit and holds the place another run could start in.
 Do this when your instructions ask for it, or when another role clearly fits a part of the task better than yours. Otherwise do the work yourself.
 `
 
