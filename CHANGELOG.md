@@ -28,6 +28,14 @@ of `VERSION`, and it is the tag of the published images.
   is not a new child, so the limit on children did not count it. It now answers
   `403` to every per-run token. Tokens an operator issues work as before. Needs
   only the control plane.
+- **A role can tell its agent that it may start other agents.** With the new
+  `delegation` field on, a short text goes in front of the role's `systemPrompt`:
+  choose a role by its description with `list_roles`, start it with `run_agent`,
+  read the result with `get_run_result`. When to do it is still for the role's
+  own prompt. It is off for every role, existing ones included, and grants
+  nothing: the tools are offered to every run as before. Needs the control plane
+  with `mcpEndpoint` set, and the runtime chart's CRD for a role kept as an
+  `AgentRole` manifest.
 
 ## 0.8.7 — 2026-12-25
 

@@ -1022,7 +1022,10 @@ understands.
 `/haliphron/role/system-prompt.md` is the **third reserved key**, on the same
 terms as the other two: rendered by the backend from the role's `systemPrompt`,
 mounted read-only, consumed once, and lost to a role that ships a file under
-that name. It is absent when the role has no prompt or only whitespace.
+that name. It is absent when the role has no prompt or only whitespace. For a
+role with `delegation` on, the backend puts its text about starting other agents
+in front of the role's own, in the same file; the pod does not tell them apart.
+It does so only when the run gets the haliphron MCP server.
 
 The `role` phase reads it and trims it. It is **appended, never substituted**,
 and the order is fixed:

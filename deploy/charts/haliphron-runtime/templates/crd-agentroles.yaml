@@ -116,6 +116,12 @@ spec:
                   a ConfigMap's data keys verbatim, so a key with a separator is refused
                   when the role is saved rather than rewritten.
                 type: object
+              delegation:
+                description: |-
+                  Delegation tells the role's agent that it may start other agents, and
+                  how: a short text in front of SystemPrompt. It grants nothing, and a role
+                  without it can still call run_agent. Off when absent.
+                type: boolean
               description:
                 description: |-
                   Description says what the role is for, in words written for whoever is

@@ -30,7 +30,7 @@ import {
 const KNOWN = [
   'description', 'agent', 'model', 'image', 'permissionMode', 'maxTurns', 'systemPrompt', 'env',
   'secretEnv', 'mcpServers', 'toolPolicy', 'plugins', 'configFiles', 'clusterSelector', 'environments',
-  'modelCredential', 'resources', 'reportProgress',
+  'modelCredential', 'resources', 'reportProgress', 'delegation',
 ] as const
 
 export interface RoleFormState {
@@ -55,6 +55,7 @@ export interface RoleFormState {
   configFiles: { name: string; body: string }[]
   environments: string[]
   reportProgress: boolean
+  delegation: boolean
   /** The agent container's limits, and the requests below them. Blank is unset. */
   limits: Quantities
   requests: Quantities
@@ -132,6 +133,7 @@ export function split(spec: RoleSpec | undefined): RoleFormState {
     configFiles: Object.entries(s.configFiles ?? {}).map(([name, body]) => ({ name, body })),
     environments: Array.isArray(s.environments) ? s.environments.filter((e) => typeof e === 'string') : [],
     reportProgress: s.reportProgress === true,
+    delegation: s.delegation === true,
     rest,
     restToolPolicy: others(s.toolPolicy, KNOWN_TOOL_POLICY),
     restPlugins: others(s.plugins, KNOWN_PLUGINS),
@@ -203,6 +205,7 @@ export function merge(form: RoleFormState): RoleSpec {
 
   set('environments', form.environments, form.environments.length > 0)
   set('reportProgress', true, form.reportProgress)
+  set('delegation', true, form.delegation)
 
   const requests = { ...form.restRequests, ...quantitiesOut(form.requests) }
   const resources = {
@@ -501,6 +504,21 @@ export function RoleForm({
       <span className="hint">
         Off unless you turn it on. Gives the agent the <span className="mono">report_progress</span> tool:
         one status line, shown in the chat thread and on the run. Say in the system prompt how often to use it.
+      </span>
+
+      <label className={form.delegation ? 'check on' : 'check'}>
+        <input
+          type="checkbox"
+          checked={form.delegation}
+          onChange={(e) => set({ delegation: e.target.checked })}
+        />
+        Tell the agent it can start other agents
+      </label>
+      <span className="hint">
+        Off unless you turn it on. Adds a short text before the system prompt: how to choose a role with{' '}
+        <span className="mono">list_roles</span> and start it with <span className="mono">run_agent</span>.
+        Say in the system prompt when to do it. Off does not take the tools away; deny{' '}
+        <span className="mono">mcp__haliphron__run_agent</span> for that.
       </span>
 
       <Section title="Plugins" hint="marketplaces to fetch, and what to install from them" open>
