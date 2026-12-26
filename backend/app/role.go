@@ -78,6 +78,7 @@ func parseRole(r store.Role) (*run.Role, error) {
 		ModelCredential: spec.ModelCredential,
 		Session:         roleSession(spec.Session),
 		ReportProgress:  spec.ReportProgress,
+		Delegation:      spec.Delegation,
 	}, nil
 }
 

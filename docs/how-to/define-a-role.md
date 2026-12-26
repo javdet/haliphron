@@ -324,6 +324,25 @@ edited, and as `progress` in every read of the run. Each report is one more tool
 call, so leave it off for roles whose runs are short. See
 [`reportProgress`](../reference/role-spec.md#reportprogress).
 
+## Let the agent hand work to other roles
+
+An agent is offered the tools that start other agents, but nothing tells it to
+use them. Turn `delegation` on to tell it how, and say in its instructions when:
+
+```json
+{
+  "delegation": true,
+  "systemPrompt": "When the pull request is open, have it reviewed by the role that fits best, and fix what matters. At most two reviews."
+}
+```
+
+The agent chooses by the roles' descriptions, so write those for it (see
+[List roles over MCP](#list-roles-over-mcp)). Waiting for the other agent counts
+against this run's own timeout. Leave `delegation` off for the reviewer, or the
+two may go on starting each other until the depth limit. It needs `mcpEndpoint`
+set on the installation. See
+[`delegation`](../reference/role-spec.md#delegation).
+
 ## Keep a role's runs on particular clusters
 
 `clusterSelector` is accepted and stored, but this release's placement does not

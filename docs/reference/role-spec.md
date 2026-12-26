@@ -52,6 +52,7 @@ Every field is optional.
 | `environments` | array of string | prepared toolchains mounted read-only at `/opt/env/<name>`, each `bin` appended to the agent's PATH; at most 8; see below |
 | `session` | [Session](#session) | keeps the pod after the agent's answer for follow-up messages; see [below](#session) |
 | `reportProgress` | boolean | `true` offers the role's runs the `report_progress` tool; off by default; see [below](#reportprogress) |
+| `delegation` | boolean | `true` tells the role's agent how to start other agents; off by default; see [below](#delegation) |
 | `toolPolicy` | [ToolPolicy](#toolpolicy) | omit it, or leave `allow` empty, for everything the installation permits |
 | `plugins` | [PluginSpec](#pluginspec) | marketplaces to fetch and plugins to install; when unset, a `settings.json` in `configFiles` may say the same |
 | `configFiles` | object of string to string | **flat** filename to contents — not a path; see below |
@@ -243,9 +244,11 @@ replaces nothing. The agent sees, in order:
    It says nothing about branches, commits, pushes or pull requests — those are
    the agent's to decide, and the role's `systemPrompt` is the place to set a
    team's rules for them
-3. the role's `systemPrompt`
+3. haliphron's text about starting other agents, when the role sets
+   [`delegation`](#delegation)
+4. the role's `systemPrompt`
 
-On claude-code, 2 and 3 are passed together through `--append-system-prompt`.
+On claude-code, 2 to 4 are passed together through `--append-system-prompt`.
 codex and antigravity have no equivalent flag, so they become a prefix of the
 prompt in the same order. opencode gets them as a file named in its `instructions`, which it adds
 after its own prompt.
@@ -257,7 +260,7 @@ exit 0 with their output somewhere nobody reads.
 It is material, not spec: the backend renders it into the per-run ConfigMap
 under the reserved key `system-prompt.md`, and a file the role ships under that
 name in `configFiles` is dropped. A prompt that is empty or only whitespace
-ships no file.
+ships no file, unless `delegation` puts its text there.
 
 The limit is 32 KiB (`MaxRoleSystemPromptBytes`), measured in bytes. The prompt
 reaches claude-code as a single command-line argument, and Linux caps one
@@ -519,6 +522,32 @@ the role's `systemPrompt` to say.
  "systemPrompt": "Call report_progress when a new stage of the work starts."}
 ```
 
+## `delegation`
+
+`true` adds a short text in front of the role's `systemPrompt`. It tells the
+agent that it may start other agents through the haliphron MCP server: choose a
+role by its description with [`list_roles`](mcp-tools.md#list_roles), start it
+with [`run_agent`](mcp-tools.md#run_agent) and always name the `role`, push what
+the other agent has to see, and read the result with
+[`get_run_result`](mcp-tools.md#get_run_result). When to do it is for the role's
+`systemPrompt` to say.
+
+```json
+{"description": "Implements a change and opens a pull request",
+ "delegation": true,
+ "systemPrompt": "When the pull request is open, have it reviewed by the role that fits best, and fix what matters. At most two reviews."}
+```
+
+It is a text and not a permission. Every run is offered these tools, with or
+without it, within the limits on
+[depth and children](../how-to/call-haliphron-over-mcp.md#let-agents-start-their-own-runs).
+To stop a claude-code role from starting agents, put
+`mcp__haliphron__run_agent` in `toolPolicy.deny`.
+
+A child run follows its own role, not its parent's. The text is left out when
+the installation has no `mcpEndpoint`, because its runs do not get the haliphron
+server.
+
 ## `toleration`
 
 Mirrors the Kubernetes toleration.
@@ -573,7 +602,7 @@ admission too. Editing those in a role does not change what an already admitted
 run executes — including its later attempts and an operator's retry.
 
 The rest of the role is material, read again from the role each time a lease
-is cut: `configFiles`, `plugins`, `systemPrompt` and `secretEnv`. An edit to
+is cut: `configFiles`, `plugins`, `systemPrompt`, `delegation` and `secretEnv`. An edit to
 them reaches a run that is still queued, and one that is retried or reassigned
 to another cluster; a controller's own retries inside one lease keep what that
 lease carried.
