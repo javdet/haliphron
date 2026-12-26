@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react'
 import { Field, Rows, Section, StringList } from './ui'
 import { marketplaceIn, marketplaceOut, PluginsEditor, type MarketplaceRow, type PluginsState } from './PluginsEditor'
-import { useClusters, useModelCredentials, useSecrets } from '../api/hooks'
+import { useClusters, useModelCredentials, useRoles, useSecrets } from '../api/hooks'
 import {
   AGENT_TYPES,
   type AgentType,
@@ -30,7 +30,7 @@ import {
 const KNOWN = [
   'description', 'agent', 'model', 'image', 'permissionMode', 'maxTurns', 'systemPrompt', 'env',
   'secretEnv', 'mcpServers', 'toolPolicy', 'plugins', 'configFiles', 'clusterSelector', 'environments',
-  'modelCredential', 'resources', 'reportProgress', 'delegation',
+  'modelCredential', 'resources', 'reportProgress', 'delegation', 'canStart',
 ] as const
 
 export interface RoleFormState {
@@ -56,6 +56,8 @@ export interface RoleFormState {
   environments: string[]
   reportProgress: boolean
   delegation: boolean
+  /** The roles its runs may start; null when the role does not say, which is not the empty list. */
+  canStart: string[] | null
   /** The agent container's limits, and the requests below them. Blank is unset. */
   limits: Quantities
   requests: Quantities
@@ -134,6 +136,7 @@ export function split(spec: RoleSpec | undefined): RoleFormState {
     environments: Array.isArray(s.environments) ? s.environments.filter((e) => typeof e === 'string') : [],
     reportProgress: s.reportProgress === true,
     delegation: s.delegation === true,
+    canStart: Array.isArray(s.canStart) ? s.canStart.filter((r) => typeof r === 'string') : null,
     rest,
     restToolPolicy: others(s.toolPolicy, KNOWN_TOOL_POLICY),
     restPlugins: others(s.plugins, KNOWN_PLUGINS),
@@ -206,6 +209,8 @@ export function merge(form: RoleFormState): RoleSpec {
   set('environments', form.environments, form.environments.length > 0)
   set('reportProgress', true, form.reportProgress)
   set('delegation', true, form.delegation)
+  // Kept when empty: [] starts nothing, and leaving it out would say the opposite.
+  set('canStart', form.canStart ?? [], form.canStart !== null)
 
   const requests = { ...form.restRequests, ...quantitiesOut(form.requests) }
   const resources = {
@@ -315,6 +320,16 @@ function environmentNameError(entry: string): string | undefined {
   return undefined
 }
 
+/** Mirrors backend/app.RoleName. */
+const ROLE_NAME = /^[a-z0-9]([-a-z0-9_.]*[a-z0-9])?$/
+
+function roleNameError(entry: string): string | undefined {
+  if (entry.length > 253 || !ROLE_NAME.test(entry)) {
+    return "lower-case letters, digits, '-', '_' and '.', starting and ending with a letter or digit"
+  }
+  return undefined
+}
+
 /** Mirrors api/run/v1.AgentEnvNameFor: reserved in a role that runs antigravity only. */
 const ANTIGRAVITY_ENV_PREFIXES = ['GEMINI_', 'AGY_', 'ANTIGRAVITY_']
 const ANTIGRAVITY_ENV_NAMES = ['GOOGLE_GEMINI_BASE_URL']
@@ -388,6 +403,10 @@ export function RoleForm({
       .filter((c) => c.status === 'Active')
       .flatMap((c) => c.environments ?? []),
   )
+  // A name nobody has is allowed, as in the backend: two roles may name each other.
+  const roles = useRoles()
+  const roleNames = (roles.data ?? []).map((r) => r.name)
+  const unknownRoles = roles.data ? (form.canStart ?? []).filter((r) => !roleNames.includes(r)) : []
   const unavailable = clusters.data ? form.environments.filter((e) => !available.has(e)) : []
 
   return (
@@ -518,8 +537,45 @@ export function RoleForm({
         Off unless you turn it on. Adds a short text before the system prompt: how to choose a role with{' '}
         <span className="mono">list_roles</span> and start it with <span className="mono">run_agent</span>.
         Say in the system prompt when to do it. Off does not take the tools away; deny{' '}
-        <span className="mono">mcp__haliphron__run_agent</span> for that.
+        <span className="mono">mcp__haliphron__run_agent</span> for that, or limit the roles below.
       </span>
+
+      <label className={form.canStart ? 'check on' : 'check'}>
+        <input
+          type="checkbox"
+          checked={form.canStart !== null}
+          onChange={(e) => set({ canStart: e.target.checked ? [] : null })}
+        />
+        Limit which roles it can start
+      </label>
+      <span className="hint">
+        Turn it on for a role that reads code or text you do not control, so that a prompt injection there cannot
+        start a role with more secrets. Off, its runs have the limit of the run that started them, or none.
+      </span>
+      {form.canStart && (
+        <Field
+          label="Roles it can start"
+          error={
+            form.canStart.length === 0 && form.delegation
+              ? 'the agent is told it can start other agents, and may start none; add a role or turn one of them off'
+              : undefined
+          }
+          hint="Empty means none. Its own role has to be named too. A role started here that has no list of its own gets this one; a role with a list uses its own."
+        >
+          <StringList
+            value={form.canStart}
+            onChange={(canStart) => set({ canStart })}
+            placeholder="reviewer…"
+            validate={roleNameError}
+            suggestions={{ id: 'role-can-start', values: roleNames }}
+          />
+        </Field>
+      )}
+      {unknownRoles.length > 0 && (
+        <span className="hint">
+          No role has the name {unknownRoles.join(', ')} yet; it cannot be started until one does.
+        </span>
+      )}
 
       <Section title="Plugins" hint="marketplaces to fetch, and what to install from them" open>
         <PluginsEditor

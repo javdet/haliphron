@@ -346,6 +346,24 @@ two may go on starting each other until the depth limit. It needs `mcpEndpoint`
 set on the installation. See
 [`delegation`](../reference/role-spec.md#delegation).
 
+### Limit which roles it may start
+
+An agent that reads a repository can be talked into starting a run by what it
+reads. Name the roles it may start in `canStart`, for every role that works on code
+or text you do not control:
+
+```json
+{
+  "canStart": []
+}
+```
+
+An empty list is none, which fits a reviewer. A role that has its work reviewed gets
+`["reviewer"]`. Left out, there is no limit of the role's own, so check first which
+of your roles hold secrets, and then which others can reach them. Upgrade every
+backend replica before you rely on it, and the runtime chart too if you keep roles as
+manifests. See [`canStart`](../reference/role-spec.md#canstart).
+
 ## Keep a role's runs on particular clusters
 
 `clusterSelector` is accepted and stored, but this release's placement does not

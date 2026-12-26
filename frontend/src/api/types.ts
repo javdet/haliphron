@@ -482,6 +482,8 @@ export interface RoleSpec {
   reportProgress?: boolean
   /** Tells the role's agent how to start other agents. It grants nothing. */
   delegation?: boolean
+  /** The only roles its runs may start. Left out is not empty: [] starts none. */
+  canStart?: string[]
 
   [key: string]: unknown
 }

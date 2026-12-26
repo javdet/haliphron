@@ -96,6 +96,15 @@ spec:
                 - antigravity
                 maxLength: 32
                 type: string
+              canStart:
+                description: |-
+                  CanStart is the roles the role's runs may start others under, its own
+                  included only when named. Absent is not empty: absent takes the limit of
+                  the run that started this one, or none for a run nobody's agent started;
+                  empty starts nothing. A continuation of the run itself is not counted.
+                items:
+                  type: string
+                type: array
               clusterSelector:
                 additionalProperties:
                   type: string

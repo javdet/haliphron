@@ -726,7 +726,7 @@ audit_log(id, at, actor, actor_kind, action, subject_kind, subject_id, payload j
 -- alert_deliveries; model_credentials, model_credential_defaults; run_analytics,
 -- analytics_settings, analytics_state, analytics_totals, analytics_durations.
 -- And columns, among them clusters.runtime_kind and .environments, runs.lineage,
--- and allowed_roles on runs, api_tokens and schedules.
+-- and allowed_roles on runs, api_tokens and schedules, and runs.startable_roles.
 ```
 
 The free-form parts (a run's spec, a role's spec, the pod's report) live in

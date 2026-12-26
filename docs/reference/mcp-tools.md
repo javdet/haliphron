@@ -229,7 +229,8 @@ nothing else of its spec. The structured content is:
 A role saved without a description has `""`. The text block has one line per
 role, `name — description`, or just the name when there is no description.
 With no roles it is `(none)`. A token, or a run, limited to roles is offered
-only those roles.
+only those roles, and an agent only those its role's
+[`canStart`](role-spec.md#canstart) lets it start.
 
 Pass the chosen `name` as `run_agent`'s `role`.
 
@@ -913,7 +914,9 @@ does not name them. Over REST, only `role` and `repo` are inherited.
 A run started by a token limited to roles records that limit, and its own
 token is held to it: the agent can start, list and read only runs of those
 roles, and its children record the same limit. A run started without a limit
-gives its token none.
+gives its token none. What it may start is also held to its role's
+[`canStart`](role-spec.md#canstart); a role outside it is refused, whether or not
+such a role exists.
 
 The maximum depth is `HALIPHRON_MAX_RUN_DEPTH`: 8 by default, and 4 as the
 control-plane chart sets it (`agent.maxRunDepth`).

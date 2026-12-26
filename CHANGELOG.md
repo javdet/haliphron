@@ -26,6 +26,16 @@ of `VERSION`, and it is the tag of the published images.
   `continued_by`, so that `Succeeded` is not taken for the end of the work. See
   [Waiting for child runs](docs/explanation/waiting-for-child-runs.md). Needs only
   the control plane; adds migration 0041.
+- **A role can say which roles its agent may start.** With `canStart: ["reviewer"]`
+  the role's runs start others only under `reviewer`, and with `[]` they start none.
+  Until now an agent that a prompt injection in a repository took over could start
+  the role that holds production secrets, unless the token behind it was limited to
+  roles. A role without the field passes on the limit of the run that started it, so
+  it is no way round. `list_roles` offers an agent only what it may start. Existing
+  roles have no limit until you set one. Upgrade every backend replica before you set
+  it, and the runtime chart's CRD first for a role kept as an `AgentRole` manifest: an
+  older one drops the field. Adds migration 0042. See
+  [`canStart`](docs/reference/role-spec.md#canstart).
 - `schedule_agent` takes `base_branch`, for an agent that pushed its work and wants
   it continued from there.
 

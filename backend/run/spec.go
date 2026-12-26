@@ -289,6 +289,11 @@ type Role struct {
 	// Delegation puts the platform's text about starting other agents in front
 	// of SystemPrompt. Material, like it. It grants nothing.
 	Delegation bool
+
+	// CanStart is the roles the role's runs may start others under: nil when the
+	// role does not say, empty for none. Read at admission, where it becomes
+	// the run's own limit.
+	CanStart []string
 }
 
 // SecretEnvVar is one variable of a role's secretEnv.
