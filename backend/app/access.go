@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -113,23 +114,52 @@ func checkRole(limit []string, role string) error {
 // roles
 // ---------------------------------------------------------------------------
 
-// Roles lists the live roles the access reaches, by name.
+// ErrConfigurationFromAgent is a run's own token reading what an operator
+// configured: a role's spec, a schedule or an alert receiver.
+//
+// They hold system prompts, env values and MCP server addresses, and say what
+// else in the installation is worth reaching. The pod's token carries runs:read
+// for the results of its children, so the scope alone does not stop it, and the
+// token opens REST and MCP alike, so the refusal is here.
+var ErrConfigurationFromAgent = errors.New("app: a run's own token cannot read the platform's configuration")
+
+// Roles lists the live roles the access reaches, by name. A run's own token is
+// choosing one for a child: it gets the names and what each is for, and nothing
+// of how it is configured.
 func (s *Service) Roles(ctx context.Context, access Access) ([]store.Role, error) {
 	roles, err := s.store.ListRoles(ctx)
-	if err != nil || !access.Limited() {
-		return roles, err
+	if err != nil {
+		return nil, err
 	}
 	out := make([]store.Role, 0, len(roles))
 	for _, r := range roles {
-		if access.AllowsRole(r.Name) {
-			out = append(out, r)
+		if !access.AllowsRole(r.Name) {
+			continue
 		}
+		if access.Caller != nil {
+			if r, err = roleForAgent(r); err != nil {
+				return nil, err
+			}
+		}
+		out = append(out, r)
 	}
 	return out, nil
 }
 
+// roleForAgent is a role with everything but its name and description left out.
+func roleForAgent(r store.Role) (store.Role, error) {
+	spec, err := json.Marshal(map[string]string{"description": RoleDescription(r)})
+	if err != nil {
+		return store.Role{}, fmt.Errorf("describe role %s: %w", r.Name, err)
+	}
+	return store.Role{Name: r.Name, Spec: spec, UpdatedAt: r.UpdatedAt, Revision: r.Revision}, nil
+}
+
 // Role reads one live role. A role the access does not reach is not found.
 func (s *Service) Role(ctx context.Context, name string, access Access) (store.Role, error) {
+	if access.Caller != nil {
+		return store.Role{}, ErrConfigurationFromAgent
+	}
 	if !access.AllowsRole(name) {
 		return store.Role{}, store.ErrNotFound
 	}

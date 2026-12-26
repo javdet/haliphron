@@ -54,7 +54,10 @@ Tokens have three kinds: `user`, `service` and `run-mcp`. The installation's
 bootstrap admin token is a `user` token, and every token
 [`POST /api/v1/tokens`](#post-apiv1tokens) issues is a `service` token. A
 `run-mcp` token is issued to an agent pod for the life of one run; requests made
-with it record the run as the parent of anything it creates.
+with it record the run as the parent of anything it creates. It does not read
+what an operator configured: `GET /roles/{name}`, and every read of `/schedules`
+and `/alert-receivers`, is `403 forbidden`. `GET /roles` gives it each role's
+name and `description`, and leaves out the rest of the spec and who saved it.
 
 ### Role limits
 
