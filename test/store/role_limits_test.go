@@ -69,3 +69,30 @@ func TestATokenLimitedToRolesIsNeverAdminAndNeverLimitedToNothing(t *testing.T) 
 		}
 	}
 }
+
+func TestARunsStartLimitIsImmutableAndMayBeEmpty(t *testing.T) {
+	t.Parallel()
+	conn := newDB(t)
+	f := seed(t, conn)
+
+	insert := `
+		INSERT INTO runs (id, created_by, created_via, spec, prompt, prompt_sha256,
+		                  agent, model, timeout_seconds, depth, role_name, startable_roles)
+		VALUES ($1, 'test', 'api', $2::jsonb, 'p', sha256('p'::bytea),
+		        'claude-code', 'anthropic/claude-opus-5', 3600, 0, 'reviewer', '{}')`
+	closed := newULID(t)
+	if _, err := conn.Exec(insert, closed, minimalSpec); err != nil {
+		t.Fatalf("a run that may start nothing was refused: %v", err)
+	}
+	for _, id := range []any{f.runID, closed} {
+		if _, err := conn.Exec(`UPDATE runs SET startable_roles = ARRAY['sre'] WHERE id = $1`, id); err == nil {
+			t.Error("what a run may start was widened after admission")
+		}
+		if _, err := conn.Exec(`UPDATE runs SET priority = priority + 1 WHERE id = $1`, id); err != nil {
+			t.Errorf("an update that leaves the limit alone was refused: %v", err)
+		}
+	}
+	if _, err := conn.Exec(`UPDATE runs SET startable_roles = NULL WHERE id = $1`, closed); err == nil {
+		t.Error("the limit was lifted after admission")
+	}
+}

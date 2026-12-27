@@ -82,6 +82,10 @@ limited token reaches the same roles as the token, and so do the children it
 starts. A schedule records the limit of whoever last saved it, and its fires
 are admitted under that limit. "Run now" is admitted under the caller's limit.
 
+A `run-mcp` token is also held to its role's
+[`canStart`](role-spec.md#canstart): `POST /runs` under another role is
+`403 forbidden` with `field` `role`, and `GET /roles` leaves that role out.
+
 A `run-mcp` token has a second bound, on which runs it reads: its own run, the
 runs it started, and the runs it was started to continue after. `GET /runs/{id}`
 and everything below it, except `/tree`, answer `404 not_found` for any other,

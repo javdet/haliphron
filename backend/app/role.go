@@ -79,6 +79,7 @@ func parseRole(r store.Role) (*run.Role, error) {
 		Session:         roleSession(spec.Session),
 		ReportProgress:  spec.ReportProgress,
 		Delegation:      spec.Delegation,
+		CanStart:        spec.CanStart,
 	}, nil
 }
 
@@ -210,6 +211,9 @@ func (s *Service) validateRole(ctx context.Context, name string, spec json.RawMe
 	if err := validateRoleSession(parsed.Session); err != nil {
 		return roleSpec{}, err
 	}
+	if err := validateCanStart(parsed); err != nil {
+		return roleSpec{}, err
+	}
 	if err := s.validateRoleModelCredential(ctx, parsed); err != nil {
 		return roleSpec{}, err
 	}
@@ -267,6 +271,30 @@ func validateSecretEnv(agent runv1.AgentType, vars []run.SecretEnvVar) error {
 			return &run.InvalidRequestError{Field: fmt.Sprintf("secretEnv[%d].secret", i),
 				Detail: "names no secret"}
 		}
+	}
+	return nil
+}
+
+// MaxCanStart bounds a role's canStart list.
+const MaxCanStart = 64
+
+// validateCanStart checks the names in a role's canStart, and not that the
+// roles exist: two roles may name each other, and manifests arrive in any
+// order, so one of them is always saved first. A name nobody has is a role
+// that cannot be started, which errs on the safe side.
+func validateCanStart(parsed roleSpec) error {
+	if len(parsed.CanStart) > MaxCanStart {
+		return &run.InvalidRequestError{Field: "canStart", Detail: fmt.Sprintf(
+			"%d roles is over the limit of %d", len(parsed.CanStart), MaxCanStart)}
+	}
+	for i, name := range parsed.CanStart {
+		if err := RoleName(name); err != nil {
+			return &run.InvalidRequestError{Field: fmt.Sprintf("canStart[%d]", i), Detail: err.Error()}
+		}
+	}
+	if parsed.Delegation && parsed.CanStart != nil && len(parsed.CanStart) == 0 {
+		return &run.InvalidRequestError{Field: "canStart",
+			Detail: "is empty, so the role starts no other agents, and delegation tells its agent to; turn one of them off"}
 	}
 	return nil
 }

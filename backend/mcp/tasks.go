@@ -166,6 +166,10 @@ func (s *Server) admissionError(err error) *rpcError {
 	if errorsAs(err, &notAllowed) {
 		return &rpcError{Code: codeInvalidParams, Message: notAllowed.Error()}
 	}
+	var notStartable *app.NotStartableError
+	if errorsAs(err, &notStartable) {
+		return &rpcError{Code: codeInvalidParams, Message: notStartable.Error()}
+	}
 	if errorsIs(err, app.ErrSubmissionInFlight) {
 		return &rpcError{Code: codeInvalidRequest,
 			Message: "a request with this idempotency key is still being admitted; retry it"}

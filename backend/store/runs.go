@@ -65,6 +65,11 @@ type NewRun struct {
 	// be, whatever its caller passes here.
 	AllowedRoles []string
 
+	// StartableRoles is what the run's role says in canStart: nil when it does
+	// not say, and the run takes its parent's in the insert statement; empty
+	// for a run that starts nothing.
+	StartableRoles []string
+
 	// ReadableRuns are the runs a continuation may read beside its own
 	// children: the ones it was started after.
 	ReadableRuns []runv1.ULID
@@ -154,7 +159,8 @@ var ErrTooManyChildren = errors.New("store: the parent run has started its full 
 // else, from the parent row in the insert statement itself. It is what run
 // notes are read along, and it is immutable once written (0018). Its role
 // limit is written the same way: a root run's from the request, a child's
-// from its parent's row, and immutable once written (0028).
+// from its parent's row, and immutable once written (0028). What it may start
+// is its role's to say, and its parent's row where the role does not (0042).
 func (s *Store) InsertRun(ctx context.Context, r NewRun) error {
 	return s.inTx(ctx, func(tx *sql.Tx) error {
 		if r.MaxOpenSessions > 0 {
@@ -259,21 +265,23 @@ func insertRun(ctx context.Context, tx *sql.Tx, r NewRun) error {
 		                  spec, prompt, prompt_sha256, agent, model, role_name,
 		                  repo_url, repo_provider, base_branch,
 		                  timeout_seconds, max_cost_usd, cluster_id, schedule_id, alert_receiver_id,
-		                  model_credential, status, lineage, allowed_roles, readable_runs)
+		                  model_credential, status, lineage, allowed_roles, readable_runs,
+		                  startable_roles)
 		VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10, $11, $12,
 		        $13, $14, $15, $16, $17::numeric, $18, $19, $21, $22, 'Queued',
 		        coalesce((SELECT (p.lineage::text[] || p.id::text)::ulid[]
 		                  FROM runs p WHERE p.id = $20), '{}'),
 		        CASE WHEN $20 IS NULL THEN $23::text[]
 		             ELSE (SELECT p.allowed_roles FROM runs p WHERE p.id = $20) END,
-		        $24::text[]::ulid[])`,
+		        $24::text[]::ulid[],
+		        coalesce($25::text[], (SELECT p.startable_roles FROM runs p WHERE p.id = $20)))`,
 		r.ID, nullString(string(r.ParentRunID)), r.Depth, r.CreatedBy, r.CreatedVia, r.Priority,
 		[]byte(r.Spec), r.Prompt, r.PromptSHA256, string(r.Agent), r.Model, nullString(r.Role),
 		nullString(r.RepoURL), string(provider), nullString(r.BaseBranch),
 		r.TimeoutSeconds, nullString(string(r.MaxCostUSD)), nullString(string(r.ClusterID)),
 		nullString(string(r.ScheduleID)), nullString(string(r.ParentRunID)),
 		nullString(string(r.AlertReceiverID)), nullString(r.ModelCredential),
-		rolesArray(r.AllowedRoles), ulidArray(r.ReadableRuns))
+		rolesArray(r.AllowedRoles), ulidArray(r.ReadableRuns), rolesArray(r.StartableRoles))
 	if err != nil {
 		return fmt.Errorf("store: insert run %s: %w", r.ID, err)
 	}
@@ -309,6 +317,9 @@ type Run struct {
 	// AllowedRoles is the role limit the run was admitted under, nil for
 	// none. Its own per-run token is held to it.
 	AllowedRoles []string
+	// StartableRoles is the roles the run may start others under: nil for any,
+	// empty for none.
+	StartableRoles []string
 	// ReadableRuns are the runs this one was started to continue after. Its
 	// own token reads them, beside itself and its children.
 	ReadableRuns []runv1.ULID
@@ -388,6 +399,7 @@ const runColumns = `
 	       alert_receiver_id, spec, prompt_sha256, agent, model, role_name,
 	       repo_url, repo_provider, base_branch,
 	       timeout_seconds, max_cost_usd, model_credential, allowed_roles, readable_runs::text[],
+	       startable_roles,
 	       cluster_id, lease_epoch, attempt, ack_deadline, lease_deadline,
 	       status, status_reason, status_message, failure_class, exit_code, observed_phase,
 	       cancel_requested_at, cancel_reason, tree_cancelled_at,
@@ -978,6 +990,7 @@ func scanRun(row rowScanner) (Run, error) {
 		&alertRecv, &r.Spec, &r.PromptSHA256, &r.Agent, &r.Model, &role,
 		&repoURL, &r.RepoProvider, &baseBranch,
 		&r.TimeoutSeconds, &maxCost, &modelCred, pgArray(&r.AllowedRoles), pgArray(&readable),
+		pgArrayOrEmpty(&r.StartableRoles),
 		&cluster, &r.Epoch, &r.Attempt, &ackAt, &leaseAt,
 		&r.Status, &reason, &message, &r.FailureClass, &exitCode, &phase,
 		&cancelAt, &cancelWhy, &treeAt,

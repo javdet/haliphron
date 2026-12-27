@@ -53,6 +53,7 @@ Every field is optional.
 | `session` | [Session](#session) | keeps the pod after the agent's answer for follow-up messages; see [below](#session) |
 | `reportProgress` | boolean | `true` offers the role's runs the `report_progress` tool; off by default; see [below](#reportprogress) |
 | `delegation` | boolean | `true` tells the role's agent how to start other agents; off by default; see [below](#delegation) |
+| `canStart` | array of string | the only roles the role's runs may start others under; at most 64; left out and `[]` are not the same; see [below](#canstart) |
 | `toolPolicy` | [ToolPolicy](#toolpolicy) | omit it, or leave `allow` empty, for everything the installation permits |
 | `plugins` | [PluginSpec](#pluginspec) | marketplaces to fetch and plugins to install; when unset, a `settings.json` in `configFiles` may say the same |
 | `configFiles` | object of string to string | **flat** filename to contents — not a path; see below |
@@ -543,12 +544,61 @@ a run that starts when the others are done, with
 It is a text and not a permission. Every run is offered these tools, with or
 without it, within the limits on
 [depth and children](../how-to/call-haliphron-over-mcp.md#let-agents-start-their-own-runs).
-To stop a claude-code role from starting agents, put
-`mcp__haliphron__run_agent` in `toolPolicy.deny`.
+[`canStart`](#canstart) is the permission.
 
 A child run follows its own role, not its parent's. The text is left out when
 the installation has no `mcpEndpoint`, because its runs do not get the haliphron
 server.
+
+## `canStart`
+
+The roles under which an agent of this role may start other runs. The control
+plane holds every child to it, over MCP and REST.
+
+| `canStart` | The role's runs may start |
+|---|---|
+| left out | what the run that started them may start; anything, when a person or a service started them |
+| `[]` | nothing |
+| `["reviewer"]` | `reviewer` only, and not their own role |
+
+```json
+{"description": "Reviews a pull request",
+ "canStart": []}
+```
+
+It is there for a prompt injection. An agent that reads a repository can be
+talked into calling `run_agent`, and without a list it may name the role that
+holds production secrets.
+
+- A role without a list passes on the limit of the run that started it. So a
+  reviewer that may start only `coder` cannot have `coder` start `sre`.
+- A role with a list uses its own, even one wider than that of the run that
+  started it. Give a wide list only to a role whose prompt you would trust any of
+  its callers to write.
+- The role's own name has to be in the list for it to start a run like itself. A
+  call to `run_agent` without a `role` asks for exactly that.
+- [`schedule_agent`](mcp-tools.md#waiting-for-runs) is not held to it. It continues
+  the run under the role it already has.
+- The [role limit](rest-api.md#role-limits) of the token holds beside it. A child
+  has to pass both.
+- `list_roles` offers an agent only what it may start.
+
+The limit is fixed when a run is admitted. An edit of the role reaches the runs
+admitted after it. To stop what an earlier one may still start,
+[cancel its tree](rest-api.md#post-apiv1runsidcancel-tree).
+
+Names are checked for their form and not for whether the role exists: two roles
+may name each other, and one of them is saved first. `[]` together with
+`delegation` is refused.
+
+A person, a service token, a schedule, an alert or a chat message is not held to
+it. A role with no list that one of them starts may start anything, so every role
+that reads text you do not control needs a list. A result travels the other way
+too: a role that reads what an infected reviewer wrote is open to the same
+injection, whoever started it.
+
+For a role kept as an `AgentRole` manifest, upgrade the runtime chart first. A CRD
+that does not know the field drops it, and the role has no limit.
 
 ## `toleration`
 
@@ -600,7 +650,7 @@ A run's spec is rendered once at admission and handed out byte-for-byte on
 every lease afterwards: `agent`, `model`, `image`, `permissionMode`,
 `maxTurns`, `env`, `resources`, `mcpServers`, `nodeSelector`, `tolerations`,
 `environments` and the intersected `toolPolicy`. The model key is chosen at
-admission too. Editing those in a role does not change what an already admitted
+admission too, and so is what the run may start (`canStart`). Editing those in a role does not change what an already admitted
 run executes — including its later attempts and an operator's retry.
 
 The rest of the role is material, read again from the role each time a lease

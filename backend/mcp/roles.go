@@ -44,6 +44,8 @@ const roleSpecHint = `The spec is the role spec object, camelCase, every field o
 	`after the answer for follow-up messages over send_message; each bound is held under the installation's), ` +
 	`reportProgress (true offers its runs report_progress, to say what they are doing while they work), ` +
 	`delegation (true tells its agent how to start other agents with list_roles and run_agent), ` +
+	`canStart ["reviewer"] (the only roles its runs may start others under, its own not included unless named; ` +
+	`[] is none; left out, the limit of the run that started it), ` +
 	`toolPolicy {allow, deny}, plugins {marketplaces [{name, url, ` +
 	`ref}], enabled ["plugin@marketplace"], opencode ["npm-package@version" or "github:owner/repo#ref"] ` +
 	`(opencode runs only)}, configFiles {flat file name: contents}, clusterSelector. ` +

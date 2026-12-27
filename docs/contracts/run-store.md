@@ -132,7 +132,7 @@ takes it into its head to order by it would look wrong.
 
 | Group | Columns | Written by | When |
 |---|---|---|---|
-| admission | `spec`, `prompt`, `prompt_sha256`, `agent`, `model`, `timeout_seconds`, `repo_*`, `model_credential`, `lineage`, `allowed_roles`, `readable_runs` | backend | once, at `INSERT` |
+| admission | `spec`, `prompt`, `prompt_sha256`, `agent`, `model`, `timeout_seconds`, `repo_*`, `model_credential`, `lineage`, `allowed_roles`, `startable_roles`, `readable_runs` | backend | once, at `INSERT` |
 | ownership | `cluster_id`, `lease_epoch`, `attempt`, `ack_deadline`, `lease_deadline`, `ack_expiries` | backend | lease, ack, heartbeat, expiry; `ack_expiries` is reset only by an operator's retry |
 | observation | `status`, `observed_phase`, the result, the cost | backend, from the controller's reports | ingest |
 
@@ -334,10 +334,11 @@ produces:
 | `attempt` does not decrease within an epoch | Cluster API, section 3 |
 | a terminal status changes only when the epoch or the attempt grows | Cluster API, section 5 |
 
-Two columns written once by `InsertRun` have triggers of their own rather than a
-clause in `runs_guard`: `lineage` (`runs_lineage_guard`, 0018) and
-`allowed_roles` (`runs_allowed_roles_guard`, 0028). Both refuse any change; see
-section 11.
+Columns written once by `InsertRun` have triggers of their own rather than a
+clause in `runs_guard`: `lineage` (`runs_lineage_guard`, 0018), `allowed_roles`
+(`runs_allowed_roles_guard`, 0028), `readable_runs` (`runs_readable_runs_guard`,
+0041) and `startable_roles` (`runs_startable_roles_guard`, 0042). Each refuses any
+change; see section 11.
 
 The last rule is a precise retelling of two rows of the report application table:
 "attempt greater than current → accept, reset phaseRank" and "attempt equal,
@@ -670,6 +671,17 @@ carries. A chain of agent-started runs can therefore never widen the limit of
 the token that started its root. The trigger `runs_allowed_roles_guard` refuses
 any later change. The column has no backfill: a run admitted before 0028 is
 NULL, which is the limit it was admitted under.
+
+**`runs.startable_roles` is the roles a run may start others under** (0042). NULL is
+any, and an empty list is none, so unlike `allowed_roles` it may be empty, and a
+reader must not take one for the other. `InsertRun` writes it, in the insert
+statement: the role's `canStart` when it has one, a wider one than the parent's
+included, and otherwise the parent's value from the parent's row. A role without a
+list is therefore no way round the list of the run that started it. It is recorded
+rather than looked up along `lineage`, because retention deletes an ancestor while
+its descendants run. `app` checks a child against its parent's row before it looks
+the role up, and does not check a deferred row's fire, which is its parent going on
+under the same role. A run admitted before 0042 is NULL.
 
 `schedules.allowed_roles` is the limit of whoever last saved the schedule. A
 fire has no caller and is admitted under it. "Run now" is admitted under the
@@ -1669,6 +1681,7 @@ The schema half of role limits is checked here (`role_limits_test.go`):
 
 - [x] `runs.allowed_roles` cannot be set, changed or lifted after admission, and is never an empty list
 - [x] `api_tokens.allowed_roles` is never an empty list and never set on a token carrying `admin`
+- [x] `runs.startable_roles` cannot be set, changed or lifted after admission, and may be an empty list
 
 Role limits are store and `app` together, so they are exercised in
 [test/backend](../../test/backend) (`rolelimits_test.go`):
@@ -1681,6 +1694,14 @@ Role limits are store and `app` together, so they are exercised in
 - [x] a child records its parent's limit whatever the request carries
 - [x] a schedule saved by a limited token records the limit, and its fire is admitted under it
 - [x] a limit is refused for an admin token, for a role that does not exist and when empty; it is changed and lifted in place, and every change is audited
+
+What a run may start is exercised there too (`canstart_test.go`):
+
+- [x] an agent starts only the roles its role names, over MCP and REST; `list_roles` offers no other, and a role that does not exist gets the same answer
+- [x] a role without a list passes on its parent's limit, also after the ancestor it came from is deleted; a role with a list uses its own
+- [x] an empty list starts nothing and is read back empty; no list, or a null, starts anything
+- [x] a role that starts nobody may still defer its own work, and the run that continues it has the same limit
+- [x] a child has to pass the start limit and the token's role limit; an edit of the role does not reach a run already admitted
 
 The note statements are store and `app` together, so they are exercised in
 [test/backend](../../test/backend) (`notes_test.go`):

@@ -105,6 +105,22 @@ type pgArrayScanner struct{ dest *[]string }
 
 func pgArray(dest *[]string) sql.Scanner { return pgArrayScanner{dest: dest} }
 
+// pgArrayOrEmpty is pgArray for a column where an empty array and NULL say
+// different things: '{}' is read as an empty slice, where pgArray gives nil.
+func pgArrayOrEmpty(dest *[]string) sql.Scanner { return pgArrayOrEmptyScanner{dest: dest} }
+
+type pgArrayOrEmptyScanner struct{ dest *[]string }
+
+func (s pgArrayOrEmptyScanner) Scan(src any) error {
+	if err := pgArray(s.dest).Scan(src); err != nil {
+		return err
+	}
+	if src != nil && *s.dest == nil {
+		*s.dest = []string{}
+	}
+	return nil
+}
+
 func (s pgArrayScanner) Scan(src any) error {
 	*s.dest = nil
 	var raw string

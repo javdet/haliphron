@@ -335,6 +335,14 @@ refuses any change; a per-run token is held to its run's value (`app.AccessOf`),
 start a role its team cannot. A schedule's fires use `schedules.allowed_roles`, the limit of whoever
 last saved it. Never filter `SetLock`'s answer by role: the later of two locks must see the earlier.
 
+**What an agent may start is recorded on its run, and an empty list is not "no list".**
+`runs.startable_roles` (0042) is written only by `InsertRun`: the role's `canStart`, or, for a role
+without one, the parent's value from the parent's row, so a role with no list is no way round. NULL is
+any role and `'{}'` is none: read it with `pgArrayOrEmpty`, never `pgArray`, and never give `CanStart`
+an `omitempty`. `submit` checks every child (`checkStartable`, `app/access.go`) from the parent's row and
+before the role is looked up; only a deferred row's fire is exempt, because it runs under its parent's
+own role. Any new way for an agent to start a run must pass it.
+
 **Only an admin writes a role, or the one cluster an admin named.** There is no
 `roles:write` scope: a role names plugins, an image and secrets, so editing any
 part of it is running code with them. `AgentRole` manifests are the other way in

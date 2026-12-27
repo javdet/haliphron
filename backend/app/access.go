@@ -100,6 +100,50 @@ func (e *RoleNotPermittedError) Error() string {
 	return fmt.Sprintf("this token is limited to the roles %s, and %q is not one of them", limit, e.Role)
 }
 
+// NotStartableError is a role the calling run may not start others under: its
+// own role's canStart, or the one it inherited, does not name it.
+type NotStartableError struct {
+	Role string
+	// Own is set when Role is the calling run's own, which is also what a
+	// request that names none gets.
+	Own       bool
+	Startable []string
+}
+
+func (e *NotStartableError) Error() string {
+	if len(e.Startable) == 0 {
+		return "this run may not start other runs"
+	}
+	what := fmt.Sprintf("this run may start others only under the roles %s", strings.Join(e.Startable, ", "))
+	switch {
+	case e.Role == "":
+		return what + "; name one of them as the role"
+	case e.Own:
+		return what + fmt.Sprintf(", and %q, its own role, is not one of them; name one of them as the role", e.Role)
+	}
+	return what + fmt.Sprintf(", and %q is not one of them", e.Role)
+}
+
+// checkStartable holds a child to what its parent may start. The limit is the
+// one recorded on the parent when it was admitted (runs.startable_roles), read
+// here from its row rather than taken from the request, so that no transport
+// can leave it out.
+func (s *Service) checkStartable(ctx context.Context, req run.SubmitRequest) error {
+	parent, err := s.store.RunByID(ctx, req.ParentRunID)
+	if err != nil {
+		return err
+	}
+	if store.RoleAllowed(parent.StartableRoles, req.Role) {
+		return nil
+	}
+	// Worth a line of its own: an agent reaching for a role it was not given
+	// is what a prompt injection looks like from here. The name is the agent's
+	// text, so it is cut to the length a role's name may have.
+	s.log.Warn("a run was refused: its parent may not start runs under this role",
+		"parent", parent.ID, "parentRole", parent.Role, "role", fmt.Sprintf("%.253s", req.Role))
+	return &NotStartableError{Role: req.Role, Own: req.Role == parent.Role, Startable: parent.StartableRoles}
+}
+
 // checkRole refuses a request whose role the limit does not reach. It runs
 // before the role is looked up, so a limited caller is not told whether a role
 // outside its limit exists.
@@ -137,6 +181,10 @@ func (s *Service) Roles(ctx context.Context, access Access) ([]store.Role, error
 			continue
 		}
 		if access.Caller != nil {
+			// One it may not start is not a choice worth offering.
+			if !store.RoleAllowed(access.Caller.StartableRoles, r.Name) {
+				continue
+			}
 			if r, err = roleForAgent(r); err != nil {
 				return nil, err
 			}
