@@ -14,6 +14,9 @@ contradicts.
   Every page re-verified against the code; pages added by feature work since the first
   run are listed below. The fifth contract, `docker-host.md`, joined the
   locked set.
+- **2026-12-28** — maintenance pass at v0.9.0, outside the skill. The reference
+  had been kept up with the features; the overview and explanation pages and the
+  module READMEs had not. Added the how-to guide for sessions.
 
 ## Approved audience
 
@@ -98,6 +101,9 @@ it.
 | Call Haliphron from another agent over MCP | let an IDE or agent start runs |
 | Define a role | reuse a prompt, tool policy and model |
 | Give runs a git token and a model key | the credentials a real run needs |
+| Continue a run as a conversation | reply to the agent under a role that keeps a session |
+| Manage roles through pull requests | roles as reviewed `AgentRole` manifests |
+| Restrict runs to allowed repositories | limit whose code an agent may be started on |
 | Run an agent across several repositories | one run, a pull request in each repository |
 | Connect a Mattermost bot | mentions become runs, answered in the thread |
 | Connect a Slack bot | the same, routed by the classificator |
@@ -127,6 +133,7 @@ it.
 | About artifact modes | why are there two, and why is the awkward one the default? |
 | About credentials and the key encryption key | why is the key not in the database? |
 | About why the contracts are normative | why does editing a documented table break a test? |
+| About waiting for child runs | why does a run wait for others by ending? |
 | About cooperative locks | why does the backend record locks and never judge them? |
 | About run notes | why do notes only go down a lineage, and why is the table partitioned? |
 | About alert throttling | why one run per alert per window, with no leader? |

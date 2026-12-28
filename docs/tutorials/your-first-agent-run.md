@@ -292,7 +292,7 @@ kubectl -n haliphron-system logs -l app.kubernetes.io/instance=haliphron-runtime
 The controller logs JSON, one object per line. Among the first lines:
 
 ```
-{"level":"INFO","msg":"haliphron controller starting","version":"0.7.6","cluster":"tutorial-cluster","agentNamespace":"haliphron-agents",...}
+{"level":"INFO","msg":"haliphron controller starting","version":"0.9.0","cluster":"tutorial-cluster","agentNamespace":"haliphron-agents",...}
 {"level":"INFO","msg":"identity generated","kid":"..."}
 {"level":"INFO","msg":"registered with the control plane","clusterID":"01JQ8F5T3V8KHN4M2PQRSWXYZA","name":"tutorial-cluster",...}
 ```
@@ -318,7 +318,7 @@ curl -s localhost:8080/api/v1/clusters -H "Authorization: Bearer $TOKEN"
       "name": "tutorial-cluster",
       "status": "Active",
       "agent_namespace": "haliphron-agents",
-      "controller_version": "0.7.6",
+      "controller_version": "0.9.0",
       "runtime_kind": "kubernetes",
       "k8s_version": "v1.33.1",
       "runtimes": ["claude-code", "codex", "opencode"],

@@ -67,9 +67,9 @@ curl -sX POST https://mcp.haliphron.example.com/mcp \
 ```
 
 Which tools come back depends on the token. A `runs:read` + `runs:write`
-token gets fourteen: `run_agent`, `get_run_result`, `cancel_run`, `cancel_run_tree`, `list_runs`,
+token gets seventeen: `run_agent`, `get_run_result`, `cancel_run`, `cancel_run_tree`, `list_runs`,
 `list_roles`, `list_locks`, `get_usage_limits`, `get_role`, `list_schedules`, `put_schedule`,
-`delete_schedule`, `run_schedule` and `list_clusters`. An `admin` token
+`delete_schedule`, `run_schedule`, `get_messages`, `send_message`, `close_session` and `list_clusters`. An `admin` token
 gets `put_role`, `delete_role` and `inspect_marketplace` as well. A per-run
 token gets the first six, the four lock tools (`list_locks`, `set_lock`,
 `unset_lock`, `schedule_agent`), the four note tools (`put_note`,
@@ -122,6 +122,10 @@ holds nothing: [`schedule_agent` with
 
 A run that ended may have handed the rest of its task to another one. Its answer
 then has `continued_by`; follow the `run_id` there for the result.
+
+Under a role that keeps a session, the run stays open after its answer, and the
+client goes on with `get_messages` and `send_message`. See [how to continue a run
+as a conversation](continue-a-run-as-a-conversation.md).
 
 ## Let the host do the polling: tasks
 

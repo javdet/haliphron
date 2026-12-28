@@ -1610,11 +1610,11 @@ The scheduler (shipped early, targeting runs; workflow targets follow phase 3), 
 
 **Where this stands.** The plan above is kept as it was argued; the repository has moved past it unevenly.
 
-- Phase 1 is complete, with the three agent runtimes rather than one, and without `DockerLauncher` (section 5).
+- Phase 1 is complete, with four agent runtimes rather than one, and without `DockerLauncher` (section 5).
 - Of phase 2, all but the MCP server registry: the `role` phase over the resolution chain, codex, the `output.json` contract, the agent NetworkPolicy and the per-run Secret, the cluster registry and bootstrap tokens in the UI, and the Slack bot — joined by Mattermost and Telegram bots, which answer in the thread through the backend rather than through the agent.
 - Phase 3, the workflow engine, is not started.
 - Of phase 4, the scheduler (targeting runs), the runtime chart as a separate release, an optional Grafana dashboard and the audit log. Placement by labels and capacity, tracing, budgets and platform roles are not built (sections 7, 14 and 15 say what is).
-- Built outside any phase: Alertmanager receivers that start a run per alert group, each alert at most once per suppression window; cooperative resource locks and deferred runs for agents; run notes; run analytics kept beyond a run's retention; runs across several repositories; prepared environments a role mounts read-only; several model keys with a per-role choice; and tokens limited to a list of agent roles. Each has its place in the [store contract](contracts/run-store.md) and the [explanation pages](explanation/).
+- Built outside any phase: Alertmanager receivers that start a run per alert group, each alert at most once per suppression window; cooperative resource locks and deferred runs for agents; run notes; run analytics kept beyond a run's retention; runs across several repositories; prepared environments a role mounts read-only; several model keys with a per-role choice; tokens limited to a list of agent roles; sessions; git tokens minted per run by a GitHub App; roles as `AgentRole` manifests; a list of allowed repositories; progress reports; cancelling a run with everything it started; runs that wait for the runs they started; and a limit on the roles an agent may start. Each has its place in the [store contract](contracts/run-store.md) and the [explanation pages](explanation/).
 
 ---
 

@@ -19,8 +19,9 @@ Start here if Haliphron is new to you.
 ## [How-to guides](how-to/)
 
 Recipes for people at work: installing the control plane, registering a
-cluster, submitting runs, defining roles, managing credentials, connecting
-chat bots and Alertmanager, and working out why a run failed.
+cluster, submitting runs, continuing one as a conversation, defining roles,
+managing credentials, limiting the repositories runs may name, connecting chat
+bots and Alertmanager, and working out why a run failed.
 
 Start here if you know what you want and need the steps.
 
@@ -40,7 +41,8 @@ Start here if you need to look something up.
 Why the system is shaped this way — [the pull
 model](explanation/the-pull-model.md), [the untrusted agent
 pod](explanation/the-untrusted-agent-pod.md), [leases, epochs and
-attempts](explanation/leases-epochs-and-attempts.md), [cooperative
+attempts](explanation/leases-epochs-and-attempts.md), [waiting for child
+runs](explanation/waiting-for-child-runs.md), [cooperative
 locks](explanation/cooperative-locks.md), [run notes](explanation/run-notes.md),
 [alert throttling](explanation/alert-throttling.md), and [what "Succeeded"
 means](explanation/what-succeeded-means.md).

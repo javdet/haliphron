@@ -66,12 +66,19 @@ run reads `CompletedWithoutResult` too.
 |---|---|---|
 | `MaterializationRefused` | `Queued` | a controller refused the lease; the run went to another cluster, and `status_message` says why |
 | `NoEligibleCluster` | `Failed`, class `config`, no exit code | a controller refused the lease and no other cluster was left to try; `status_message` carries the refusal, such as `InvalidSpec: …` |
+| `RepositoryNotAllowed` | `Failed`, class `config`, no exit code | the run names a repository off the [list of allowed repositories](rest-api.md#repository-policy); found when a cluster leased it |
+| `GitCredentialUnavailable` | `Failed`, class `config`, no exit code | the forge refused to mint the run's git token for a reason a retry would not change; `status_message` says which |
 | `AckDeadlineExceeded` | `Queued` | a lease was not acknowledged in time and is offered again |
 | `AckTimeoutExhausted` | `Failed`, class `infra`, no exit code | leases kept expiring unacknowledged until the ceiling |
 | `LeaseDeadlineExceeded` | `Unknown` | the holding cluster stopped reporting |
 | `NotReportedByCluster` | `Unknown` | the holding cluster sent a complete report that did not mention the run |
 | `CancelledBeforeDispatch` | `Cancelled` | cancelled before any cluster took it |
 | `OperatorRetry` | `Queued` | an operator retried the run |
+
+A run with a [session](rest-api.md#sessions) carries what ended the session as
+its reason, and is still `Succeeded` after a good last turn: `SessionIdle`,
+`SessionClosed`, `SessionDone`, `SessionLifetime`, `SessionTurns` or
+`SessionLost`.
 
 ### Cluster statuses
 

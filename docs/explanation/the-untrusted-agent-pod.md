@@ -39,16 +39,20 @@ ResourceQuota that bounds a burst of runs, and a LimitRange. Keeping the
 controller out of that namespace is not tidiness: the quota could refuse to
 schedule it, and the NetworkPolicy would cut it off from the control plane.
 
-**Nothing the control plane accepts directly.** The pod reports to the
-controller, which reports to the backend. The control plane accepts no input
-from a pod, ever. This is why the callback exists at all rather than the pod
-posting its result straight to the API.
+**No way to report on itself directly.** The pod reports to the controller,
+which reports to the backend. What a run did, whether it ended and what it cost
+never reach the control plane straight from a pod. This is why the callback
+exists at all rather than the pod posting its result straight to the API. The
+one thing an agent does call directly is the MCP listener, as a client with [a
+token of its own](#the-token-that-calls-haliphron-back).
 
 ## What it does have, and for how long
 
 The pod needs a model key and, when it has a repository, a git token. Both
 arrive in a per-run Kubernetes Secret with an owner reference, so they are
-deleted with the run's objects.
+deleted with the run's objects. A role may add credentials of its own through
+[`secretEnv`](../reference/role-spec.md#secretenv); the agent can read those, and
+naming one is the role's decision to accept that.
 
 **The git token is the one credential the agent itself holds, and that is
 deliberate.** Haliphron clones and does nothing else with git: a branch, a
@@ -91,6 +95,43 @@ A role may also give the agent prepared toolchains — `environments` — and
 those are mounted **read-only**, with their `bin` at the end of the agent's
 PATH and never on the PATH of the git commands the entrypoint runs itself. A
 run cannot change a toolchain the next run will use.
+
+## The token that calls Haliphron back
+
+Where the installation sets `mcpEndpoint`, the pod holds one more credential: a
+per-run token, with which the agent starts other runs, reads their results,
+takes locks and writes notes. It opens the REST API as well as MCP, so the
+question is what an agent that has been talked into misusing it can do.
+
+It can read its own run, the runs it started and the ones it waited for. It can
+cancel its own run and the ones below it. It cannot read a stranger's run, the
+spec of a role, a schedule or an alert receiver; it cannot retry a run, change a
+role, or write to a [session](../how-to/continue-a-run-as-a-conversation.md).
+Those limits are applied by the token and not by the tool list, because hiding a
+tool stops only an agent that is not trying.
+
+What is left is starting runs, and that is the dangerous part. A child runs under
+a role, and a role may carry secrets its parent does not have. An injected
+reviewer that can start the role with the production credentials has reached
+them. Two limits stand in the way:
+
+- the **role limit** of whoever started the first run, which every descendant
+  keeps;
+- the role's own [`canStart`](../reference/role-spec.md#canstart), the list of
+  roles its agent may start. A role without a list passes on the limit it was
+  started under, so it is no way round.
+
+Neither is on by default. A role has no `canStart` until an admin writes one, and
+until then an agent that a person started without a role limit may start any role.
+
+## What the repository may decide
+
+The repository is input, and whoever starts a run names it. So a repository does
+not choose the plugins that run beside the agent, unless its role says so with
+[`trustRepositorySources`](../reference/role-spec.md#pluginspec). An
+installation can go further and [list the repositories runs may
+name](../how-to/restrict-runs-to-allowed-repositories.md). That narrows whose
+text the agent reads. It does not make the text safe.
 
 ## Why artifact keys are refused rather than sanitised
 

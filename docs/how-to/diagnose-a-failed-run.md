@@ -28,7 +28,7 @@ The failure class decides your next move:
 | `agent` | no | read the result and the logs; retrying replays the same prompt |
 | `budget` | no | raise the ceiling, or accept the outcome |
 | `infra` | yes, already | check whether attempts were exhausted |
-| `git` | yes, already | check the forge; the result is already saved |
+| `git` | yes, already | check the forge; the clone comes before the agent, so there is no result and nothing was spent on the model |
 
 Look up the exit code in the [exit code
 reference](../reference/statuses-and-exit-codes.md#exit-codes).
@@ -177,6 +177,12 @@ No pod ran. `status_reason` says why:
   was left. `status_message` carries the refusal, for example `InvalidSpec:`
   naming a field: a malformed resource quantity, or a request above its limit.
   Fix the role and start a new run.
+- `RepositoryNotAllowed` — the run names a repository off the [list of allowed
+  repositories](restrict-runs-to-allowed-repositories.md). The list was narrowed
+  after the run was admitted, or the run was retried since.
+- `GitCredentialUnavailable` — the forge refused to mint the run's git token.
+  `status_message` names the cause, usually an owner that has not installed the
+  [GitHub App](provide-run-credentials.md).
 - `AckTimeoutExhausted` — leases kept expiring without the cluster
   acknowledging them. Check the controller, and that the backend can build the
   lease: a model key or git token stored as a reference cannot be.
@@ -195,7 +201,8 @@ of the role's `environments`, and has not refused this run before. Once placed,
 it waits for a free slot on that cluster. It also waits when its cluster's
 controller is too old to declare a feature the run needs: `extraRepos` for a
 run with [several repositories](run-across-several-repositories.md),
-`environments` for a role with environments.
+`environments` for a role with environments, `sessions` for a role that keeps a
+[session](continue-a-run-as-a-conversation.md).
 
 ```sh
 curl -s https://haliphron.example.com/api/v1/clusters \

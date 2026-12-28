@@ -35,12 +35,16 @@ is the one component that has to change when that arrives.
 | Alerts | Alertmanager receivers: create, edit and delete (role, template, suppression window, the chat channel to answer in); show the `hla_` credential once at create |
 | Alert receiver | One receiver's definition, the alerts suppressed now (clear them), its notifications and its runs; rotate the credential |
 | Locks | The resource locks agents hold, with each holder's status, force-release (admin); the deferred runs waiting on them, cancel one |
-| Clusters | Registered clusters with heartbeat, slots and the environments each can mount; revoke; delete a revoked one no run ran on; mint bootstrap tokens |
+| Clusters | Registered clusters with heartbeat, slots and the environments each can mount; revoke; delete a revoked one no run ran on; mint bootstrap tokens; make one the source of role manifests |
 | Statistics | Runs per cluster and status over 24 hours, 7 days, 30 days or all time; duration and queue-wait p50/p95; active runs, free slots and heartbeat per cluster; finished runs and spend per role and per model key |
-| Roles | Create, edit and soft-delete role specs, including opencode's own packages (**Plugins → OpenCode packages**), **Environments** and **Resources** (limits and requests) |
-| Secrets | The model keys (several, and which one each agent uses by default) and the git token, each with its own card; list, add and rotate the rest. Values are never shown because the API never returns them |
+| Roles | Create, edit and soft-delete role specs, including opencode's own packages (**Plugins → OpenCode packages**), **Environments**, **Resources** (limits and requests), progress reports, delegation and the roles it can start; copy one as an `AgentRole` manifest. `session`, `nodeSelector` and `tolerations` only through **Edit as JSON** |
+| Secrets | The model keys (several, and which one each agent uses by default), the git token and the GitHub App, each with its own card; list, add and rotate the rest. Values are never shown because the API never returns them |
 | Integrations | The Mattermost, Slack and Telegram bots: enable, credentials (write-only), allowed chats |
 | Settings | API tokens minted by hand: list, mint, limit to roles (at mint or later), revoke, remove revoked or expired ones; run and per-run token retention; run limits (how many repositories one run may name); the list of allowed repositories (admin only); analytics retention and size limit |
+
+Not covered yet, though the API has it: the conversation of a run with a
+session, the progress line of a working run, and how much of a Claude
+subscription is left.
 
 Not covered, because the API has none of it: workflows (not built) and the
 audit log (the backend writes one, but no endpoint serves it). Logs are polled

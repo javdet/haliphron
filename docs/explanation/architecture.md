@@ -3,7 +3,7 @@
 Haliphron runs headless coding agents as one-shot Kubernetes Jobs, on request
 from REST, MCP, a chat bot (Mattermost, Slack or Telegram), an Alertmanager
 alert, a schedule or a UI. It is delivered on-prem, single-tenant, as two Helm
-charts.
+charts, plus an install bundle for a single Docker host.
 
 That last sentence does more work than it looks. It is why there are two
 charts rather than one, why the control plane holds no cluster credentials,
@@ -14,6 +14,12 @@ This page is the map. It describes the shape of the system as it is built
 today, which is [phase 1 of five](#what-is-not-here-yet): the vertical slice
 that takes one agent run from a request to a result — and, when the agent
 opens one, a pull request.
+
+One-shot is the rule, with one exception. A role may keep a **session**: the pod
+stays after its answer, and a person's next message starts another turn in it.
+The pod still pulls those messages from its controller, so nothing below changes
+direction for it. See [how to continue a run as a
+conversation](../how-to/continue-a-run-as-a-conversation.md).
 
 ## The context
 
@@ -45,10 +51,12 @@ C4Context
   Rel(clusters, forge, "Clone from; the agent pushes and opens pull requests", "HTTPS")
   Rel(clusters, llm, "Send prompts to", "HTTPS")
   Rel(clusters, mcpext, "Call tools on", "HTTP or stdio")
+  Rel(clusters, haliphron, "Agents start and read their own runs", "MCP over HTTPS")
 ```
 
-Note the direction of the arrow between Haliphron and the clusters. There is
-one, and it points **out of** the cluster. A "cluster" here may also be a single
+Note the direction of the arrows between Haliphron and the clusters. Both point
+**out of** the cluster: the controller's, and, where the installation sets
+`mcpEndpoint`, the agent's own calls to the MCP listener. A "cluster" here may also be a single
 Linux machine with Docker: the [Docker host
 runtime](../contracts/docker-host.md) leases work over the same protocol and
 runs each agent as a container instead of a Job. Every other decision follows from
@@ -112,6 +120,7 @@ C4Container
   Rel_Back(controller, agent, "Reports completion to", "HTTP callback")
   Rel(agent, forge, "Clones from and pushes to", "HTTPS")
   Rel(agent, llm, "Sends prompts to", "HTTPS")
+  Rel(agent, backend, "Starts and reads its own runs", "MCP over HTTPS, optional")
 ```
 
 Six containers, in two groups that are installed separately and upgraded
@@ -242,13 +251,16 @@ What does not exist, and is designed but unimplemented:
   per-role cost and token statistics, Prometheus counters and an optional
   Grafana dashboard.
 
+One part of that ground is covered without an engine. An agent can start others
+and [wait for them by ending](waiting-for-child-runs.md), so a fan-out and its
+join exist, decided by the agent's prompt rather than drawn as a graph.
+
 Two things follow. First, the design document describes a larger system than
 the one you can install; where the two disagree, this documentation set
 describes what is built. Second, some mechanisms here look over-engineered for
-what they currently do — the depth limit on agent-started runs, the
-structured output envelope — because they are load
-paths for phases that have not arrived. That is a bet, and it may not pay off
-evenly.
+what they currently do — the structured output envelope is one — because they
+are load paths for phases that have not arrived. That is a bet, and it may not
+pay off evenly.
 
 ## Where to go next
 
