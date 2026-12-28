@@ -357,6 +357,27 @@ images have no changes of their own.
   while that work waits or runs, and with `Replace` it cancels it, so a schedule
   whose runs use `schedule_agent` may start less often than before.
 
+## Upgrading to 0.9.1
+
+Migration `0043` runs at startup; no CRD changes. The fixes are in the control
+plane, the cluster controller and the agent images, and each works without the
+others. The agent images come with the control plane's chart: if you pinned
+`agent.images.<agent>`, or a role has an `image` of its own, move those as well.
+The Docker host controller has no changes of its own.
+
+- **The cluster's own retry of a failed attempt works.** The second attempt used
+  to start with a revoked MCP token and end with `MCPServersUnavailable`. Expect
+  runs that failed after an eviction or a lost node to recover now.
+- **A failure is announced after the last attempt.** Chat replies, MCP tasks, waits
+  for a result and runs waiting for this one hold until the retry has ended, and
+  the run keeps its resource locks meanwhile. If the retry never starts, that takes
+  at most 15 minutes.
+- **A retry may start a little later.** The controller first waits for the old pod
+  to go, for at most its grace period and a minute.
+- **claude-code runs stopped at their timeout, or cancelled, show their cost.** They
+  were recorded as $0, so spending in the analytics goes up. Runs already recorded
+  are not corrected.
+
 ## Roll back
 
 ```sh
