@@ -3,6 +3,20 @@
 All notable changes to Haliphron are recorded here. The version is the content
 of `VERSION`, and it is the tag of the published images.
 
+## Unreleased
+
+### Fixed
+
+- **A Job that was just created is no longer reported as `JobDisappeared`.** The
+  controller looked for it in its cache, which could already hold the run's new
+  status and not yet the Job. It failed a live attempt within a second of starting
+  it and retried, with the first agent still working. It now asks the API server
+  before it says a Job is gone, and a cancel at that moment finds the Job too.
+- **A retry does not start beside the attempt it replaces.** The controller deletes
+  the failed attempt's Job if it has not finished, for example one stuck in
+  `ImagePullBackOff`, and waits for its pod to go, for at most the grace period plus
+  a minute. A finished Job is kept. Both fixes need only the cluster controller.
+
 ## 0.9.0 — 2026-12-27
 
 ### Added

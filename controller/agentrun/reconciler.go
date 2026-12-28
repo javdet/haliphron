@@ -68,6 +68,10 @@ type BundleRefresher interface {
 // Reconciler drives one AgentRun towards the state its spec describes.
 type Reconciler struct {
 	client.Client
+	// APIReader reads the API server and not the cache. The cache answers
+	// everything that is only an observation; this one is for the questions
+	// where "not there" is acted on.
+	APIReader client.Reader
 
 	Scheme    *runtime.Scheme
 	Recorder  record.EventRecorder
@@ -104,7 +108,9 @@ type Reconciler struct {
 
 // Config is what Reconciler needs from outside.
 type Config struct {
-	Client          client.Client
+	Client client.Client
+	// APIReader must not read through the cache Client reads: mgr.GetAPIReader().
+	APIReader       client.Reader
 	Scheme          *runtime.Scheme
 	Recorder        record.EventRecorder
 	ClusterID       runv1.ULID
@@ -121,13 +127,16 @@ type Config struct {
 	Log             *slog.Logger
 }
 
-// New builds a reconciler, refusing the two dependencies whose absence would
-// show up as silence rather than as a failure: without a client there is
-// nothing to reconcile, and without a notifier the runs would execute and
-// nobody would ever be told.
+// New builds a reconciler, refusing the dependencies whose absence would show
+// up later and as something else: without a client there is nothing to
+// reconcile, without an uncached reader a live Job is reported as gone, and
+// without a notifier the runs would execute and nobody would ever be told.
 func New(cfg Config) (*Reconciler, error) {
 	if cfg.Client == nil {
 		return nil, errors.New("agentrun: a client is required")
+	}
+	if cfg.APIReader == nil {
+		return nil, errors.New("agentrun: an uncached reader is required")
 	}
 	if cfg.Notifier == nil {
 		return nil, errors.New("agentrun: a notifier is required")
@@ -148,6 +157,7 @@ func New(cfg Config) (*Reconciler, error) {
 	}
 	return &Reconciler{
 		Client:          cfg.Client,
+		APIReader:       cfg.APIReader,
 		Scheme:          cfg.Scheme,
 		Recorder:        cfg.Recorder,
 		ClusterID:       cfg.ClusterID,
@@ -197,6 +207,15 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	job, err := r.jobFor(ctx, &cr, attempt)
 	if err != nil {
 		return ctrl.Result{}, err
+	}
+	if cr.Status.JobName != "" && !cr.Status.Phase.IsTerminal() && !usable(job, &cr) {
+		// About to conclude that a Job this run had is gone. The cache cannot
+		// say so: the status naming the Job and the Job itself arrive through
+		// two informers, and right after the Job is created the first is often
+		// ahead of the second.
+		if job, err = r.liveJobFor(ctx, &cr, attempt); err != nil {
+			return ctrl.Result{}, err
+		}
 	}
 	pod, err := r.podFor(ctx, &cr, attempt)
 	if err != nil {

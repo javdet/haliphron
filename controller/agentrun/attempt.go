@@ -188,9 +188,63 @@ func (r *Reconciler) handleTerminal(ctx context.Context, cr *agentrunv1alpha1.Ag
 		if wait := at.Time.Sub(r.now()); wait > 0 {
 			return ctrl.Result{RequeueAfter: wait}, nil
 		}
+		stopped, err := r.stopAttempt(ctx, cr)
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+		if !stopped {
+			// Bounded, like the finalizer's wait and for its reason: a pod on a
+			// node that died stays Terminating until somebody removes the node.
+			if r.now().Before(at.Add(r.finalizerBudget(cr))) {
+				return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
+			}
+			r.log.Warn("starting the next attempt although a pod of the last one has not gone",
+				"runID", cr.Spec.RunID, "attempt", cr.Status.Attempt)
+		}
 		return r.startNextAttempt(ctx, cr)
 	}
 	return r.reap(ctx, cr)
+}
+
+// stopAttempt makes sure the attempt that just ended cannot run an agent beside
+// the next one, and reports whether every pod of the run has stopped.
+//
+// An attempt can be over for the controller and not for the cluster: a pod past
+// the startup deadline starts as soon as its image appears or a node joins, and
+// the pod of a deleted Job works through its grace period. A Job that finished
+// is left alone, because its exit code is the evidence for the retry.
+//
+// It reads the API server: a cache that has not caught up would answer that
+// there is nothing to stop.
+func (r *Reconciler) stopAttempt(ctx context.Context, cr *agentrunv1alpha1.AgentRun) (bool, error) {
+	job, err := r.liveJobFor(ctx, cr, cr.Status.Attempt)
+	if err != nil {
+		return false, err
+	}
+	var pods corev1.PodList
+	if err := r.APIReader.List(ctx, &pods, client.InNamespace(cr.Namespace),
+		client.MatchingLabels(runSelector(cr))); err != nil {
+		return false, fmt.Errorf("list pods of %s: %w", cr.Name, err)
+	}
+
+	stopped, exited := true, false
+	for i := range pods.Items {
+		pod := &pods.Items[i]
+		if !podStopped(pod) {
+			stopped = false
+		} else if pod.Labels[agentrunv1alpha1.LabelAttempt] == fmt.Sprint(cr.Status.Attempt) {
+			exited = true
+		}
+	}
+
+	// backoffLimit is zero, so a Job whose pod has exited starts no other.
+	if usable(job, cr) && !exited && !jobFinished(job) {
+		if err := r.Delete(ctx, job,
+			client.PropagationPolicy(metav1.DeletePropagationBackground)); err != nil && !apierrors.IsNotFound(err) {
+			return false, fmt.Errorf("delete job %s before the next attempt: %w", job.Name, err)
+		}
+	}
+	return stopped, nil
 }
 
 // shouldRetry applies the one rule that decides whether the cluster repairs a
@@ -226,6 +280,12 @@ func maxInfraRetries(cr *agentrunv1alpha1.AgentRun) int32 {
 // status, and an attempt bumped in the same pass would overwrite it before it
 // was ever sent.
 func (r *Reconciler) scheduleRetry(ctx context.Context, cr *agentrunv1alpha1.AgentRun) (ctrl.Result, error) {
+	// Now rather than after the pause, so that the pod shuts down during it.
+	// Whether it has is asked again before the next attempt starts.
+	if _, err := r.stopAttempt(ctx, cr); err != nil {
+		return ctrl.Result{}, err
+	}
+
 	retries := cr.Status.Retry.InfraRetries + 1
 	delay := retryDelay(retries)
 	at := metav1.NewTime(r.now().Add(delay))
@@ -321,12 +381,27 @@ func ownedBy(job *batchv1.Job, cr *agentrunv1alpha1.AgentRun) bool {
 	return false
 }
 
-// jobFor fetches the Job of one attempt. The name is derived, so this is a get
-// rather than a list: one run has exactly one Job per attempt, and a list would
-// make that a hope.
+// usable reports whether this is a Job of this run that is not on its way out.
+func usable(job *batchv1.Job, cr *agentrunv1alpha1.AgentRun) bool {
+	return job != nil && job.DeletionTimestamp == nil && ownedBy(job, cr)
+}
+
+// jobFor fetches the Job of one attempt from the cache, which may not have
+// heard of it yet: nil here is not proof that there is none. liveJobFor is.
 func (r *Reconciler) jobFor(ctx context.Context, cr *agentrunv1alpha1.AgentRun, attempt int32) (*batchv1.Job, error) {
+	return getJob(ctx, r.Client, cr, attempt)
+}
+
+// liveJobFor is jobFor past the cache.
+func (r *Reconciler) liveJobFor(ctx context.Context, cr *agentrunv1alpha1.AgentRun, attempt int32) (*batchv1.Job, error) {
+	return getJob(ctx, r.APIReader, cr, attempt)
+}
+
+// getJob is a get rather than a list because the name is derived: one run has
+// exactly one Job per attempt, and a list would make that a hope.
+func getJob(ctx context.Context, reader client.Reader, cr *agentrunv1alpha1.AgentRun, attempt int32) (*batchv1.Job, error) {
 	var job batchv1.Job
-	err := r.Get(ctx, types.NamespacedName{
+	err := reader.Get(ctx, types.NamespacedName{
 		Namespace: cr.Namespace,
 		Name:      agentrunv1alpha1.JobName(cr.Spec.RunID, attempt),
 	}, &job)

@@ -170,6 +170,7 @@ type harnessOptions struct {
 	artifactMode runv1.ArtifactMode
 	environments *environments.Catalog
 	sessions     *sessionBackend
+	cache        func(client.Client) client.Client
 }
 
 type harnessOption func(*harnessOptions)
@@ -183,6 +184,14 @@ func withTimings(t clusterv1.Timings) harnessOption {
 // like an older CRD.
 func withClient(c client.Client) harnessOption {
 	return func(o *harnessOptions) { o.k8s = c }
+}
+
+// withCache puts something between the reconciler and the API server that
+// answers its cached reads, the way the manager's informers do in production.
+// Everything else in the harness, the assertions included, still reads the API
+// server directly.
+func withCache(wrap func(client.Client) client.Client) harnessOption {
+	return func(o *harnessOptions) { o.cache = wrap }
 }
 
 // withStore reuses an identity, which is how a controller restart is staged.
@@ -381,8 +390,12 @@ func newHarness(t *testing.T, opts ...harnessOption) *harness {
 		t.Fatalf("reporter: %v", err)
 	}
 
+	cached := k8s
+	if options.cache != nil {
+		cached = options.cache(k8s)
+	}
 	reconciler, err := agentrun.New(agentrun.Config{
-		Client: k8s, Scheme: scheme, ClusterID: id.ClusterID(),
+		Client: cached, APIReader: k8s, Scheme: scheme, ClusterID: id.ClusterID(),
 		Builder: builder, Notifier: reporter, Bundles: api, Inputs: artifactSpool,
 		Sessions: artifactSpool,
 		Clock:    clk.Now, Log: log,
