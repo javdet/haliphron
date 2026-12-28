@@ -205,9 +205,13 @@ func (r *Reconciler) finalizerBudget(cr *agentrunv1alpha1.AgentRun) time.Duratio
 // deleteJobs removes every Job belonging to the run, whatever attempt made it.
 // Background propagation so the pods go with them: foreground would make this
 // call wait on the very deletion the finalizer is already waiting on.
+//
+// The list goes past the cache: a Job created a moment ago may not be in it, and
+// a cancellation that missed it would report the run Cancelled with its agent
+// still working.
 func (r *Reconciler) deleteJobs(ctx context.Context, cr *agentrunv1alpha1.AgentRun, grace time.Duration) error {
 	var jobs batchv1.JobList
-	if err := r.List(ctx, &jobs, client.InNamespace(cr.Namespace),
+	if err := r.APIReader.List(ctx, &jobs, client.InNamespace(cr.Namespace),
 		client.MatchingLabels(runSelector(cr))); err != nil {
 		return fmt.Errorf("list jobs of %s: %w", cr.Name, err)
 	}
@@ -235,14 +239,16 @@ func (r *Reconciler) hasLivePods(ctx context.Context, cr *agentrunv1alpha1.Agent
 		return false, fmt.Errorf("list pods of %s: %w", cr.Name, err)
 	}
 	for i := range pods.Items {
-		switch pods.Items[i].Status.Phase {
-		case corev1.PodSucceeded, corev1.PodFailed:
-			continue
-		default:
+		if !podStopped(&pods.Items[i]) {
 			return true, nil
 		}
 	}
 	return false, nil
+}
+
+// podStopped reports whether nothing in the pod runs or ever will again.
+func podStopped(pod *corev1.Pod) bool {
+	return pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed
 }
 
 // reap deletes a finished run's CR once the outcome has been delivered and the
