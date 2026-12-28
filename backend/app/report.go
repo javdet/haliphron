@@ -256,7 +256,9 @@ func (s *Service) applyObservation(ctx context.Context, cluster store.Cluster,
 				result.AppliedStatus = run.StoredStatus(obs.Phase)
 			}
 		}
-		if err := s.store.RevokeRunTokens(ctx, obs.RunID); err != nil {
+		// Not while the controller may retry the run by itself: the next attempt
+		// starts with this same token. The sweep ends it if no retry comes.
+		if _, err := s.store.RevokeOverRunTokens(ctx, obs.RunID, localRetryGrace); err != nil {
 			return appliedObservation{}, err
 		}
 	}
@@ -318,7 +320,9 @@ func (s *Service) IngestCompletion(ctx context.Context, cluster store.Cluster,
 	if err := s.auditUsage(ctx, cluster, req, outcome); err != nil {
 		return clusterv1.CompletionIngestResponse{}, err
 	}
-	if err := s.store.RevokeRunTokens(ctx, req.RunID); err != nil {
+	// Changes nothing when the terminal status has not arrived yet or a retry
+	// may follow: the observation or the sweep ends the token then.
+	if _, err := s.store.RevokeOverRunTokens(ctx, req.RunID, localRetryGrace); err != nil {
 		return clusterv1.CompletionIngestResponse{}, err
 	}
 	s.log.Info("completion accepted",
