@@ -7,6 +7,15 @@ of `VERSION`, and it is the tag of the published images.
 
 ### Fixed
 
+- **A run between a failed attempt and the cluster's own retry is no longer taken
+  for finished.** In that pause its resource locks were released, so a deferred run
+  could start on what the retry was about to use. If the failed attempt had sent
+  its report, the chat got a failure as the answer, MCP tasks and waits for the
+  result ended, and runs waiting for this one started. All of it now waits for the
+  retry, for at most fifteen minutes. The failure of the last attempt still counts
+  at once, and now also ends the run's tokens at once. An attempt that hit the
+  Job's own deadline is retried too and is treated the same. Needs only the control
+  plane; migration `0043`.
 - **A log chunk no longer fails a run whose agent has finished.** When the interval
   upload and the one after the result came at the same moment, both sent the same
   piece of log, and the entrypoint then panicked while it wrote the report. The run

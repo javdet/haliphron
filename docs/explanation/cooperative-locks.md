@@ -35,7 +35,8 @@ another run's lock, because one prompt injection would otherwise clear every
 lock in the installation. An operator can force-release from the UI or the API,
 with `admin`.
 
-**A lock dies with its run.** When a run's status becomes terminal, its locks
+**A lock dies with its run.** It is kept while the cluster retries a failed
+attempt by itself. When a run's status becomes terminal for good, its locks
 are deleted in the same database transaction, by a trigger. No run can end and
 leave its locks behind. A requested cancellation releases nothing: the pod is
 still running until the cancel reaches it.

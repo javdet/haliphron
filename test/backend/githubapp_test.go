@@ -405,8 +405,8 @@ func TestATokenSurvivesThePauseBeforeAControllersLocalRetry(t *testing.T) {
 		t.Fatalf("a pass during attempt 2 revoked %d token(s)", n)
 	}
 
-	// Attempt 2 fails the same way and the controller has no retry left: the
-	// token goes once the pause any retry would have taken is over.
+	// Attempt 2 fails the same way and the next one never comes: the token goes
+	// once the pause any retry would have taken is over.
 	fail(2, runv1.FailureInfra)
 	if n := revoke(); n != 0 {
 		t.Fatalf("revoked %d at once after a retriable failure", n)

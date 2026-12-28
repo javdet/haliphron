@@ -410,14 +410,14 @@ func revokeRunTokens(ctx context.Context, q interface {
 // and the next attempt calls the platform's MCP server with the token the lease
 // carried. And reports arrive reordered: a late one about attempt 1 must not
 // end the token attempt 2 is using.
-func (s *Store) RevokeOverRunTokens(ctx context.Context, runID runv1.ULID, grace time.Duration) (int, error) {
+func (s *Store) RevokeOverRunTokens(ctx context.Context, runID runv1.ULID) (int, error) {
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE api_tokens t SET revoked_at = now()
 		FROM runs r
 		WHERE r.id = t.run_id AND t.revoked_at IS NULL AND t.expires_at > now()
 		  AND ($1::text IS NULL OR t.run_id = $1::text)
-		  AND `+runOver("r", "$2", "$3"),
-		nullString(string(runID)), grace.Seconds(), retriedFailureClasses)
+		  AND `+runOver("r"),
+		nullString(string(runID)))
 	if err != nil {
 		return 0, fmt.Errorf("store: revoke the tokens of runs that are over: %w", err)
 	}

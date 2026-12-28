@@ -101,6 +101,9 @@ func (s *Server) taskStatus(item store.Run) (status, message string) {
 		return taskCancelled, message
 	}
 	if !s.app.ResultSettled(item) {
+		if item.RetryPending {
+			return taskWorking, "an attempt failed and the cluster may retry it"
+		}
 		if item.ObservedPhase.IsTerminal() {
 			return taskWorking, "the run has ended and its result is being collected"
 		}

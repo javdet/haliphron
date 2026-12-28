@@ -536,8 +536,8 @@ child runs accountable: the token carries a `run_id` and dies with the run, so a
 the depth limit and charged to the right budget. A global token makes all three
 impossible at once.
 
-**"Dies with the run" allows for the controller's own retry.** A run `Failed`
-with a class its controller retries (`infra`, `git`) keeps its `run-mcp` token
+**"Dies with the run" allows for the controller's own retry.** A run whose last
+attempt its controller may still retry (`run_may_be_retried`) keeps its `run-mcp` token
 for fifteen minutes after its `finished_at`, by the same condition as its git
 tokens (`runOver` in `backend/store/gittokens.go`): the next attempt runs under
 the same epoch with the Secret the lease wrote, the token in it included.
@@ -1063,17 +1063,26 @@ guarantees is housekeeping and order.
 
 **A lock dies with its run, in the same transaction.** The trigger
 `runs_release_locks` (`AFTER UPDATE OF status ON runs`, when the new status is
-`Succeeded`, `Failed`, `TimedOut` or `Cancelled` and differs from the old)
-deletes the run's locks. It is a trigger and not a line next to
+`Succeeded`, `Failed`, `TimedOut` or `Cancelled`, differs from the old, and the
+controller will not retry the run by itself) deletes the run's locks. It is a trigger and not a line next to
 `RevokeRunTokens` for the reason `runs_close_attempt` is one: there are several
 paths to a terminal status, and the next one is the one that forgets. A
 requested cancellation sets `cancel_requested_at`, not the status, and releases
-nothing: the pod is alive until the heartbeat delivers the cancel. A run that
-leaves a terminal status again under a higher attempt or epoch (`runs_guard` allows it)
-has already lost its locks; the attempt that ended has no pod, and the next one
-sets its locks again. A lock belongs to the run, not the epoch: an epoch rise
+nothing: the pod is alive until the heartbeat delivers the cancel. An operator's
+retry releases them too: the run goes back to the queue. A lock belongs to the run, not the epoch: an epoch rise
 releases nothing, because the old pod on a partitioned cluster may still be
 working. `run_id` cascades on delete.
+
+**A failed attempt the controller will retry is not the end of the run** (0043).
+The controller reports it terminal and holds that through the pause before the
+next attempt. `run_may_be_retried` is its rule in SQL: `Failed` or `TimedOut` as
+the controller observed it, class `infra` or `git`, and an attempt number not
+above `spec.retry.maxInfraRetries`. While it holds, and for at most fifteen
+minutes after `finished_at` (`LocalRetryGrace`), the run keeps its locks, its
+MCP token and its git tokens, and `ResultSettled` is false: no chat reply, no end
+of an MCP task or of a wait for the result, no start of a run that waits for it.
+The last attempt's failure is the end at once. When the retry never comes, the
+sweeper releases the locks and revokes the token.
 
 **Every lock expires.** `expires_at` defaults to `now() + runs.timeout_seconds`
 and is never later than that. Every read filters on `expires_at > now()`, so an
@@ -1139,7 +1148,7 @@ conditions are all in `DueDeferred`:
 - the parent has ended. A continuation never runs beside its parent;
 - the *work* of every named run is done: the run, and every run reached from it
   through `deferred_runs.parent_run_id → run_id`, has settled, and none of them
-  has a row still waiting. Settled is `app.ResultSettled` in SQL (`settledRun`):
+  has a row still waiting. Settled is `app.ResultSettled` in SQL (`settledRun`), false while a local retry is pending:
   ended with the report collected, ended without ever having been dispatched, or
   ended five minutes ago. Change the two together;
 - or, instead of the second, `give_up_at` has passed. It ends the wait for runs,

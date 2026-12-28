@@ -242,8 +242,8 @@ lock.** The backend never compares locks or holds a run back because of one. `Se
 of other runs with a lower `seq` from inside that transaction; that is what makes "the later of any
 two locks sees the earlier one" true. Drop the advisory lock and two agents can each miss the
 other. A lock row goes only four ways: its holder's `UnsetLocks` (`WHERE run_id = holder`), an
-operator's admin `ForceUnsetLock`, the `runs_release_locks` trigger when the run's status turns
-terminal, and expiry plus the sweeper. Never add an agent path that removes another run's lock,
+operator's admin `ForceUnsetLock` or `Retry`, the `runs_release_locks` trigger when the run ends (a failure
+its controller will retry, `run_may_be_retried` in 0043, is not an end), and expiry plus the sweeper. Never add an agent path that removes another run's lock,
 and never revive an expired lock's `seq`.
 
 **A deferred run becomes a run only inside `InsertRun`.** `linkDeferredFire`
