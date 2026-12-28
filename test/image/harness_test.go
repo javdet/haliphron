@@ -384,6 +384,41 @@ func agentScript(h *harness, text, payload string) func(entrypoint.Command) (ent
 	}
 }
 
+// claudeTranscript adds lines to the transcript of the conversation a claude
+// launch was started on, where the CLI keeps it.
+func claudeTranscript(t *testing.T, c entrypoint.Command, lines ...string) {
+	t.Helper()
+	var id, config string
+	for i, a := range c.Args[:len(c.Args)-1] {
+		if a == "--session-id" || a == "--resume" {
+			id = c.Args[i+1]
+		}
+	}
+	for _, pair := range c.Env {
+		if v, ok := strings.CutPrefix(pair, "CLAUDE_CONFIG_DIR="); ok {
+			config = v
+		}
+	}
+	if id == "" || config == "" {
+		t.Errorf("claude was started with no conversation id or no configuration directory: %v", c.Args)
+		return
+	}
+	dir := filepath.Join(config, "projects", "-workspace")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Errorf("creating the transcript's directory: %v", err)
+		return
+	}
+	f, err := os.OpenFile(filepath.Join(dir, id+".jsonl"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Errorf("opening the transcript: %v", err)
+		return
+	}
+	defer func() { _ = f.Close() }()
+	for _, line := range lines {
+		fmt.Fprintln(f, line)
+	}
+}
+
 // claudeSummary is what `claude -p --output-format json` prints.
 func claudeSummary(text string) string {
 	body, _ := json.Marshal(map[string]any{

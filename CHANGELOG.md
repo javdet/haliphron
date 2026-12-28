@@ -15,8 +15,12 @@ of `VERSION`, and it is the tag of the published images.
 - **A retry of a run whose result is stored no longer prepares for an agent.** It
   used to clone, install plugins and check the MCP servers again, and any of them
   could fail the run, although the model was not going to be called. It now skips
-  every phase from `clone` to `persist` and only delivers the report. Both fixes
-  need the new agent images.
+  every phase from `clone` to `persist` and only delivers the report.
+- **A claude-code run stopped at its timeout keeps its cost.** It was recorded with
+  a cost of $0 and no tokens or turns, however long it had worked, and so was a
+  cancelled one: the CLI prints what it spent only when it finishes. The entrypoint
+  now reads it from the CLI's transcript. Runs already recorded are not corrected.
+  All three fixes need the new agent images.
 
 ## 0.9.0 — 2026-12-27
 

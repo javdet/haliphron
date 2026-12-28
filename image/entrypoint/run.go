@@ -57,6 +57,9 @@ type Run struct {
 	// an opencode run, which the launch's permission rules have to name. Empty
 	// for the other runtimes.
 	openCode openCodeImports
+	// claudeSession is the id of the conversation claude-code was last started
+	// on: its transcript is a file of that name.
+	claudeSession string
 	// agyPlugins are the plugins installed for an antigravity run, by name, and
 	// the marketplace each came from.
 	agyPlugins map[string]string

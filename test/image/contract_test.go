@@ -2,6 +2,7 @@ package image_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -1218,6 +1219,58 @@ func TestATimeoutInTheMiddleOfAnEventLeavesNothingOfTheConversation(t *testing.T
 	}
 	if result := string(h.mustObject(runv1.StorageKeyResult)); strings.Contains(result, "private file") {
 		t.Errorf("result.md is %q", result)
+	}
+}
+
+// Stopped before it finishes, claude-code prints no result, and the result is
+// where it says what the run cost. Its transcript has it too.
+func TestAClaudeRunThatIsStoppedKeepsItsCost(t *testing.T) {
+	t.Parallel()
+	for name, key := range map[string]string{
+		"an API key": "sk-ant-api03-a-key-billed-per-token", "a subscription": "sk-ant-oat01-a-subscription-token",
+	} {
+		for _, cancelled := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, cancelled %t", name, cancelled), func(t *testing.T) {
+				t.Parallel()
+				timeout := int32(1)
+				if cancelled {
+					timeout = 60
+				}
+				h := newHarness(t, controlplane.RunRequest{Prompt: "take too long", Agent: runv1.AgentClaudeCode,
+					TimeoutSeconds: timeout, Secrets: map[string]string{runv1.SecretKeyLLMAPIKey: key}})
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				run := h.build()
+				h.commander.handle = func(c entrypoint.Command) (entrypoint.CommandResult, error) {
+					if c.Path == "claude" && len(c.Args) > 0 && c.Args[0] == "-p" {
+						if cancelled {
+							time.AfterFunc(50*time.Millisecond, func() { run.Cancel(); cancel() })
+						}
+						claudeTranscript(t, c, fmt.Sprintf(`{"type":"assistant","isSidechain":false,"timestamp":%q,"message":{"id":"msg_1",`+
+							`"content":[{"type":"text","text":"a line of a private file"}],"usage":{"input_tokens":1000,"output_tokens":500}}}`,
+							time.Now().UTC().Format(time.RFC3339Nano)))
+						h.commander.sleepUntilCancelled(c.Path, 30*time.Second)
+						claudeTranscript(t, c, `{"type":"cost-state","totalCostUSD":12.5}`)
+					}
+					return entrypoint.CommandResult{}, nil
+				}
+				code := run.Execute(ctx)
+				report := run.Report()
+				if cancelled && (code != 143 || report.Status != runv1.CompletionCancelled) {
+					t.Errorf("exit %d, status %s", code, report.Status)
+				}
+				if !cancelled && (code != runv1.ExitAgentTimeout || report.Status != runv1.CompletionTimeout) {
+					t.Errorf("exit %d, status %s (%v)", code, report.Status, run.Failure())
+				}
+				u := report.Usage
+				if u == nil || u.TotalCostUSD != "12.500000" || u.NumTurns != 1 || u.InputTokens != 1000 || u.OutputTokens != 500 {
+					t.Errorf("usage %+v", u)
+				}
+				if log := string(run.Log().Bytes()); strings.Contains(log+report.Summary, "private file") {
+					t.Errorf("the transcript reached the log or the summary: %q, %q", log, report.Summary)
+				}
+			})
+		}
 	}
 }
 

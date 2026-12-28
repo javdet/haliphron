@@ -418,7 +418,13 @@ func (claudeCode) Launch(r *Run) Command {
 	// A later turn of a session continues the conversation of the first:
 	// claude finds the transcript under $HOME by its id (§14a).
 	if id := r.resumeID(); id != "" {
+		r.claudeSession = id
 		args = append(args, "--resume", id)
+	} else {
+		// Named here and not by the CLI, so that the transcript can be found
+		// when the CLI is stopped before it prints the id.
+		r.claudeSession = newClaudeSession()
+		args = append(args, "--session-id", r.claudeSession)
 	}
 	return Command{Path: "claude", Args: args, Dir: r.layout.Workspace, Env: r.agentEnv,
 		Stdin: bytes.NewReader(r.prompt)}
@@ -449,19 +455,22 @@ func (r *Run) claudeAllowedTools() []string {
 // claudeResult is the shape of `claude -p --output-format json`, and of the
 // last event of stream-json.
 type claudeResult struct {
-	Result     string  `json:"result"`
-	IsError    bool    `json:"is_error"`
-	Subtype    string  `json:"subtype"`
-	SessionID  string  `json:"session_id"`
-	NumTurns   int32   `json:"num_turns"`
-	TotalCost  float64 `json:"total_cost_usd"`
-	DurationMs int64   `json:"duration_ms"`
-	Usage      struct {
-		InputTokens              int64 `json:"input_tokens"`
-		OutputTokens             int64 `json:"output_tokens"`
-		CacheReadInputTokens     int64 `json:"cache_read_input_tokens"`
-		CacheCreationInputTokens int64 `json:"cache_creation_input_tokens"`
-	} `json:"usage"`
+	Result     string      `json:"result"`
+	IsError    bool        `json:"is_error"`
+	Subtype    string      `json:"subtype"`
+	SessionID  string      `json:"session_id"`
+	NumTurns   int32       `json:"num_turns"`
+	TotalCost  float64     `json:"total_cost_usd"`
+	DurationMs int64       `json:"duration_ms"`
+	Usage      claudeUsage `json:"usage"`
+}
+
+// claudeUsage is the tokens of a result, or of one answer in the transcript.
+type claudeUsage struct {
+	InputTokens              int64 `json:"input_tokens"`
+	OutputTokens             int64 `json:"output_tokens"`
+	CacheReadInputTokens     int64 `json:"cache_read_input_tokens"`
+	CacheCreationInputTokens int64 `json:"cache_creation_input_tokens"`
 }
 
 // FilterOutput implements outputFilter, for the runs Launch starts with the
@@ -480,9 +489,10 @@ func (claudeCode) Parse(stdout []byte) AgentResult {
 	var parsed claudeResult
 	if err := json.Unmarshal(lastJSONObject(stdout), &parsed); err != nil {
 		// The CLI printed something this build does not recognise. Falling back
-		// to the raw text loses the usage record and keeps the work, which is
-		// the right way round: a run reported with no cost is a billing
-		// question, and a run reported with no result is a lost run.
+		// to the raw text keeps the work and leaves the usage to the transcript
+		// (claudetranscript.go). Losing that too is the right way round: a run
+		// reported with no cost is a billing question, and a run reported with
+		// no result is a lost run.
 		return AgentResult{Text: string(stdout)}
 	}
 	result := AgentResult{
