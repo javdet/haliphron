@@ -178,9 +178,9 @@ and no report; the cause is only on the container's stderr.
 `skipped` is a first-class answer, not a synonym for failure. A run without a
 repository skips two phases (`clone` and `clone-extra`), a run with one repository skips `clone-extra`, and a run without input files
 skips `inputs`. A resumed attempt — a later attempt whose predecessor completed
-both `run` and `persist` — skips `inputs`, `run`, `parse`, `output` and
-`persist`, and redoes everything else, the clone included: only the model is
-never paid for twice.
+both `run` and `persist` — skips everything from `clone` to `persist`: the result
+is already stored, and there is no agent to prepare a workspace or MCP servers
+for.
 
 ---
 

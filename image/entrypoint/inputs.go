@@ -61,11 +61,6 @@ func phaseInputs(ctx context.Context, r *Run) error {
 		return skip("this run has no inputs")
 	case len(r.secrets.Inputs) == 0:
 		return skip("the input manifest lists no files")
-	case r.resumed:
-		// The model is not called again, so nothing would open the files.
-		// Fetching them anyway would only add a way for a run whose result is
-		// already durable to fail.
-		return skip("resuming: the agent will not run again and needs no inputs")
 	case r.callback == nil:
 		return fail(runv1.ExitConfig, "MissingConfiguration",
 			"the run has inputs and no callback URL to read them from")

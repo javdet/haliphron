@@ -119,6 +119,15 @@ func (r *Run) Execute(ctx context.Context) int32 {
 				"the run was abandoned at "+string(r.failure.Phase))
 			continue
 		}
+		if r.resumed && preparesTheAgent(s.phase) {
+			// The model is not called again, so nothing would use what these
+			// phases make. Running them anyway would only add ways for a run
+			// whose result is already durable to fail: a forge that is down, an
+			// MCP server that does not answer.
+			r.record(ctx, s.phase, runv1.PhaseOutcomeSkipped, 0,
+				"resuming: the agent will not run again and needs no preparation")
+			continue
+		}
 
 		started := r.clock()
 		err := r.runStep(ctx, s)
@@ -164,6 +173,14 @@ func (r *Run) Execute(ctx context.Context) int32 {
 // afterTheAgent is whether a phase is the run phase or comes after it.
 func afterTheAgent(p runv1.RuntimePhase) bool {
 	return slices.Index(runv1.RuntimePhases, p) >= slices.Index(runv1.RuntimePhases, runv1.RuntimePhaseRun)
+}
+
+// preparesTheAgent is whether a phase exists only for the agent about to start:
+// everything between auth and run. Auth itself is not one of them. It is local,
+// and the report asks the CLI for its version in the environment auth builds.
+func preparesTheAgent(p runv1.RuntimePhase) bool {
+	return slices.Index(runv1.RuntimePhases, p) > slices.Index(runv1.RuntimePhases, runv1.RuntimePhaseAuth) &&
+		!afterTheAgent(p)
 }
 
 // runStep runs one phase and turns a panic in it into a failure of it.

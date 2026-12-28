@@ -3,6 +3,21 @@
 All notable changes to Haliphron are recorded here. The version is the content
 of `VERSION`, and it is the tag of the published images.
 
+## Unreleased
+
+### Fixed
+
+- **A log chunk no longer fails a run whose agent has finished.** When the interval
+  upload and the one after the result came at the same moment, both sent the same
+  piece of log, and the entrypoint then panicked while it wrote the report. The run
+  ended with exit 21 and `EntrypointPanic`, and its cost was lost. Chunks are now
+  sent one at a time.
+- **A retry of a run whose result is stored no longer prepares for an agent.** It
+  used to clone, install plugins and check the MCP servers again, and any of them
+  could fail the run, although the model was not going to be called. It now skips
+  every phase from `clone` to `persist` and only delivers the report. Both fixes
+  need the new agent images.
+
 ## 0.9.0 — 2026-12-27
 
 ### Added

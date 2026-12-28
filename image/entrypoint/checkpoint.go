@@ -170,7 +170,8 @@ func (cp *Checkpoint) Record(ctx context.Context, phase runv1.RuntimePhase,
 	})
 }
 
-// nextChunk hands out the next log chunk number and advances the cursor.
+// nextChunk hands out the next log chunk number and advances the cursor. Only
+// LogSink.Flush calls it, under the lock that keeps flushes apart.
 func (cp *Checkpoint) nextChunk() int {
 	seq := cp.nextChunkSeq
 	cp.nextChunkSeq++
