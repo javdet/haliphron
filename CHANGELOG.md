@@ -3,7 +3,7 @@
 All notable changes to Haliphron are recorded here. The version is the content
 of `VERSION`, and it is the tag of the published images.
 
-## Unreleased
+## 0.9.1 — 2026-12-29
 
 ### Fixed
 
@@ -29,9 +29,7 @@ of `VERSION`, and it is the tag of the published images.
   a cost of $0 and no tokens or turns, however long it had worked, and so was a
   cancelled one: the CLI prints what it spent only when it finishes. The entrypoint
   now reads it from the CLI's transcript. Runs already recorded are not corrected.
-  All three fixes need the new agent images.
-  every phase from `clone` to `persist` and only delivers the report. Both fixes
-  need the new agent images.
+  This fix and the two before it need the new agent images.
 - **A Job that was just created is no longer reported as `JobDisappeared`.** The
   controller looked for it in its cache, which could already hold the run's new
   status and not yet the Job. It failed a live attempt within a second of starting

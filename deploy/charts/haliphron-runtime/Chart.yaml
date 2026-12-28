@@ -8,8 +8,8 @@ description: |
   fetches work from the control plane and reports back.
 type: application
 
-version: 0.9.0
-appVersion: "0.9.0"
+version: 0.9.1
+appVersion: "0.9.1"
 
 keywords:
   - agents
