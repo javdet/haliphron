@@ -536,6 +536,17 @@ child runs accountable: the token carries a `run_id` and dies with the run, so a
 the depth limit and charged to the right budget. A global token makes all three
 impossible at once.
 
+**"Dies with the run" allows for the controller's own retry.** A run `Failed`
+with a class its controller retries (`infra`, `git`) keeps its `run-mcp` token
+for fifteen minutes after its `finished_at`, by the same condition as its git
+tokens (`runOver` in `backend/store/gittokens.go`): the next attempt runs under
+the same epoch with the Secret the lease wrote, the token in it included.
+`RevokeOverRunTokens` reads the run's current state on every terminal
+observation and completion, so a late report about attempt 1 does not end the
+token attempt 2 is using, and the sweep calls it for the retry that never comes.
+Any other end revokes at once, and so do a cancellation, an expired ack and an
+operator's retry, whose next lease mints a new token.
+
 **Ended per-run tokens have a retention** (0014). Revoking a `run-mcp` token
 when its run ends leaves the row, so a kept run would keep a dead token for
 ever. `token_retention` holds one row per tenant, `run_token_seconds`, saved

@@ -33,6 +33,9 @@ type SweepResult struct {
 	// LocksExpired counts expired lock rows deleted. They were already
 	// invisible; this is the rows going.
 	LocksExpired int
+	// TokensRevoked counts per-run tokens ended because the local retry they
+	// were kept for did not come.
+	TokensRevoked int
 	// DeferredExpired counts deferred runs that gave up waiting.
 	DeferredExpired int
 }
@@ -143,6 +146,10 @@ func (s *Service) Sweep(ctx context.Context) (SweepResult, error) {
 		if recovered {
 			out.Recovered++
 		}
+	}
+
+	if out.TokensRevoked, err = s.store.RevokeOverRunTokens(ctx, "", localRetryGrace); err != nil {
+		return out, err
 	}
 
 	locks, err := s.store.DeleteExpiredLocks(ctx)

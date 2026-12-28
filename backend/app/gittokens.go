@@ -46,6 +46,12 @@ func (e *GitCredentialError) Unwrap() error { return e.Err }
 // same scope stays usable: a clone or a push that started on it finishes.
 const gitTokenRevokeGrace = 15 * time.Minute
 
+// localRetryGrace is how long a run that failed with a class its controller
+// retries on its own keeps its per-run MCP token. It is longer than any pause
+// between two attempts, five minutes at most, and the same as for git tokens:
+// both sit in the one Secret the next attempt starts with.
+const localRetryGrace = gitTokenRevokeGrace
+
 // gitTokenKeep is how long a minted token's row outlives its expiry, as the
 // record of which repositories a run could open.
 const gitTokenKeep = 30 * 24 * time.Hour

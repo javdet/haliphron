@@ -3,6 +3,18 @@
 All notable changes to Haliphron are recorded here. The version is the content
 of `VERSION`, and it is the tag of the published images.
 
+## Unreleased
+
+### Fixed
+
+- **A controller's local retry keeps its MCP token.** The backend revoked a run's
+  own token on every failed attempt, including one the controller was about to
+  retry. The next attempt starts with the token the lease carried, so it failed
+  with `MCPServersUnavailable`. A run `Failed` with a class the controller retries
+  (`infra`, `git`) now keeps the token for fifteen minutes after it failed, as it
+  already does its git tokens. An operator's retry revokes the old token at once.
+  Needs only the control plane.
+
 ## 0.9.0 — 2026-12-27
 
 ### Added
