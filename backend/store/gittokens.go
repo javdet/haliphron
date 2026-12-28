@@ -168,35 +168,31 @@ func (s *Store) GitTokens(ctx context.Context, runID runv1.ULID) ([]GitToken, er
 	return out, rows.Err()
 }
 
-// retriedFailureClasses are the classes a controller retries on its own
-// (runv1.FailureClass.Retriable), as a text[] literal.
-var retriedFailureClasses = func() string {
-	var out []string
-	for _, c := range []runv1.FailureClass{runv1.FailureNone, runv1.FailureInfra, runv1.FailureAgent,
-		runv1.FailureGit, runv1.FailureConfig, runv1.FailureBudget} {
-		if c.Retriable() {
-			out = append(out, string(c))
-		}
-	}
-	return textArray(out)
-}()
+// LocalRetryGrace is how long a failed run is held to be waiting for its
+// controller's own retry. It is longer than any pause between two attempts: five
+// minutes and a tenth, and then the wait for the old pod to go.
+const LocalRetryGrace = 15 * time.Minute
+
+// retryPending is the condition, over a runs alias, that a run's last attempt
+// failed and its controller may still start another. It is never NULL.
+//
+// The controller reports the failed attempt's terminal phase and holds it
+// through the pause before the next attempt, which comes under the same epoch
+// with the Secret the lease wrote. The next attempt's first report takes the run
+// out of its terminal status; one that never comes leaves the run over once
+// LocalRetryGrace has passed. Which failures are retried, and how many times, is
+// run_may_be_retried (0043).
+func retryPending(alias string) string {
+	return fmt.Sprintf(`(run_may_be_retried(%[1]s.status, %[1]s.observed_phase, %[1]s.failure_class,
+		                    %[1]s.attempt, %[1]s.spec)
+		AND COALESCE(%[1]s.finished_at > now() - make_interval(secs => %[2]d), false))`,
+		alias, int(LocalRetryGrace/time.Second))
+}
 
 // runOver is the condition that a run is terminal and no local retry of it can
-// still come, over a runs alias. grace and classes are the placeholders of the
-// seconds a retry is waited for and of retriedFailureClasses.
-//
-// A run that is Failed with a class its controller retries on its own (infra,
-// git) is not over yet: the controller reports the failed attempt's terminal
-// phase and holds it through the pause before the next attempt, which comes
-// under the same epoch with the Secret the lease wrote, the credentials in it
-// included. The next attempt's first report takes the run out of its terminal
-// status; one that never comes leaves the run over once grace has passed.
-func runOver(alias, grace, classes string) string {
-	return fmt.Sprintf(`(%[1]s.status IN `+terminalStatuses+`
-		           AND NOT (%[1]s.status = 'Failed'
-		                    AND %[1]s.failure_class = ANY(%[3]s::text[])
-		                    AND COALESCE(%[1]s.finished_at > now() - make_interval(secs => %[2]s), false)))`,
-		alias, grace, classes)
+// still come.
+func runOver(alias string) string {
+	return `(` + alias + `.status IN ` + terminalStatuses + ` AND NOT ` + retryPending(alias) + `)`
 }
 
 // RevocableGitTokens are tokens still held that no pod should be using any
@@ -205,8 +201,7 @@ func runOver(alias, grace, classes string) string {
 // enough for a clone or a push that started on the old one to finish.
 //
 // A run whose controller may still retry it is not over (runOver): its tokens
-// are kept for grace after it failed, which is longer than any pause between
-// attempts (five minutes at most).
+// are kept through the pause.
 //
 // Not claimed: two replicas may revoke the same token, and the second
 // revocation is a no-op GitHub answers 401 to.
@@ -218,14 +213,14 @@ func (s *Store) RevocableGitTokens(ctx context.Context, grace time.Duration, lim
 		WHERE t.ciphertext IS NOT NULL
 		  AND t.expires_at > now()
 		  AND (r.id IS NULL
-		       OR `+runOver("r", "$1", "$3")+`
+		       OR `+runOver("r")+`
 		       OR r.lease_epoch > t.lease_epoch
 		       OR EXISTS (SELECT 1 FROM run_git_tokens n
 		                  WHERE n.run_id = t.run_id AND n.lease_epoch = t.lease_epoch
 		                    AND n.scope = t.scope AND n.created_at > t.created_at
 		                    AND n.created_at < now() - make_interval(secs => $1)))
 		ORDER BY t.expires_at
-		LIMIT $2`, grace.Seconds(), limit, retriedFailureClasses)
+		LIMIT $2`, grace.Seconds(), limit)
 	if err != nil {
 		return nil, fmt.Errorf("store: list revocable git tokens: %w", err)
 	}

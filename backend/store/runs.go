@@ -363,6 +363,10 @@ type Run struct {
 	// first.
 	Progress *RunProgress
 
+	// RetryPending is whether the last attempt failed and the controller may
+	// still start another by itself: the status is terminal and the run is not
+	// over.
+	RetryPending         bool
 	CompletionReceivedAt *time.Time
 	CreatedAt            time.Time
 	QueuedAt             time.Time
@@ -394,7 +398,7 @@ func (r Run) ReportedStatus() string {
 	return r.Status
 }
 
-const runColumns = `
+var runColumns = `
 	SELECT id, parent_run_id, depth, created_by, created_via, priority, schedule_id,
 	       alert_receiver_id, spec, prompt_sha256, agent, model, role_name,
 	       repo_url, repo_provider, base_branch,
@@ -414,7 +418,8 @@ const runColumns = `
 	                          'state', CASE d.state WHEN 'waiting_runs' THEN 'waiting' ELSE d.state END)
 	                        ORDER BY d.created_at, d.id)
 	        FROM deferred_runs d
-	        WHERE d.parent_run_id = runs.id AND d.state IN ('waiting', 'waiting_runs', 'submitted'))`
+	        WHERE d.parent_run_id = runs.id AND d.state IN ('waiting', 'waiting_runs', 'submitted')),
+	       ` + retryPending("runs")
 
 // RunByID reads one run.
 func (s *Store) RunByID(ctx context.Context, id runv1.ULID) (Run, error) {
@@ -680,6 +685,11 @@ func (s *Store) Retry(ctx context.Context, id runv1.ULID, by string) (Run, error
 		// ended may still be live: it is kept while a local retry could use it.
 		if err := revokeRunTokens(ctx, tx, id); err != nil {
 			return err
+		}
+		// Its locks as well: they may have been kept for a local retry, and the
+		// run now goes back to the queue with nothing working on them.
+		if _, err := tx.ExecContext(ctx, `DELETE FROM resource_locks WHERE run_id = $1`, id); err != nil {
+			return fmt.Errorf("store: release the locks of %s: %w", id, err)
 		}
 		if err := cancelContinuation(ctx, tx, id, by, "the run that deferred this work was retried"); err != nil {
 			return err
@@ -1004,7 +1014,7 @@ func scanRun(row rowScanner) (Run, error) {
 		&completed, &r.CreatedAt, &r.QueuedAt, &startedAt, &finishedAt, &r.UpdatedAt,
 		&sess.spec, &sess.userSeq, &sess.answeredSeq, &sess.turn, &sess.state,
 		&sess.endReason, &sess.closeAt, &sess.closeBy,
-		&progress, &progressAt, &continued)
+		&progress, &progressAt, &continued, &r.RetryPending)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return Run{}, err

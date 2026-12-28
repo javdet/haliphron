@@ -22,7 +22,8 @@ import (
 // lets two agents that want the same thing agree which of them is second.
 //
 // The other rules live in the schema: the trigger that deletes a run's locks
-// when its status becomes terminal, and the expiry every read filters on.
+// when it ends, a failure its controller retries not being an end, and the
+// expiry every read filters on.
 
 // lockWriteKey is the advisory lock every lock write takes. Chosen once and
 // written down, like the migration lock in db: a key derived from anything is
@@ -252,6 +253,19 @@ func (s *Store) DeleteExpiredLocks(ctx context.Context) (int, error) {
 	res, err := s.db.ExecContext(ctx, `DELETE FROM resource_locks WHERE expires_at <= now()`)
 	if err != nil {
 		return 0, fmt.Errorf("store: delete expired locks: %w", err)
+	}
+	n, _ := res.RowsAffected()
+	return int(n), nil
+}
+
+// ReleaseOverRunLocks removes the locks of runs that are over. The trigger does
+// it when a run ends; what is left for this is a run whose locks were kept for
+// its controller's retry, and the retry did not come.
+func (s *Store) ReleaseOverRunLocks(ctx context.Context) (int, error) {
+	res, err := s.db.ExecContext(ctx, `
+		DELETE FROM resource_locks l USING runs r WHERE r.id = l.run_id AND `+runOver("r"))
+	if err != nil {
+		return 0, fmt.Errorf("store: release the locks of runs that are over: %w", err)
 	}
 	n, _ := res.RowsAffected()
 	return int(n), nil

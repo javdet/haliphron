@@ -387,7 +387,8 @@ func (s *Service) WaitForResult(ctx context.Context, id runv1.ULID, timeout time
 		// completion has not arrived is deliberately not the end of the wait:
 		// the contents are what the caller asked for, and they are on their way
 		// from storage.
-		if r.ObservedPhase.IsTerminal() && r.CompletionReceivedAt != nil {
+		// Nor is an attempt the controller is about to retry.
+		if !r.RetryPending && r.ObservedPhase.IsTerminal() && r.CompletionReceivedAt != nil {
 			return r, nil
 		}
 		if isFinishedWithoutResult(r) {
@@ -416,12 +417,16 @@ const resultCollectionGrace = store.ResultGrace
 
 // ResultSettled reports whether a run has ended with everything it is going to
 // have: its report collected, an ending that never produces one, or a report
-// that is past the grace to arrive.
+// that is past the grace to arrive. A failed attempt its controller may still
+// retry settles nothing: the answer is the next attempt's.
 //
 // It is WaitForResult's condition plus the grace, for the callers that have no
 // deadline to fall back on — an MCP task blocks until the end by definition.
 // WaitForResult itself does not use the grace: its caller chose a deadline.
 func (s *Service) ResultSettled(r store.Run) bool {
+	if r.RetryPending {
+		return false
+	}
 	if r.ObservedPhase.IsTerminal() && r.CompletionReceivedAt != nil {
 		return true
 	}

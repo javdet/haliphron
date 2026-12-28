@@ -40,14 +40,14 @@ const waitingStates = `('waiting', 'waiting_runs')`
 const ResultGrace = 5 * time.Minute
 
 // settledRun is app.ResultSettled over a row r of runs: it ended, with
-// everything it is going to have. Compare it with IS TRUE: a run that was never
+// everything it is going to have, and its controller will not retry it. Compare it with IS TRUE: a run that was never
 // observed has a NULL phase.
-var settledRun = fmt.Sprintf(`(
+var settledRun = fmt.Sprintf(`(NOT %[3]s AND (
 	(r.observed_phase IN %[1]s
 	 AND (r.completion_received_at IS NOT NULL
 	      OR coalesce(r.finished_at, r.updated_at) <= now() - make_interval(secs => %[2]d)))
-	OR (r.observed_phase IS NULL AND r.status IN ('Failed', 'Cancelled') AND r.finished_at IS NOT NULL))`,
-	terminalStatuses, int(ResultGrace/time.Second))
+	OR (r.observed_phase IS NULL AND r.status IN ('Failed', 'Cancelled') AND r.finished_at IS NOT NULL)))`,
+	terminalStatuses, int(ResultGrace/time.Second), retryPending("r"))
 
 // unfinishedOf is the subset of a ulid[] expression whose work is not done, in
 // the order given. The work of a run is the run and every run that continues
