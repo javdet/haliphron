@@ -331,6 +331,32 @@ an `image` of its own, move those as well.
   result is the agent's answer instead of the raw event stream, and their
   sessions go on after the first turn.
 
+## Upgrading to 0.9.0
+
+Migrations `0040` to `0042` run at startup. The runtime chart's `AgentRole` CRD
+has two new fields, `delegation` and `canStart`. The controller and the agent
+images have no changes of their own.
+
+- **Upgrade every backend replica before you use what is new.** A replica of
+  0.8.7 ignores a role's `canStart` and starts whatever an agent asks for, and it
+  does not stop a cancelled tree from starting more runs.
+- **Roles kept as `AgentRole` manifests**: upgrade the runtime chart before you
+  put `canStart` or `delegation` in one. The older CRD drops the field without an
+  error, and the role has no limit.
+- **No role is limited until you set
+  [`canStart`](../reference/role-spec.md#canstart).** Set it on every role that
+  reads text you do not control, a reviewer of pull requests for one; `[]` lets
+  it start nothing. A role that starts runs of its own kind has to list itself.
+- **The token in an agent's pod reaches less over REST.** It reads its own run,
+  the runs it started and the ones it waited for; of a role it gets the name and
+  the description; it does not read schedules or alert receivers, retries
+  nothing, and cancels only its own run and the ones it started. The rest answers
+  `403` or `404`. If a role's instructions have the agent call the REST API for
+  any of that, change them. Tokens you issued work as before.
+- **A schedule counts the work its last run deferred.** With `Forbid` it skips
+  while that work waits or runs, and with `Replace` it cancels it, so a schedule
+  whose runs use `schedule_agent` may start less often than before.
+
 ## Roll back
 
 ```sh
