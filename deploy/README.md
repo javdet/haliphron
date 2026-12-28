@@ -6,7 +6,7 @@ nothing in common.
 | Chart | Where | What it installs |
 |---|---|---|
 | `charts/haliphron` | The control plane, once | the backend (REST, MCP, Cluster API, the chat bots, the scheduler and expiry scanners), its Service and its ingresses or HTTPRoutes, optionally the UI, PostgreSQL and MinIO |
-| `charts/haliphron-runtime` | Every target cluster | the controller, the `AgentRun` CRD, the agents' namespace with its quota, LimitRange and default-deny NetworkPolicy, and the RBAC for both |
+| `charts/haliphron-runtime` | Every target cluster | the controller, the `AgentRun` and `AgentRole` CRDs, the agents' namespace with its quota, LimitRange and default-deny NetworkPolicy, and the RBAC for both |
 
 The split follows the direction of the arrow between them. Nothing connects
 into a target cluster: the controller fetches work and reports back, so a
@@ -102,7 +102,7 @@ To publish from a laptop instead — a local change that must reach a cluster
 before it reaches `main`:
 
 ```sh
-make images-push        # all five, to $(REGISTRY), for $(PLATFORM)
+make images-push        # all eight, to $(REGISTRY), for $(PLATFORM)
 make backend-push       # or one at a time
 make digests            # what to pin: each image's published digest
 ```
@@ -218,14 +218,14 @@ runtime chart's own `serviceMonitor` scrapes the controller.
 ## Development
 
 ```sh
-make chart-gen        # regenerate the chart's copies of the CRD and the RBAC
+make chart-gen        # regenerate the chart's copies of the CRDs and the RBAC
 make chart-lint       # both charts, against each chart's ci/lint-values.yaml
 make chart-template   # render both, which catches what lint does not
 make chart-package    # two .tgz into dist/; CHART_VERSION=x.y.z stamps the version
 make verify           # fails if any generated artifact, chart copies included, is stale
 ```
 
-`templates/crd.yaml` and `templates/rbac-controller.yaml` in the runtime chart
-are generated from `config/crd/bases` and `config/rbac` by `hack/chartgen.sh`.
+`templates/crd.yaml`, `templates/crd-agentroles.yaml` and
+`templates/rbac-controller.yaml` in the runtime chart are generated from `config/crd/bases` and `config/rbac` by `hack/chartgen.sh`.
 Edit the Go types or the kubebuilder markers, run `make generate chart-gen`,
-and commit both.
+and commit the results.

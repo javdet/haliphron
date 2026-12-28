@@ -62,7 +62,10 @@ attempts](leases-epochs-and-attempts.md).
 way to tell a cluster to stop a run; the instruction is recorded and travels
 on the next heartbeat, within ten seconds by default. Callers are told this
 plainly rather than being given an API that pretends to be synchronous. A run
-that finishes in those ten seconds finishes.
+that finishes in those ten seconds finishes. A person's message to a
+[session](../how-to/continue-a-run-as-a-conversation.md) travels the same way: the
+heartbeat's answer says there is one, the controller fetches it, and the pod
+polls the controller.
 
 **The controller authenticates itself.** The controller generates an Ed25519
 key pair on first start, keeps the private half in a Secret in its own cluster,
@@ -102,8 +105,11 @@ Four reasons, and they hold up:
    team, this is real value and not a nicety. It is also the seam through
    which a manually applied CR could later be adopted.
 
-There is one CRD, not three. The specification named `RunAgent`,
+Runs have one CRD, not three. The specification named `RunAgent`,
 `RunAgentWorkflow` and `RunAgentJob`; only the first became a custom resource.
+(The runtime chart installs a second CRD, `AgentRole`, for something else: a role
+[written as a manifest](../how-to/manage-roles-through-pull-requests.md), which
+the controller carries up to the control plane. It executes nothing.)
 A workflow is a long-lived transactional state machine with fan-in, timers and
 versioning, and etcd has no cross-object transactions, no queries and no
 history. Making it a CRD would also create two writers for one piece of state.

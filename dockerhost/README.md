@@ -21,7 +21,7 @@ NetworkPolicy.
 | `launcher` | row + attempt → container create request and secret files |
 | `docker` | the narrow Engine API interface and its client over the socket |
 | `reconcile` | the phase table, the stop sequence, retries, abandon, the reaper, the work queue |
-| `callback` | `/completion`, `/phase`, `/artifacts` and `GET /inputs` for agent containers |
+| `callback` | `/completion`, `/phase`, `/artifacts`, `/turns`, `GET /inputs`, `GET /messages` and `GET /git-credential` for agent containers |
 | `report` | ingest, heartbeat, artifact relay |
 | `netcheck` | the network self-test |
 | `capacity` | free slots and disk floors |

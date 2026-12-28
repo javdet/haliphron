@@ -129,6 +129,9 @@ means](../explanation/what-succeeded-means.md).
 A pull request the agent opened is in its result, in its own words; the run
 object carries no pull request field.
 
+A run that ended may have handed the rest of its task to another one. It then has
+`continued_by`; follow the `run_id` there for the result.
+
 ## Fetch the result
 
 ```sh
@@ -139,6 +142,12 @@ curl -sL https://haliphron.example.com/api/v1/runs/$RUN_ID/result \
 Use `-L`. In object-store mode this answers `302` with a presigned link valid
 for 15 minutes; in relay mode it streams the bytes directly. Your client
 should not care which.
+
+## Reply to the agent
+
+Under a role that keeps a session, the run does not end with its first answer:
+the pod waits for your reply. See [how to continue a run as a
+conversation](continue-a-run-as-a-conversation.md).
 
 ## Read the logs
 

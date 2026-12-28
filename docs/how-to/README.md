@@ -34,6 +34,8 @@ What callers do, whether that caller is a person, a script or another agent.
 
 - [Submit a run and collect its result](submit-a-run.md) — the primary act,
   over REST.
+- [Continue a run as a conversation](continue-a-run-as-a-conversation.md) —
+  reply to the agent and have it go on, under a role that keeps a session.
 - [Call Haliphron from another agent over MCP](call-haliphron-over-mcp.md) —
   for IDEs, agents and automation platforms, including runs that start runs.
 - [Run an agent across several repositories](run-across-several-repositories.md)

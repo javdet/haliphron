@@ -13,11 +13,13 @@ request — is the agent's to do, as in a run with one repository.
   a controller that declares the `extraRepos` feature; the Docker host
   controller declares it too. On an older cluster the run waits in `Queued`. It
   does not fail.
-- Each repository's host needs a git token: `git-token`, or `git-token-github`
-  / `git-token-gitlab` per forge, under **Secrets** in the UI (see [Give runs a
-  git token and a model key](provide-run-credentials.md)). A token is minted
-  per host, so repositories on github.com and on a GitLab instance can be mixed
-  in one run. The agent holds every one of these tokens (see [the agent holds
+- Each repository's host needs a git credential, set under **Secrets** in the UI:
+  a GitHub App, or a stored token, `git-token` or `git-token-github` /
+  `git-token-gitlab` per forge (see [Give runs a git token and a model
+  key](provide-run-credentials.md)). The run gets a stored token per host, or an
+  App token per owner, so repositories on github.com and on a GitLab instance can
+  be mixed in one run. Install the App on every owner: a private extra repository
+  of an owner without it cannot be cloned. The agent holds every one of these tokens (see [the agent holds
   the git token](provide-run-credentials.md#the-agent-holds-the-git-token)).
 - A role that pins `image` must pin an agent image from that release or later.
   An older image ignores the extra repositories.

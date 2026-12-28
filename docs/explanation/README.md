@@ -33,7 +33,7 @@ Almost every awkward mechanism in the system is downstream of one of these.
   — the documents in `docs/contracts/` are the specification, and tests
   hold their tables to the code.
 
-## Two decisions you will meet in practice
+## Decisions you will meet in practice
 
 - [About what "Succeeded" means](what-succeeded-means.md) — exit code 0, and
   deliberately nothing more.

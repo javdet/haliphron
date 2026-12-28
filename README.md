@@ -45,8 +45,10 @@ Phase 1 of five: the vertical `run_agent` slice, complete through every layer.
 
 The scheduler is built ahead of its phase: a schedule is a run template on a
 cron expression and timezone, managed from the UI, `/api/v1/schedules` or MCP,
-with a "run now". Runs can also start runs of their own, defer a run to a later
-time, take cooperative locks and leave notes for their descendants. There is no
+with a "run now". Runs can also start runs of their own, within the roles theirs
+allows, wait for them without holding a pod, defer a run to a later time, take
+cooperative locks and leave notes for their descendants. A role can keep a
+session, so that a person continues the conversation with the agent. There is no
 workflow engine. It is designed — see section 19 of
 [docs/architecture.md](docs/architecture.md) — and not built.
 
@@ -58,14 +60,15 @@ Full documentation is in [`docs/`](docs/).
   run](docs/tutorials/your-first-agent-run.md) takes an empty cluster to an
   open pull request in about thirty minutes.
 - **[How-to guides](docs/how-to/)** — installing the control plane,
-  registering clusters, submitting runs, defining roles, managing credentials,
+  registering clusters, submitting runs, continuing one as a conversation,
+  defining roles, managing credentials, limiting the repositories runs may name,
   connecting chat bots and Alertmanager, diagnosing failures.
 - **[Reference](docs/reference/)** — the REST API, the MCP tools, every
   environment variable and Helm value, the role spec, and the statuses and
   exit codes a run is described in.
 - **[Explanation](docs/explanation/)** — why the system is shaped this way:
-  the pull model, the untrusted pod, leases and epochs, cooperative locks, run
-  notes, alert throttling, and what `Succeeded` deliberately does not mean.
+  the pull model, the untrusted pod, leases and epochs, waiting for child runs,
+  cooperative locks, run notes, alert throttling, and what `Succeeded` deliberately does not mean.
 
 Two document sets alongside those follow different rules.
 [`docs/contracts/`](docs/contracts/) holds the normative specifications of the
@@ -85,7 +88,7 @@ six test suites under `test/`.
 | [`backend/`](backend/) | the control plane: REST, MCP and Cluster API listeners and the Mattermost, Slack and Telegram adapters, over use cases over pgx |
 | [`controller/`](controller/) | the in-cluster controller: lease, materialize, reconcile, launch |
 | [`dockerhost/`](dockerhost/) | the second runtime: the same lease protocol, driving containers on one Docker host |
-| [`image/`](image/) | the agent image entrypoint: eighteen phases |
+| [`image/`](image/) | the agent images, one per agent CLI, and their one entrypoint: eighteen phases |
 | [`db/`](db/) | migrations and the contract queries |
 | [`fake/`](fake/) | one faithful implementation of each contract side — a deliverable, not test utilities |
 | [`frontend/`](frontend/) | the web UI: React behind an nginx that proxies `/api` |
@@ -104,8 +107,8 @@ expected to have a Go toolchain, and the generated contract artifacts must come
 out byte-identical in both.
 
 ```sh
-make generate         # deepcopy, the AgentRun CRD and controller RBAC, from the Go types
-make chart-gen        # copy the generated CRD and RBAC into the runtime chart
+make generate         # deepcopy, the two CRDs and controller RBAC, from the Go types
+make chart-gen        # copy the generated CRDs and RBAC into the runtime chart
 make verify           # fails if any committed generated artifact is stale
 
 make test             # contract tests

@@ -12,7 +12,7 @@ requests](manage-roles-through-pull-requests.md).
 
 In the UI, roles are under **Roles**. The form covers the common fields, and
 **Edit as JSON** edits the whole document, including the fields the form does
-not show (`nodeSelector`, `tolerations`).
+not show (`nodeSelector`, `tolerations`, `session`).
 
 ## Create one
 
@@ -323,6 +323,12 @@ The line is shown in the chat thread the run came from, in one post that is
 edited, and as `progress` in every read of the run. Each report is one more tool
 call, so leave it off for roles whose runs are short. See
 [`reportProgress`](../reference/role-spec.md#reportprogress).
+
+## Let people reply to the agent
+
+Add a `session` block, and the pod stays after the agent's answer so that a
+person can continue the conversation. See [how to continue a run as a
+conversation](continue-a-run-as-a-conversation.md).
 
 ## Let the agent hand work to other roles
 

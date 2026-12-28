@@ -25,8 +25,10 @@ reports that queue during an outage) is what it costs.
 | `agentrun/` | the reconciler: the phase table, retries, cancellation, the finalizer, the TTL |
 | `launcher/` | section 11 of the CRD contract, executable: the Job |
 | `rolemanifest/` | `AgentRole` manifests and the installation's roles, kept saying the same thing (section 10c of the Cluster API) |
+| `session/` | a session's messages, fetched onto the spool and handed to the pod's poll, and the rule for what state a session is in; shared with `dockerhost/` |
+| `gitcredential/` | the pod's request for a fresh git token, relayed to the backend and kept nowhere; shared with `dockerhost/` |
 | `report/` | the outbound queue, the ingest path and the heartbeat |
-| `callback/` | the endpoint the agent pod posts its report to, and reads its input files from (`GET /inputs`) |
+| `callback/` | the endpoint the agent pod posts its reports and session turns to, and reads its input files (`GET /inputs`), a session's messages (`GET /messages`) and a fresh git token (`GET /git-credential`) from |
 | `spool/` | what a pod handed this controller until the backend has it, and, apart, the inputs fetched for a run until its pod has read them |
 | `config/` | what the chart sets, and what the control plane overrides at runtime |
 | `kmeta/` | the labels and owner reference every object the controller creates carries |
@@ -67,11 +69,12 @@ per-run Secret as `inputs.json` and nothing about inputs goes into the CR. Input
 names and bytes are customer data: never logged, never in a rejection message,
 never a metric label — an input is named by its position.
 
-**The lease body is never logged.** It is the one message in the system carrying
-secret material in the clear: a git token (minted for the run by a GitHub App,
-or the operator's stored one, not narrowed to the run), a model key and bearer
-capabilities on a bucket prefix. There is no debug mode that would print it, and
-[a test](clusterapi/client_test.go) says so.
+**The lease body is never logged, and neither is a git credential refresh.** They
+are the two messages in the system carrying secret material in the clear. The
+lease carries a git token (minted for the run by a GitHub App, or the operator's
+stored one, not narrowed to the run), a model key and bearer capabilities on a
+bucket prefix; the refresh carries a fresh git token. There is no debug mode that
+prints either, and [a test](clusterapi/client_test.go) says so for the lease.
 
 ## Configuration
 
@@ -93,6 +96,8 @@ Set by the chart, all prefixed `HALIPHRON_`:
 | `PREFLIGHT_JOB` | dry-run the Job before acknowledging, to refuse quota and policy failures before anything is spent |
 | `METRICS_ADDR`, `HEALTH_ADDR`, `LOG_LEVEL` | the listeners and the log level |
 | `AGENT_ENVIRONMENTS`, `IMAGE_VOLUMES` | the catalogue of agent environments, and the operator's statement that this cluster mounts image volumes — without it an image environment is refused at startup |
+| `ROLE_MANIFESTS` | read `AgentRole` manifests in the controller's namespace; off by default |
+| `ARTIFACT_MAX_BYTES_PER_RUN` | how much one run may put on the spool |
 
 The intervals — heartbeat, lease TTL, ack timeout, long poll ceiling — are
 **not** here. They come from `/register` and may be replaced by any heartbeat,
