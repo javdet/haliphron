@@ -181,19 +181,32 @@ var retriedFailureClasses = func() string {
 	return textArray(out)
 }()
 
+// runOver is the condition that a run is terminal and no local retry of it can
+// still come, over a runs alias. grace and classes are the placeholders of the
+// seconds a retry is waited for and of retriedFailureClasses.
+//
+// A run that is Failed with a class its controller retries on its own (infra,
+// git) is not over yet: the controller reports the failed attempt's terminal
+// phase and holds it through the pause before the next attempt, which comes
+// under the same epoch with the Secret the lease wrote, the credentials in it
+// included. The next attempt's first report takes the run out of its terminal
+// status; one that never comes leaves the run over once grace has passed.
+func runOver(alias, grace, classes string) string {
+	return fmt.Sprintf(`(%[1]s.status IN `+terminalStatuses+`
+		           AND NOT (%[1]s.status = 'Failed'
+		                    AND %[1]s.failure_class = ANY(%[3]s::text[])
+		                    AND COALESCE(%[1]s.finished_at > now() - make_interval(secs => %[2]s), false)))`,
+		alias, grace, classes)
+}
+
 // RevocableGitTokens are tokens still held that no pod should be using any
 // more: the run is over, its lease went to another epoch, or a
 // newer token of the same scope has been out for longer than grace — long
 // enough for a clone or a push that started on the old one to finish.
 //
-// A run that is Failed with a class its controller retries on its own (infra,
-// git) is not over yet: the controller reports the failed attempt's terminal
-// phase and holds it through the pause before the next attempt, which comes
-// under the same epoch with the Secret the lease wrote, the tokens in it
-// included. Such a run's tokens are kept for grace after it failed, which is
-// longer than any pause between attempts (five minutes at most); a next
-// attempt's first report takes the run out of its terminal status, and one that
-// never comes leaves the tokens to be revoked after grace.
+// A run whose controller may still retry it is not over (runOver): its tokens
+// are kept for grace after it failed, which is longer than any pause between
+// attempts (five minutes at most).
 //
 // Not claimed: two replicas may revoke the same token, and the second
 // revocation is a no-op GitHub answers 401 to.
@@ -205,10 +218,7 @@ func (s *Store) RevocableGitTokens(ctx context.Context, grace time.Duration, lim
 		WHERE t.ciphertext IS NOT NULL
 		  AND t.expires_at > now()
 		  AND (r.id IS NULL
-		       OR (r.status IN `+terminalStatuses+`
-		           AND NOT (r.status = 'Failed'
-		                    AND r.failure_class = ANY($3::text[])
-		                    AND COALESCE(r.finished_at > now() - make_interval(secs => $1), false)))
+		       OR `+runOver("r", "$1", "$3")+`
 		       OR r.lease_epoch > t.lease_epoch
 		       OR EXISTS (SELECT 1 FROM run_git_tokens n
 		                  WHERE n.run_id = t.run_id AND n.lease_epoch = t.lease_epoch

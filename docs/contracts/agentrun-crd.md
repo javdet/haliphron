@@ -340,6 +340,7 @@ The one place where controller bugs live, so the table is exhaustive:
 | code 11 | `TimedOut`/`agent` | the entrypoint stopped the agent itself on `timeoutSeconds` |
 | Job `DeadlineExceeded` | `TimedOut`/`infra` | the backstop fired: the entrypoint itself hung |
 | code ≠ 0 | `Failed` + the class from the exit code table | |
+| `status.jobName` is set and the API server has no such Job | `Failed`/`infra`, `JobDisappeared` | asked of the API server, never of the cache: right after a Job is created the cache can hold the status that names it and not the Job |
 | the pod was deleted or evicted while Running | `Failed`/`infra` | `backoffLimit: 0`; the next attempt is created by the controller |
 | the controller executed `cancel` | `Cancelled` | **does not override an already observed terminal phase** |
 
@@ -381,6 +382,14 @@ Between attempts there is an exponential pause, `status.retry.nextAttemptAt`:
 30 s before the first retry, doubling for each one after (60 s, 120 s, ...) up
 to 5 minutes, plus up to a tenth of jitter that is only ever added. Without it an `ImagePullBackOff` on a broken node
 turns into a tight create/fail loop against the API server.
+
+**Two attempts never run side by side by the controller's own doing.** When a
+retry is booked, the failed attempt's Job is deleted if it has not finished: a
+pod past `startupDeadlineSeconds` would otherwise start its agent once the image
+appears or a node joins. A finished Job stays, because its exit code is the
+evidence for the retry. The next attempt then waits until no pod of the run is
+pending or running, but no longer than the pod's grace period plus a minute after
+`nextAttemptAt`: a pod on a node that died never goes by itself.
 
 The repeat is idempotent thanks to `status.completedPhases`, handed to the next
 attempt's Job as `HALIPHRON_COMPLETED_PHASES`: a `run` phase already passed does
@@ -602,6 +611,8 @@ server, in [test/controller](../../test/controller):
 - [x] epoch+1 to the same cluster → the old CR deleted, a new one created, no two Jobs
 - [x] `ImagePullBackOff` longer than `startupDeadlineSeconds` → `Failed`/`infra`
 - [x] the Job deleted externally while Running → `Failed`/`infra`, not a hang
+- [x] a Job the cache has not seen yet → `Starting`, not `JobDisappeared`; a `cancel` at that moment still deletes it
+- [x] a retry deletes the unfinished Job of the failed attempt and waits for its pod, for a bounded time; a finished Job is kept
 - [x] the finalizer is removed after a bounded wait even with a live pod
 - [x] values from `lease.secrets` do not appear in the created CR
 - [x] `roleConfig` ended up in the ConfigMap, and only its name in the CR

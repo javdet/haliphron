@@ -217,6 +217,7 @@ func run(ctx context.Context) error {
 
 	reconciler, err := agentrun.New(agentrun.Config{
 		Client:          mgr.GetClient(),
+		APIReader:       mgr.GetAPIReader(),
 		Scheme:          scheme,
 		Recorder:        mgr.GetEventRecorderFor("haliphron-controller"),
 		ClusterID:       id.ClusterID(),
