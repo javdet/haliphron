@@ -676,6 +676,11 @@ func (s *Store) Retry(ctx context.Context, id runv1.ULID, by string) (Run, error
 			WHERE id = $1`, id, nullString(string(cluster))); err != nil {
 			return fmt.Errorf("store: retry %s: %w", id, err)
 		}
+		// The next lease mints its own token. The one of the ownership that just
+		// ended may still be live: it is kept while a local retry could use it.
+		if err := revokeRunTokens(ctx, tx, id); err != nil {
+			return err
+		}
 		if err := cancelContinuation(ctx, tx, id, by, "the run that deferred this work was retried"); err != nil {
 			return err
 		}

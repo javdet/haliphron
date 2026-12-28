@@ -87,6 +87,8 @@ func Derive(cr *agentrunv1alpha1.AgentRun, job *batchv1.Job, pod *corev1.Pod, no
 		// finished, is somebody running kubectl delete. Reporting it as a
 		// failure of class infra is both true and useful: the controller
 		// retries it, which is what an operator deleting a stuck Job meant.
+		// The caller has checked with the API server: a Job missing only from
+		// the cache is one that was just created.
 		if cr.Status.JobName != "" && !cr.Status.Phase.IsTerminal() {
 			return Observation{
 				Phase:        runv1.PhaseFailed,
@@ -271,6 +273,14 @@ func jobCondition(job *batchv1.Job, want batchv1.JobConditionType) (batchv1.JobC
 		}
 	}
 	return batchv1.JobCondition{}, false
+}
+
+// jobFinished reports whether the Job controller has closed the Job, after which
+// it creates no more pods.
+func jobFinished(job *batchv1.Job) bool {
+	_, failed := jobCondition(job, batchv1.JobFailed)
+	_, complete := jobCondition(job, batchv1.JobComplete)
+	return failed || complete
 }
 
 func expired(start time.Time, budget time.Duration, now time.Time) bool {
