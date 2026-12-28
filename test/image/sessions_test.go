@@ -54,6 +54,9 @@ type turnAnswer struct {
 	// killed is a CLI stopped before it printed a result. What it spent is in
 	// the conversation all the same.
 	killed bool
+	// stopped is one stopped by SIGTERM: no result, and the total is in the
+	// transcript.
+	stopped bool
 	// apiError is an is_error result: no tokens, and the total as it stood.
 	apiError bool
 	// recount starts the CLI's total over before this turn.
@@ -101,7 +104,10 @@ func (cv *conversation) handle(c entrypoint.Command) (entrypoint.CommandResult, 
 			cv.h.t.Errorf("writing turn.json: %v", err)
 		}
 	}
-	if a.killed {
+	if a.stopped {
+		claudeTranscript(cv.h.t, c, fmt.Sprintf(`{"type":"cost-state","totalCostUSD":%g}`, total))
+	}
+	if a.killed || a.stopped {
 		return entrypoint.CommandResult{ExitCode: a.exit}, nil
 	}
 	tokens := map[string]any{"input_tokens": 1000, "output_tokens": 100}
@@ -283,6 +289,9 @@ func TestASessionIsChargedForWhatEachTurnAddedAndNotForTheRunningTotal(t *testin
 		{"what a killed turn spent is in the next turn's",
 			[]turnAnswer{{cost: usd(1)}, {cost: usd(0.5), killed: true, exit: 143}, {cost: usd(1)}},
 			[]string{"1", "0", "1.5"}, "2.5"},
+		{"what a stopped turn spent is its own",
+			[]turnAnswer{{cost: usd(1)}, {cost: usd(0.5), stopped: true, exit: 143}, {cost: usd(1)}},
+			[]string{"1", "0.5", "1"}, "2.5"},
 		{"a total that starts over is taken as it is",
 			[]turnAnswer{{cost: usd(1)}, {cost: usd(0.5), recount: true}, {cost: usd(0.25)}},
 			[]string{"1", "0.5", "0.25"}, "1.75"},

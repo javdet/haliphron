@@ -694,6 +694,7 @@ func phaseRun(ctx context.Context, r *Run) error {
 	}
 	r.agent = rt.Parse(captured.Bytes())
 	r.agent.ExitCode = result.ExitCode
+	r.recoverUsage(rt, started)
 	if r.agent.Usage == nil {
 		r.agent.Usage = &runv1.Usage{}
 	}

@@ -429,9 +429,9 @@ type runningTotals struct {
 // so that a turn's usage is its own and the session's is the sum of its turns'.
 //
 // A total of zero says nothing and leaves the last one standing. So does a turn
-// stopped before the CLI printed a result: what it spent shows in the next
-// turn's. A total lower than the last one is a count that started over, and is
-// this launch's whole.
+// killed before the CLI printed or recorded one: what it spent, if the CLI kept
+// it, shows in the next turn's. A total lower than the last one is a count that
+// started over, and is this launch's whole.
 func (r *Run) ownUsage() {
 	if r.session == nil {
 		return

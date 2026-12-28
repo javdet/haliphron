@@ -1095,8 +1095,9 @@ role's `image` replaces that choice, and has to carry the role's agent.
 | system prompt | `--append-system-prompt` | a prompt prefix | an `instructions` file | a prompt prefix |
 | a run without a repository | — | `--skip-git-repo-check`, always | — | — |
 | answer in the output | `result` | the `text` of the last `item.completed` of type `agent_message` | the text of the last message | the agent's messages no tool call followed |
-| conversation id | `session_id` | `thread_id` of `thread.started` | `sessionID` | `conversation_id` |
+| conversation id | `session_id`; the first launch names it with `--session-id` | `thread_id` of `thread.started` | `sessionID` | `conversation_id` |
 | cost in the output | `total_cost_usd` | `input_tokens` / `output_tokens` | `cost` and `tokens` of each `step_finish`, summed | no cost; the tokens of each step, summed. What subagents spent is not reported |
+| cost when the CLI is stopped before it finishes | from its transcript — see section 14 | none: tokens come only with `turn.completed` | that of the steps finished | the tokens of the steps finished |
 
 **The main trap is the asymmetry.** codex has no analogue of `--allowedTools`
 for built-in tools: file and shell access is set wholesale by the sandbox mode.
@@ -1572,6 +1573,24 @@ SIGKILL, after which the entrypoint **goes through the remaining phases** — it
 parses the partial output and saves it — and exits with code 11. Forty minutes of work that did not fit into an hour cost the same
 as work that did, and there is no reason to throw them away.
 
+**What a stopped claude-code run spent is read from its transcript**,
+`$CLAUDE_CONFIG_DIR/projects/*/<session id>.jsonl`. The CLI prints its cost,
+tokens and turns only in its result object, and stopped by SIGTERM it prints
+none. When there is no result:
+
+- the cost is `totalCostUSD` of the last `cost-state` record, which the CLI
+  writes as it exits on SIGTERM. Like `total_cost_usd` it counts from the start of
+  the conversation (section 14a);
+- the tokens and turns are those of the answers completed since the launch, one
+  per message id, without subagents', as in the result object;
+- the request under way when the CLI was stopped is not counted;
+- a CLI killed outright, by SIGKILL or for memory, writes no `cost-state`: the
+  tokens and turns are reported and the cost is absent.
+
+SIGINT does not replace this: the CLI then races its own exit to print the
+result, and with nonessential traffic disabled it mostly loses. Check all of it
+against the real CLI before raising its version.
+
 **A SIGTERM from outside** — cancellation, eviction, drain — arrives with a
 budget of `HALIPHRON_GRACE_SECONDS`, and within that budget the entrypoint does,
 in this order:
@@ -1658,7 +1677,7 @@ counted before:
 | `antigravity` | the totals of its `result`, which are not read | tokens, per step |
 
 `durationMs` is measured by the entrypoint and is always the turn's own. A total
-of zero, or a turn stopped before the CLI printed a result, leaves the last
+of zero, or a turn killed before the CLI printed or recorded one, leaves the last
 total standing: what a stopped turn spent, when the CLI kept it, is in the next
 turn's usage. A total lower than the last one is a count that started over, and
 is that turn's whole. Check the table against the real CLI before raising its
@@ -1961,6 +1980,7 @@ needs a kubelet.
 **Timeout and signals:**
 
 - [ ] a `run` timeout → 11, but `parse`, `output` and `persist` have been passed
+- [ ] claude-code stopped at the timeout, or by a SIGTERM from outside, before it printed a result → the report has the cost, tokens and turns from its transcript; with no transcript the run ends the same way, without them
 - [ ] SIGTERM in the middle of a run → the result is uploaded, the report carries `status: cancelled`, and it fits in the grace period
 - [ ] SIGTERM with `HALIPHRON_GRACE_SECONDS=10` → `persist` and `notify` are performed
 
