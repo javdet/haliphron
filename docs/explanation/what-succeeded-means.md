@@ -90,8 +90,8 @@ The runtime reports each phase as `ok`, `skipped` or `failed`, and `skipped`
 is a first-class outcome rather than a polite word for failure.
 
 A run without a repository skips its two clone phases; that is not a degraded run,
-it is a different shape of run. A resumed attempt skips everything up to and
-including `run`, because the checkpoint says that work is already done — which
+it is a different shape of run. A resumed attempt skips everything from
+`clone` to `persist`, because the checkpoint says that work is already done — which
 is precisely how a retry avoids paying for the model twice.
 
 Collapsing `skipped` into `failed` would make both meaningless.

@@ -624,6 +624,54 @@ func TestAResumedAttemptDoesNotPayForTheModelAgain(t *testing.T) {
 	}
 }
 
+// Nothing a resumed attempt prepares would be used, and each of those phases can
+// fail: a run whose answer was already stored used to end Failed because its
+// second attempt could not reach an MCP server it had no use for.
+func TestAResumedAttemptPreparesNothingForAnAgentThatWillNotRun(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, controlplane.RunRequest{
+		Prompt:  "change something",
+		RepoURL: "https://forge.invalid/org/repo.git", GitProvider: runv1.GitProviderGitHub,
+		Secrets: map[string]string{runv1.SecretKeyMCPConfig: `{"mcpServers":{"jira":{"command":"jira-mcp"}}}`},
+	})
+	agent := agentScript(h, "I changed a file", `{"summary":"ok"}`)
+	h.commander.handle = func(c entrypoint.Command) (entrypoint.CommandResult, error) {
+		if c.Path == "claude" && slices.Equal(c.Args, []string{"mcp", "list"}) {
+			fmt.Fprintln(c.Stdout, "jira: jira-mcp - ✔ Connected")
+			return entrypoint.CommandResult{}, nil
+		}
+		return agent(c)
+	}
+	h.cp.FailStorage(http.MethodPut, runv1.StorageKeyCompletion, http.StatusServiceUnavailable, 0)
+	if run, code := h.executeRun(); code != runv1.ExitStorage || run.Failure().Phase != runv1.RuntimePhaseFinalize {
+		t.Fatalf("the first attempt exited %d (%v), want %d at finalize", code, run.Failure(), runv1.ExitStorage)
+	}
+	h.cp.ClearStorageFaults()
+
+	// By the second attempt the forge and the MCP server are both gone.
+	h.stage(h.cp.Reissue(h.prepared, 2))
+	h.commander = &scriptedCommander{handle: func(c entrypoint.Command) (entrypoint.CommandResult, error) {
+		if c.Path == "git" || (c.Path == "claude" && !slices.Equal(c.Args, []string{"--version"})) {
+			return entrypoint.CommandResult{ExitCode: 128}, nil
+		}
+		return entrypoint.CommandResult{}, nil
+	}}
+
+	run, code := h.executeRun()
+	if code != runv1.ExitSuccess {
+		t.Fatalf("the resumed attempt exited %d (%v); its result was already in storage", code, run.Failure())
+	}
+	for _, p := range []runv1.RuntimePhase{
+		runv1.RuntimePhaseClone, runv1.RuntimePhaseCloneExtra, runv1.RuntimePhaseInputs,
+		runv1.RuntimePhaseRole, runv1.RuntimePhasePlugins,
+		runv1.RuntimePhaseMCPPrepare, runv1.RuntimePhaseMCPVerify,
+	} {
+		if got := h.phase(run, p); got != runv1.PhaseOutcomeSkipped {
+			t.Errorf("phase %s is %s on a resumed attempt, want skipped", p, got)
+		}
+	}
+}
+
 // Any doubt is resolved in favour of a full run. An extra bill for the model is
 // money; a wrongly resumed attempt is an incorrect result reported as correct,
 // and nobody notices that on the day it happens.

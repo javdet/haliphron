@@ -7,6 +7,16 @@ of `VERSION`, and it is the tag of the published images.
 
 ### Fixed
 
+- **A log chunk no longer fails a run whose agent has finished.** When the interval
+  upload and the one after the result came at the same moment, both sent the same
+  piece of log, and the entrypoint then panicked while it wrote the report. The run
+  ended with exit 21 and `EntrypointPanic`, and its cost was lost. Chunks are now
+  sent one at a time.
+- **A retry of a run whose result is stored no longer prepares for an agent.** It
+  used to clone, install plugins and check the MCP servers again, and any of them
+  could fail the run, although the model was not going to be called. It now skips
+  every phase from `clone` to `persist` and only delivers the report. Both fixes
+  need the new agent images.
 - **A Job that was just created is no longer reported as `JobDisappeared`.** The
   controller looked for it in its cache, which could already hold the run's new
   status and not yet the Job. It failed a live attempt within a second of starting

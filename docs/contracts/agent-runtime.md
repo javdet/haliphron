@@ -537,7 +537,7 @@ digest mismatch is still 30, and an absent checkpoint is a skip.
 a repository skips `clone` and `clone-extra`, a run with
 one repository skips `clone-extra`, and a run without input files skips
 `inputs`. A resumed attempt skips
-everything up to and including `run`. A run with no declared node schema passes
+everything from `clone` to `persist` (section 6). A run with no declared node schema passes
 `output` in a single step. A phase missing from `phaseTimings` and a phase
 marked `skipped` are two different messages, and the second is more useful.
 
@@ -677,8 +677,15 @@ are not close.
 
 **Exactly one phase is resumed — `run`.** It is the only one whose repetition
 costs money, and the only one whose result is already durable by the time the
-checkpoint is read (section 3). The rest are cheaper to replay than to trust a
-record of: the previous attempt's clone vanished with its pod.
+checkpoint is read (section 3). No other phase is taken as done on the word of a
+record: the previous attempt's clone vanished with its pod.
+
+**A resumed attempt prepares nothing for the agent.** Everything between `auth`
+and `run` — `clone`, `clone-extra`, `inputs`, `role`, `plugins`, `mcp-prepare`,
+`mcp-verify` — exists for an agent that will not start, and each can fail for a
+reason that has nothing to do with a result already in storage. They are
+`skipped`, and so are `parse`, `output` and `persist`. `init`, `validate`,
+`fetch`, `checkpoint` and `auth` run as always, then `finalize` and `notify`.
 
 **Resume conditions, all mandatory:**
 
@@ -1397,6 +1404,8 @@ uploads the increments in chunks.
   without it the tenth chunk would sort between the first and the second.
 - The interval is `HALIPHRON_LOG_CHUNK_SECONDS` or an accumulated size,
   whichever comes first.
+- One chunk is uploaded at a time, and the next starts where the last one that
+  was accepted ended. `persist` does not wait for a chunk already on its way.
 - `seq` is not restarted between attempts: each attempt numbers from
   `(attempt - 1) * 1000` (section 6).
 - `logs/agent.log` is the concatenation of the same bytes, uploaded during
@@ -1902,6 +1911,7 @@ needs a kubelet.
 - [ ] the same list with attempt 1 → a full run: this pod has none of that attempt's product to report
 - [ ] a list containing `run` but not `persist` → a full run, because the previous attempt's output never became durable
 - [ ] a list containing a phase name this image does not recognise → the name is dropped, and an unrecognised `run` cannot cause a skip
+- [ ] a resumed attempt with the forge and the MCP servers down → every phase from `clone` to `mcp-verify` is `skipped`, the run succeeds
 - [ ] an absent variable → `checkpoint` is `skipped`, not failed
 - [ ] a resumed attempt numbers its chunks past the previous attempt's instead of overwriting them
 - [ ] a resumed attempt's report still names `result.md` and `output.json`, reconstructed from the fixed layout
@@ -1910,6 +1920,7 @@ needs a kubelet.
 
 **Ordering and durability:**
 
+- [ ] a flush while another chunk is being uploaded → no byte of the log is uploaded twice or lost, and `persist` does not wait
 - [ ] a failure after `persist` → `result.md` and `output.json` are already durable; the second attempt does not pay for the model
 - [ ] `completion.json` in the store is byte-for-byte equal to the webhook body
 - [ ] the controller is unreachable for all 60 seconds of retries → the exit code is the same as it would have been on successful delivery

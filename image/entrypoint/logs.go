@@ -39,6 +39,10 @@ type LogSink struct {
 	path     string
 	file     *os.File
 
+	// shipping is held for the whole of a Flush, its upload included, where mu
+	// covers only the buffer. It also guards the checkpoint's chunk counter.
+	shipping sync.Mutex
+
 	stop chan struct{}
 	done chan struct{}
 	once sync.Once
@@ -99,11 +103,24 @@ func (l *LogSink) commit(n int) {
 
 // Flush ships whatever has accumulated as the next chunk.
 //
+// One flush at a time: the background uploader and persist both come here, and
+// two that read the same bytes would ship them twice and move the offset past
+// the end of the log. A flush that finds another in progress leaves its bytes to
+// the next one instead of waiting. An upload through the relay has no deadline,
+// and persist, which has just stored the result, must not go unrecorded because
+// a log chunk stalled. Nothing is lost by it: finalize flushes after Stop, when
+// there is nobody left to find.
+//
 // A failed chunk upload is reported and not retried here, and it is emphatically
 // not fatal: losing a fragment of log is a nuisance, and losing the run because
 // a fragment of log could not be uploaded is a fault. The final agent.log in
 // finalize carries the same bytes anyway.
 func (l *LogSink) Flush(ctx context.Context, up Uploader, cp *Checkpoint) error {
+	if !l.shipping.TryLock() {
+		return nil
+	}
+	defer l.shipping.Unlock()
+
 	body := l.pending()
 	if len(body) == 0 {
 		return nil
