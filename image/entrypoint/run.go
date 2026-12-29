@@ -53,6 +53,9 @@ type Run struct {
 	// missingPlugins is what the plugins phase was asked to install and could
 	// not. The run goes ahead without it, and the agent is told.
 	missingPlugins []missingPlugin
+	// pluginsInstalled is whether the plugins phase installed any through the
+	// CLI's own plugin system.
+	pluginsInstalled bool
 	// openCode is what the plugins phase made of the role's marketplaces for
 	// an opencode run, which the launch's permission rules have to name. Empty
 	// for the other runtimes.

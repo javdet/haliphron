@@ -25,7 +25,40 @@ const (
 	// ModelCredentialOAuthToken is a Claude subscription token from
 	// `claude setup-token`. It authenticates claude-code only.
 	ModelCredentialOAuthToken = "oauth_token"
+	// ModelCredentialCodexAccessToken is an access token of a ChatGPT
+	// workspace. It authenticates codex only.
+	ModelCredentialCodexAccessToken = "codex_access_token"
 )
+
+// modelCredentialTypes is every type, in the order messages name them.
+var modelCredentialTypes = []string{
+	ModelCredentialAPIKey, ModelCredentialOAuthToken, ModelCredentialCodexAccessToken,
+}
+
+// tokenAgent is the one agent a type of credential works with, and empty for
+// an API key. It is runv1.SubscriptionTokenAgent for a type.
+func tokenAgent(typ string) runv1.AgentType {
+	switch typ {
+	case ModelCredentialOAuthToken:
+		return runv1.AgentClaudeCode
+	case ModelCredentialCodexAccessToken:
+		return runv1.AgentCodex
+	default:
+		return ""
+	}
+}
+
+// tokenName is what messages call a type of credential.
+func tokenName(typ string) string {
+	switch typ {
+	case ModelCredentialOAuthToken:
+		return "a Claude subscription OAuth token"
+	case ModelCredentialCodexAccessToken:
+		return "a Codex access token"
+	default:
+		return "an API key"
+	}
+}
 
 // ModelCredential is the state of the default agent's default key, value
 // excluded.
@@ -40,8 +73,8 @@ type ModelCredential struct {
 	Configured bool
 	// Kind is managed or referenced.
 	Kind string
-	// Type is ModelCredentialAPIKey or ModelCredentialOAuthToken, derived from
-	// the value. Empty when the value is not here to look at.
+	// Type is one of modelCredentialTypes, derived from the value. Empty when
+	// the value is not here to look at.
 	Type string
 	Ref  string
 	// BaseURL is the gateway the credential belongs to, in the form
@@ -113,11 +146,12 @@ func (s *Service) PutModelCredential(ctx context.Context, req ModelCredentialReq
 		return ModelCredential{}, err
 	}
 
-	// A subscription token is for claude-code only; any other key is for
+	// A subscription token is for one agent only; any other key is for
 	// every agent, as the single key was.
 	agents := runv1.AgentTypes
-	if req.Type == ModelCredentialOAuthToken {
-		agents = []runv1.AgentType{runv1.AgentClaudeCode}
+	only := tokenAgent(req.Type)
+	if only != "" {
+		agents = []runv1.AgentType{only}
 	}
 
 	name := defaults[s.defaults.Agent]
@@ -127,7 +161,7 @@ func (s *Service) PutModelCredential(ctx context.Context, req ModelCredentialReq
 	existing, err := s.store.ModelCredentialByName(ctx, name)
 	switch {
 	case err == nil:
-		if req.Type != ModelCredentialOAuthToken {
+		if only == "" {
 			agents = existing.Agents
 		}
 	case errors.Is(err, store.ErrNotFound):
@@ -167,17 +201,27 @@ func (s *Service) PutModelCredential(ctx context.Context, req ModelCredentialReq
 }
 
 func modelCredentialType(value string) string {
-	if runv1.IsClaudeOAuthToken(value) {
+	switch {
+	case runv1.IsClaudeOAuthToken(value):
 		return ModelCredentialOAuthToken
+	case runv1.IsCodexAccessToken(value):
+		return ModelCredentialCodexAccessToken
+	default:
+		return ModelCredentialAPIKey
 	}
-	return ModelCredentialAPIKey
 }
 
-func mismatchDetail(declared string) string {
-	if declared == ModelCredentialOAuthToken {
+// mismatchDetail explains a value of type got sent as type declared.
+func mismatchDetail(declared, got string) string {
+	switch {
+	case got != ModelCredentialAPIKey:
+		return "this is " + tokenName(got) + ", not " + tokenName(declared) + "; choose " + got
+	case declared == ModelCredentialCodexAccessToken:
+		return "this is not a Codex access token: those start with " + runv1.CodexAccessTokenPrefix +
+			" or are a JWT issued by OpenAI for Codex, and come from the ChatGPT workspace's access tokens page. " +
+			"For an API key choose " + ModelCredentialAPIKey
+	default:
 		return "this is not a Claude OAuth token: those start with " + runv1.ClaudeOAuthTokenPrefix +
 			" and come from `claude setup-token`. For an API key choose " + ModelCredentialAPIKey
 	}
-	return "this is a Claude subscription OAuth token (" + runv1.ClaudeOAuthTokenPrefix +
-		"…), not an API key; choose " + ModelCredentialOAuthToken
 }

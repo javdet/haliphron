@@ -153,21 +153,27 @@ func phaseAuth(ctx context.Context, r *Run) error {
 	if err != nil {
 		return err
 	}
-	if r.cfg.Agent != runv1.AgentClaudeCode && runv1.IsClaudeOAuthToken(r.secrets.LLMAPIKey) {
-		// Refused here rather than left to the provider: any other CLI
-		// would send the token to a provider API and report a 401 that says
-		// nothing about why.
-		return fail(runv1.ExitConfig, "CredentialMismatch",
-			"the model credential is a Claude subscription OAuth token, which authenticates "+
-				"claude-code only; %s needs an API key for its own provider", r.cfg.Agent)
-	}
-	if r.secrets.LLMBaseURL != "" && runv1.IsClaudeOAuthToken(r.secrets.LLMAPIKey) {
-		// The backend refuses to store this pair. Refused here as well,
-		// because the cost of being wrong is the token sent to the gateway.
-		return fail(runv1.ExitConfig, "CredentialMismatch",
-			"the model credential is a Claude subscription OAuth token, which authenticates to "+
-				"Anthropic only, and it has a gateway endpoint (%s); store the gateway's API key instead",
-			r.secrets.LLMBaseURL)
+	if only := runv1.SubscriptionTokenAgent(r.secrets.LLMAPIKey); only != "" {
+		token, provider := "a Claude subscription OAuth token", "Anthropic"
+		if only == runv1.AgentCodex {
+			token, provider = "a Codex access token", "OpenAI"
+		}
+		if r.cfg.Agent != only {
+			// Refused here rather than left to the provider: any other CLI
+			// would send the token to a provider API and report a 401 that
+			// says nothing about why.
+			return fail(runv1.ExitConfig, "CredentialMismatch",
+				"the model credential is %s, which authenticates %s only; "+
+					"%s needs an API key for its own provider", token, only, r.cfg.Agent)
+		}
+		if r.secrets.LLMBaseURL != "" {
+			// The backend refuses to store this pair. Refused here as well,
+			// because the cost of being wrong is the token sent to the
+			// gateway.
+			return fail(runv1.ExitConfig, "CredentialMismatch",
+				"the model credential is %s, which authenticates to %s only, and it has a gateway "+
+					"endpoint (%s); store the gateway's API key instead", token, provider, r.secrets.LLMBaseURL)
+		}
 	}
 	// What the agent's child process gets, and the whole of it. Not the
 	// callback token, not one presigned link: the entrypoint handles those
@@ -176,6 +182,14 @@ func phaseAuth(ctx context.Context, r *Run) error {
 	// wrappers (agentGitAccess), never as a variable that would go stale an
 	// hour into a session.
 	r.agentEnv = rt.Env(r)
+	if r.cfg.Agent == runv1.AgentCodex {
+		// codex does not create CODEX_HOME and refuses every command without
+		// it. Here, because the plugins phase already calls it.
+		home := filepath.Join(r.layout.Home, ".codex")
+		if err := os.MkdirAll(home, 0o700); err != nil {
+			return failWrap(runv1.ExitConfig, "LayoutUnwritable", err, "creating %s", home)
+		}
+	}
 	if r.cfg.Agent == runv1.AgentClaudeCode && len(r.cfg.ClaudeSettings) > 0 {
 		names := make([]string, len(r.cfg.ClaudeSettings))
 		for i, pair := range r.cfg.ClaudeSettings {
@@ -767,6 +781,12 @@ func (r *Run) reportAgentCrash(path string, stderr []string) string {
 	}
 	if why == "" {
 		return ""
+	}
+	if r.usesCodexAccessToken() && strings.Contains(why, "Not logged in") {
+		// What codex says when OpenAI refused the token, and it goes on to
+		// advise setting CODEX_API_KEY.
+		why = "OpenAI did not accept the Codex access token: it has expired or been revoked, " +
+			"or auth.openai.com could not be reached (" + why + ")"
 	}
 	return ": " + why
 }

@@ -3,6 +3,27 @@
 All notable changes to Haliphron are recorded here. The version is the content
 of `VERSION`, and it is the tag of the published images.
 
+## Unreleased
+
+### Added
+
+- **codex runs can sign in to a ChatGPT workspace.** A model key can now be a Codex
+  access token, the kind a member of a ChatGPT Business or Enterprise workspace
+  creates for automation: type `codex_access_token`, for codex only and without a
+  gateway. The run does not get the connectors of the token's owner, nor, unless
+  its role installs plugins, the plugins of their account. A token that expired or
+  was revoked is named in the run's failure. Needs the new control plane and the
+  new codex image; an older image sends the token as an API key and fails. See
+  [how to use one](docs/how-to/provide-run-credentials.md#use-a-chatgpt-workspace-instead-of-an-openai-key).
+
+### Fixed
+
+- **A codex run gets its role's plugins, and starts without MCP servers.** codex
+  refuses to work while its home directory does not exist, and the entrypoint made
+  the directory only when it wrote the MCP configuration, which is after it had
+  installed the plugins. So no plugin was ever installed for codex, and a run with
+  no MCP server failed at once. Needs the new codex image.
+
 ## 0.9.1 — 2026-12-29
 
 ### Fixed

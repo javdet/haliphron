@@ -53,9 +53,9 @@ func ModelCredentialName(name string) error {
 // ModelCredentialInfo is a stored key as the API shows it.
 type ModelCredentialInfo struct {
 	store.ModelCredential
-	// Type is ModelCredentialAPIKey or ModelCredentialOAuthToken, read from
-	// the value. Empty when the value is not here to read: a reference, or a
-	// value this process cannot decrypt.
+	// Type is one of modelCredentialTypes, read from the value. Empty when the
+	// value is not here to read: a reference, or a value this process cannot
+	// decrypt.
 	Type string
 	// Problem is why the key will not reach a pod, in words an operator can
 	// act on. Empty when leases will carry it.
@@ -182,34 +182,30 @@ func (s *Service) modelCredentialWrite(ctx context.Context, name string, req Nam
 			return store.ModelCredentialWrite{}, &run.InvalidRequestError{Field: "base_url",
 				Detail: "the gateway is changed only together with the key; send the key again with it"}
 		}
-		if info := s.inspectModelCredential(ctx, existing); info.Type == ModelCredentialOAuthToken {
-			if err := oauthAgents(agents); err != nil {
-				return store.ModelCredentialWrite{}, err
-			}
+		if err := checkTokenAgents(s.inspectModelCredential(ctx, existing).Type, agents); err != nil {
+			return store.ModelCredentialWrite{}, err
 		}
 		return w, nil
 	}
 
-	if req.Type != ModelCredentialAPIKey && req.Type != ModelCredentialOAuthToken {
+	if !slices.Contains(modelCredentialTypes, req.Type) {
 		return store.ModelCredentialWrite{}, &run.InvalidRequestError{Field: "type",
-			Detail: "type is " + ModelCredentialAPIKey + " or " + ModelCredentialOAuthToken}
+			Detail: "type is one of " + strings.Join(modelCredentialTypes, ", ")}
 	}
 	baseURL, err := runv1.NormalizeModelEndpoint(req.BaseURL)
 	if err != nil {
 		return store.ModelCredentialWrite{}, &run.InvalidRequestError{Field: "base_url", Detail: err.Error()}
 	}
-	if req.Type == ModelCredentialOAuthToken {
-		if baseURL != "" {
-			// A subscription token is good at Anthropic and nowhere else. Sent
-			// to a gateway it is a 401 at best, and at worst the token handed
-			// to whoever runs the gateway.
-			return store.ModelCredentialWrite{}, &run.InvalidRequestError{Field: "base_url",
-				Detail: "a Claude subscription OAuth token authenticates to Anthropic only and cannot be " +
-					"sent to a gateway; leave base_url empty, or store the gateway's API key as " + ModelCredentialAPIKey}
-		}
-		if err := oauthAgents(agents); err != nil {
-			return store.ModelCredentialWrite{}, err
-		}
+	if tokenAgent(req.Type) != "" && baseURL != "" {
+		// A subscription token is good at its own provider and nowhere else.
+		// Sent to a gateway it is a 401 at best, and at worst the token handed
+		// to whoever runs the gateway.
+		return store.ModelCredentialWrite{}, &run.InvalidRequestError{Field: "base_url",
+			Detail: tokenName(req.Type) + " authenticates to its own provider only and cannot be " +
+				"sent to a gateway; leave base_url empty, or store the gateway's API key as " + ModelCredentialAPIKey}
+	}
+	if err := checkTokenAgents(req.Type, agents); err != nil {
+		return store.ModelCredentialWrite{}, err
 	}
 	w.Endpoint = baseURL
 
@@ -218,12 +214,12 @@ func (s *Service) modelCredentialWrite(ctx context.Context, name string, req Nam
 		return store.ModelCredentialWrite{}, &run.InvalidRequestError{Field: "value",
 			Detail: "a credential is either managed or referenced, not both"}
 	case value != "":
-		// The pod tells the two kinds apart by prefix whatever is declared, so
+		// The pod tells the kinds apart by the value whatever is declared, so
 		// a mismatch is a paste into the wrong box. Refused now rather than
 		// becoming a 401 in a pod.
 		if got := modelCredentialType(value); got != req.Type {
 			return store.ModelCredentialWrite{}, &run.InvalidRequestError{Field: "value",
-				Detail: mismatchDetail(req.Type)}
+				Detail: mismatchDetail(req.Type, got)}
 		}
 		w.Value = []byte(value)
 	default:
@@ -256,14 +252,17 @@ func normalizeAgents(agents []runv1.AgentType) ([]runv1.AgentType, error) {
 	return out, nil
 }
 
-// oauthAgents refuses a subscription token listed for an agent other than
-// claude-code: no other CLI can use it.
-func oauthAgents(agents []runv1.AgentType) error {
+// checkTokenAgents refuses a subscription token listed for an agent other than
+// its own: no other CLI can use it.
+func checkTokenAgents(typ string, agents []runv1.AgentType) error {
+	only := tokenAgent(typ)
+	if only == "" {
+		return nil
+	}
 	for _, a := range agents {
-		if a != runv1.AgentClaudeCode {
+		if a != only {
 			return &run.InvalidRequestError{Field: "agents", Detail: fmt.Sprintf(
-				"a Claude subscription OAuth token works with %s only, not with %s",
-				runv1.AgentClaudeCode, a)}
+				"%s works with %s only, not with %s", tokenName(typ), only, a)}
 		}
 	}
 	return nil
@@ -351,7 +350,7 @@ func (s *Service) adoptModelCredential(ctx context.Context) error {
 		return nil
 	}
 
-	// A subscription token works with claude-code only. Anything else —
+	// A subscription token works with one agent only. Anything else —
 	// an API key, a reference, a value this process cannot read — is given
 	// to every agent, which is what the single key was.
 	agents := runv1.AgentTypes
@@ -359,8 +358,10 @@ func (s *Service) adoptModelCredential(ctx context.Context) error {
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		return nil
-	case err == nil && runv1.IsClaudeOAuthToken(string(value)):
-		agents = []runv1.AgentType{runv1.AgentClaudeCode}
+	case err == nil:
+		if only := runv1.SubscriptionTokenAgent(string(value)); only != "" {
+			agents = []runv1.AgentType{only}
+		}
 	}
 
 	adopted, err := s.store.AdoptModelCredential(ctx, AdoptedModelCredentialName, secret, agents, "system")

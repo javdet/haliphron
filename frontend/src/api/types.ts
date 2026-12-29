@@ -699,11 +699,12 @@ export interface Secret {
 }
 
 /**
- * What a model credential is: a provider API key (or a gateway's token), or a
+ * What a model credential is: a provider API key (or a gateway's token), a
  * Claude subscription token from `claude setup-token`, which works for
- * claude-code runs only.
+ * claude-code runs only, or an access token of a ChatGPT workspace, which
+ * works for codex runs only.
  */
-export type ModelCredentialType = 'api_key' | 'oauth_token'
+export type ModelCredentialType = 'api_key' | 'oauth_token' | 'codex_access_token'
 
 /** One named model key, without its value. */
 export interface NamedModelCredential {

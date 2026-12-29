@@ -72,6 +72,12 @@ func TestAModelCredentialOfTheWrongTypeIsRefused(t *testing.T) {
 			map[string]any{"type": "api_key", "value": "sk-ant-oat01-abc"}},
 		{"an API key declared as an OAuth token",
 			map[string]any{"type": "oauth_token", "value": "sk-ant-api03-abc"}},
+		{"a Codex access token declared as an API key",
+			map[string]any{"type": "api_key", "value": "at-abc"}},
+		{"a Codex access token declared as a Claude token",
+			map[string]any{"type": "oauth_token", "value": "at-abc"}},
+		{"an API key declared as a Codex access token",
+			map[string]any{"type": "codex_access_token", "value": "sk-proj-abc"}},
 		{"no type", map[string]any{"value": "sk-ant-api03-abc"}},
 		{"an unknown type", map[string]any{"type": "password", "value": "sk-ant-api03-abc"}},
 		{"neither value nor ref", map[string]any{"type": "api_key"}},
@@ -194,6 +200,8 @@ func TestAnUnusableGatewayEndpointIsRefused(t *testing.T) {
 		// it is handed to whoever runs the gateway.
 		{"an OAuth token with a gateway", map[string]any{
 			"type": "oauth_token", "value": "sk-ant-oat01-abc", "base_url": "https://openrouter.ai/api"}},
+		{"a Codex access token with a gateway", map[string]any{
+			"type": "codex_access_token", "value": "at-abc", "base_url": "https://openrouter.ai/api"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var problem map[string]any

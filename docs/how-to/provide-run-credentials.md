@@ -22,6 +22,7 @@ keys](#use-several-model-keys). Choose what kind it is:
 |---|---|---|
 | `api_key` | an Anthropic key (`sk-ant-api…`), an OpenAI key, a Gemini API key, the key of the provider an opencode run's model names, or a gateway's token | claude-code, codex, opencode and antigravity |
 | `oauth_token` | a Claude Pro/Max subscription token from `claude setup-token` (`sk-ant-oat…`) | claude-code only |
+| `codex_access_token` | an access token of a ChatGPT Business or Enterprise workspace (`at-…`) | codex only |
 
 ```sh
 curl -sX PUT https://haliphron.example.com/api/v1/model-credential \
@@ -110,6 +111,48 @@ A run of another agent with a subscription token fails in the `auth` phase
 with `CredentialMismatch`. Check that the plan's terms allow automated use before
 relying on it for more than trying Haliphron out.
 
+### Use a ChatGPT workspace instead of an OpenAI key
+
+A codex run can sign in with a Codex access token, and then runs under the
+ChatGPT workspace of the member who created it instead of an API key. OpenAI
+offers these tokens for ChatGPT Business and Enterprise workspaces, once an
+administrator allows them; see [OpenAI's
+page](https://learn.chatgpt.com/docs/enterprise/access-tokens). A Plus or Pro
+plan needs an API key. The `auth.json` that `codex login` writes is not
+supported: codex rewrites it as it runs, and OpenAI allows only one job at a
+time to use it.
+
+Create the token in the workspace, then store it for codex and make it the
+default:
+
+```sh
+curl -sX PUT https://haliphron.example.com/api/v1/model-credentials/chatgpt \
+  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"type":"codex_access_token","value":"at-...","agents":["codex"]}'
+curl -sX PUT https://haliphron.example.com/api/v1/model-credential-defaults/codex \
+  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"credential":"chatgpt"}'
+```
+
+In the UI, choose **Codex access token**. The token cannot have a `base_url`.
+
+**The agent can read this token**, as it can any model key, and whoever has it
+can run Codex as its creator. Before you use one:
+
+- Create it from an account made for this, with no connectors and no plugins.
+  Haliphron turns the account's connectors off in a run. It can keep the
+  account's plugins out only when the role installs none of its own.
+- Give it a short expiry, and note the date. Nothing here warns you before it:
+  from then on, codex runs fail with `OpenAI did not accept the Codex access
+  token`. Store the new token under the same name to replace it.
+
+The pods need to reach `chatgpt.com` and `auth.openai.com`. The workspace's own
+Codex policies apply to the runs, and it decides which models they may use.
+Agent images older than this feature send the token as an API key and fail with
+a `401`, so upgrade them first.
+
 ### Use a Gemini key for antigravity
 
 An antigravity run signs in with a Gemini API key, stored as an `api_key` for the
@@ -175,7 +218,8 @@ shows it (`model_credential` in `GET /api/v1/runs/{id}`), and **Statistics →
 Spend by model key** adds up runs and cost per key.
 
 A `PUT` with only `agents` (and `description`) changes which agents a key is
-for and keeps its value. A subscription token can list only `claude-code`.
+for and keeps its value. A Claude subscription token can list only
+`claude-code`, and a Codex access token only `codex`.
 
 A key cannot be deleted while it is an agent's default, a role uses it, or an
 unfinished run was accepted with it. The answer says which.
@@ -504,7 +548,8 @@ curl -s https://haliphron.example.com/api/v1/runs/$RUN_ID \
 Because the pod stops before it can report, `status` reads
 `CompletedWithoutResult` and the message (`MissingSecret`, naming
 `llm-api-key`) is only in the pod's log. A key of the wrong kind for the agent,
-a subscription token on another agent than claude-code, fails in the `auth` phase with
+a Claude subscription token on another agent than claude-code or a Codex access
+token on another than codex, fails in the `auth` phase with
 `CredentialMismatch`, and `status_message` says so.
 
 A missing **git** credential is not refused at admission either. The backend

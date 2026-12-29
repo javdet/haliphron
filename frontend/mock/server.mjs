@@ -777,6 +777,9 @@ const routes = [
     if (type === 'oauth_token' && agents.some((a) => a !== 'claude-code')) {
       return invalid('agents', 'a Claude subscription OAuth token works with claude-code only')
     }
+    if (type === 'codex_access_token' && agents.some((a) => a !== 'codex')) {
+      return invalid('agents', 'a Codex access token works with codex only')
+    }
     const dropped = AGENTS.filter((a) => modelDefaults[a] === name && !agents.includes(a))
     if (dropped.length) {
       return { status: 409, error: { code: 'credential_in_use',

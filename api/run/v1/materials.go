@@ -28,8 +28,8 @@ const (
 	// answers each scope from its own entry and every other host not at all.
 	SecretKeyGitTokens = "git-tokens.json"
 	// SecretKeyLLMAPIKey authenticates the agent CLI to the model provider.
-	// It holds either a provider API key or a Claude subscription OAuth
-	// token; IsClaudeOAuthToken tells them apart.
+	// It holds a provider API key, a Claude subscription OAuth token or a
+	// Codex access token; SubscriptionTokenAgent tells them apart.
 	SecretKeyLLMAPIKey = "llm-api-key"
 	// SecretKeyLLMBaseURL is the root of the gateway the model key belongs
 	// to, such as https://openrouter.ai/api, and is absent when the CLIs talk

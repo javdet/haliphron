@@ -359,6 +359,175 @@ func TestCodexSignsInAndStartsWithoutARepository(t *testing.T) {
 	}
 }
 
+// The real codex refuses every command while CODEX_HOME does not exist, and
+// does not create it. The plugins phase is the first to call it, before any
+// configuration has been written there.
+func TestCodexHasItsHomeBeforeItIsFirstCalled(t *testing.T) {
+	t.Parallel()
+	h := pluginRun(t, controlplane.RunRequest{Agent: runv1.AgentCodex,
+		Secrets: map[string]string{runv1.SecretKeyLLMAPIKey: "sk-the-model-key"},
+		RoleConfig: pluginConfig(t, runv1.PluginSpec{
+			Marketplaces: []runv1.PluginMarketplace{{Name: "acme", URL: "acme/claude-plugin"}},
+			Enabled:      []string{"acme-infra-coder@acme"},
+		}),
+	})
+	script, calls := h.commander.handle, 0
+	h.commander.handle = func(cmd entrypoint.Command) (entrypoint.CommandResult, error) {
+		// Its version is asked for before there is an environment to give it.
+		if cmd.Path == "codex" && !slices.Contains(cmd.Args, "--version") {
+			calls++
+			home := ""
+			for _, v := range cmd.Env {
+				if value, ok := strings.CutPrefix(v, "CODEX_HOME="); ok {
+					home = value
+				}
+			}
+			if _, err := os.Stat(home); err != nil {
+				t.Errorf("codex %q was called without its home: %v", cmd.Args[0], err)
+			}
+		}
+		return script(cmd)
+	}
+	if run, code := h.executeRun(); code != runv1.ExitSuccess {
+		t.Fatalf("exit %d (%v)", code, run.Failure())
+	}
+	if calls < 3 {
+		t.Errorf("codex was called %d time(s), want its marketplace, its plugin and its run", calls)
+	}
+}
+
+const codexAccessToken = "at-an-access-token-for-this-test"
+
+// codexExec is the one launch of the agent, as the entrypoint made it.
+func codexExec(t *testing.T, h *harness) entrypoint.Command {
+	t.Helper()
+	for _, c := range h.commander.invocations("codex") {
+		if len(c.Args) > 0 && c.Args[0] == "exec" {
+			return c
+		}
+	}
+	t.Fatal("codex was never launched")
+	return entrypoint.Command{}
+}
+
+// codex prefers CODEX_API_KEY to CODEX_ACCESS_TOKEN, so a token has to arrive
+// alone. Signed in to a ChatGPT account, codex would also bring the owner's
+// connectors and plugins into the run, which the role never allowed.
+func TestACodexAccessTokenSignsInAloneAndLeavesItsOwnersAccountOut(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, controlplane.RunRequest{Prompt: "hello", Agent: runv1.AgentCodex,
+		Secrets: map[string]string{runv1.SecretKeyLLMAPIKey: codexAccessToken + "\n"}})
+	h.commander.handle = agentScript(h, "done", "")
+	if run, code := h.executeRun(); code != runv1.ExitSuccess {
+		t.Fatalf("exit %d (%v)", code, run.Failure())
+	}
+	c := codexExec(t, h)
+	if !slices.Contains(c.Env, "CODEX_ACCESS_TOKEN="+codexAccessToken) {
+		t.Error("CODEX_ACCESS_TOKEN is not the credential")
+	}
+	for _, v := range c.Env {
+		if strings.HasPrefix(v, "CODEX_API_KEY=") || strings.HasPrefix(v, "OPENAI_API_KEY=") {
+			t.Errorf("%s is set beside the token", strings.SplitN(v, "=", 2)[0])
+		}
+	}
+	for _, feature := range []string{"apps", "remote_plugin", "plugins"} {
+		if !containsPair(c.Args, "--disable", feature) {
+			t.Errorf("codex was launched with %s on: %q", feature, c.Args)
+		}
+	}
+}
+
+// An API key has no account behind it, and its runs are launched as before.
+func TestACodexAPIKeyTurnsNoFeatureOff(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, controlplane.RunRequest{Prompt: "hello", Agent: runv1.AgentCodex,
+		Secrets: map[string]string{runv1.SecretKeyLLMAPIKey: "sk-the-model-key"}})
+	h.commander.handle = agentScript(h, "done", "")
+	if run, code := h.executeRun(); code != runv1.ExitSuccess {
+		t.Fatalf("exit %d (%v)", code, run.Failure())
+	}
+	c := codexExec(t, h)
+	if slices.Contains(c.Args, "--disable") {
+		t.Errorf("a feature was turned off: %q", c.Args)
+	}
+	for _, v := range c.Env {
+		if strings.HasPrefix(v, "CODEX_ACCESS_TOKEN=") {
+			t.Error("an API key was given as an access token")
+		}
+	}
+}
+
+// Turning plugins off is what keeps the account's out, and it would take the
+// role's own with it.
+func TestTheRolesPluginsStayOnWithACodexAccessToken(t *testing.T) {
+	t.Parallel()
+	h := pluginRun(t, controlplane.RunRequest{Agent: runv1.AgentCodex,
+		Secrets: map[string]string{runv1.SecretKeyLLMAPIKey: codexAccessToken},
+		RoleConfig: pluginConfig(t, runv1.PluginSpec{
+			Marketplaces: []runv1.PluginMarketplace{{Name: "acme", URL: "acme/claude-plugin"}},
+			Enabled:      []string{"acme-infra-coder@acme"},
+		}),
+	})
+	if run, code := h.executeRun(); code != runv1.ExitSuccess {
+		t.Fatalf("exit %d (%v)", code, run.Failure())
+	}
+	args := codexExec(t, h).Args
+	if containsPair(args, "--disable", "plugins") {
+		t.Errorf("the role's plugins were turned off: %q", args)
+	}
+	if !containsPair(args, "--disable", "apps") {
+		t.Errorf("the owner's connectors were left on: %q", args)
+	}
+}
+
+func TestACodexAccessTokenIsRefusedWhereItCannotWork(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		agent    runv1.AgentType
+		endpoint string
+	}{
+		"claude-code": {agent: runv1.AgentClaudeCode},
+		"opencode":    {agent: runv1.AgentOpenCode},
+		"antigravity": {agent: runv1.AgentAntigravity},
+		"a gateway":   {agent: runv1.AgentCodex, endpoint: gateway},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			secrets := map[string]string{runv1.SecretKeyLLMAPIKey: codexAccessToken}
+			if tc.endpoint != "" {
+				secrets[runv1.SecretKeyLLMBaseURL] = tc.endpoint
+			}
+			h := newHarness(t, controlplane.RunRequest{Prompt: "hello", Agent: tc.agent, Secrets: secrets})
+			h.commander.handle = agentScript(h, "done", "")
+			run, code := h.executeRun()
+			if f := run.Failure(); code != runv1.ExitConfig || f == nil || f.Reason != "CredentialMismatch" {
+				t.Errorf("exit %d (%v), want %d with CredentialMismatch", code, f, runv1.ExitConfig)
+			}
+		})
+	}
+}
+
+// What the real CLI does with an expired token: nothing on stdout, exit 1, and
+// advice to set CODEX_API_KEY, which is not what the operator has to do.
+func TestARefusedCodexAccessTokenIsNamedInTheFailure(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, controlplane.RunRequest{Prompt: "hello", Agent: runv1.AgentCodex,
+		Secrets: map[string]string{runv1.SecretKeyLLMAPIKey: codexAccessToken}})
+	script := agentScript(h, "done", "")
+	h.commander.handle = func(cmd entrypoint.Command) (entrypoint.CommandResult, error) {
+		if cmd.Path == "codex" && len(cmd.Args) > 0 && cmd.Args[0] == "exec" {
+			fmt.Fprintln(cmd.Stderr, "Error: Not logged in. Run `codex login` or set CODEX_API_KEY.")
+			return entrypoint.CommandResult{ExitCode: 1}, nil
+		}
+		return script(cmd)
+	}
+	run, code := h.executeRun()
+	if f := run.Failure(); code != runv1.ExitAgentError || f == nil ||
+		!strings.Contains(f.Error(), "expired or been revoked") {
+		t.Errorf("exit %d (%v), want a failure that says the token was refused", code, f)
+	}
+}
+
 // A subscription token is good at Anthropic only. Paired with a gateway it
 // would be handed to whoever runs the gateway, so the pair is refused before
 // any model call even though the backend refuses to store it.
