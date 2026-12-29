@@ -175,6 +175,14 @@ unique index makes the run permanently unrunnable. An epoch rise is handled by t
 lower* attempt — reports arrive reordered, and a late attempt-1 observation must not close
 attempt 2. Never write the row directly from a new path.
 
+**A `Failed` run is not over while its controller may still retry it.** The controller reports the
+failed attempt's terminal phase, holds it through the pause, and starts the next attempt under the same
+epoch with the Secret the lease wrote. So a run `Failed` with a class `FailureClass.Retriable` accepts
+(`infra`, `git`) can go back to `Running`, and a late report about attempt 1 can arrive while attempt 2
+works. Whatever ends, revokes, releases or answers something because a run turned terminal must allow for
+both, and decide from the run's current state, not from the report in hand. Revoking at the terminal
+status broke these retries twice: the git tokens (fixed in 0.8.3), then the MCP token (#18).
+
 **Artifact keys are refused, never sanitised.** `filepath.Clean("/" + "../escaped.md")` is
 `/escaped.md`: nothing escapes the volume, and the object has silently left the run's prefix.
 The single allow-list is `runv1.ArtifactKey` in `api/run/v1/progress.go`, called by both the
@@ -381,6 +389,32 @@ durable before anything else allowed to fail, so a retry never pays for the mode
 
 **`Succeeded` means exit code 0 and nothing more.** Not "the task was solved". Wording in any
 UI or report must reflect that, or the system systematically claims success it did not have.
+
+## Before calling a change done
+
+Four bugs fixed in December 2026 (#18 to #21) lived in `main` for weeks with every suite green. These are
+the questions that would have found them:
+
+1. **What does the second attempt find?** For anything a run holds, reports or costs, walk through: the
+   pod evicted, the agent stopped at its timeout, a failure after `persist`, attempt 2 starting with the
+   same Secret, and attempt 1's report arriving late.
+2. **Is it absent, or only not seen?** The manager's client reads informer caches that do not move
+   together, so its `NotFound` or empty list is not proof: ask `mgr.GetAPIReader()` before failing a run or
+   reporting it stopped on the strength of one. In the same way, usage a CLI did not print is unknown, not
+   zero: find where else the CLI keeps it, and log it when it cannot be found.
+3. **What if the other goroutine comes between these two steps?** A lock around each step does not protect
+   the sequence, and `-race` is silent about it. Where a background loop and a phase share state, write a
+   test that holds one of them in the middle of its I/O and runs the other. Never make `persist` wait for
+   an upload that has no deadline.
+4. **Does the test double fail the way the real thing does?** The stand-in `claude` in the
+   timeout test printed its result and then hung; the real CLI prints none when it is stopped, and its cost
+   was lost. The controller's suite read the API server directly, so no cache ever lagged. Watch the real
+   CLI fail, against a stub model API, before scripting its failure.
+5. **Who else assumes the same?** A bug is a wrong assumption, and the place it surfaced is one of its
+   uses. Search for the others: every caller, SQL trigger, credential in the same Secret, phase, runtime.
+   Fix them or name them in the pull request. The 0.8.3 fix kept the git tokens and missed the MCP token
+   beside them; `inputs` was skipped on a resumed attempt for a reason that held for every phase from
+   `clone` to `mcp-verify`.
 
 ## Further reading
 
