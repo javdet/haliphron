@@ -201,7 +201,8 @@ Produced deliberately by the image entrypoint.
 The reason, in `status_reason`, names the specific cause. Common ones for exit
 30: `MissingSecret` (no model key, or a per-run Secret key absent),
 `MalformedSecret`, `CredentialMismatch` (a Claude subscription token on an
-agent other than claude-code, or with a gateway), `ProviderMismatch` (an MCP server for the
+agent other than claude-code, a Codex access token on one other than codex, or
+either with a gateway), `ProviderMismatch` (an MCP server for the
 other forge), `EnvironmentMissing`, `MCPServersUnavailable`,
 `MCPTransportUnsupported` (an `sse` server on antigravity), `WrongAgentImage`
 (the image carries another agent; only on the container's stderr),

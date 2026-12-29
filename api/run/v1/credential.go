@@ -1,6 +1,8 @@
 package v1
 
 import (
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -23,6 +25,57 @@ const ClaudeOAuthTokenPrefix = "sk-ant-oat"
 // the UI calls OAuth is the token the pod treats as OAuth.
 func IsClaudeOAuthToken(value string) bool {
 	return strings.HasPrefix(strings.TrimSpace(value), ClaudeOAuthTokenPrefix)
+}
+
+// CodexAccessTokenPrefix starts a Codex access token: the credential a member
+// of a ChatGPT workspace creates to run codex without a browser.
+const CodexAccessTokenPrefix = "at-"
+
+// codexAgentIdentityIssuer is the issuer of the other form of that token, a
+// signed JWT. The codex CLI verifies against the same value.
+const codexAgentIdentityIssuer = "https://chatgpt.com/codex-backend/agent-identity"
+
+// IsCodexAccessToken reports whether a model credential is a Codex access
+// token rather than an API key.
+//
+// As with IsClaudeOAuthToken, the kinds cannot share a variable: codex sends
+// whatever is in CODEX_API_KEY as an API key, and prefers it to
+// CODEX_ACCESS_TOKEN when both are set.
+//
+// A JWT counts only with OpenAI's issuer in it. A corporate gateway may hand
+// out JWTs as its keys, and those are API keys here. The signature is not
+// checked: this decides which variable to use, and OpenAI decides the rest.
+func IsCodexAccessToken(value string) bool {
+	value = strings.TrimSpace(value)
+	if strings.HasPrefix(value, CodexAccessTokenPrefix) {
+		return true
+	}
+	parts := strings.Split(value, ".")
+	if len(parts) != 3 {
+		return false
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return false
+	}
+	var claims struct {
+		Issuer string `json:"iss"`
+	}
+	return json.Unmarshal(payload, &claims) == nil && claims.Issuer == codexAgentIdentityIssuer
+}
+
+// SubscriptionTokenAgent names the one agent a subscription token signs in,
+// and is empty for an API key, which any agent may be given. Such a token is
+// good at its own provider only, so it is never sent to a gateway either.
+func SubscriptionTokenAgent(value string) AgentType {
+	switch {
+	case IsClaudeOAuthToken(value):
+		return AgentClaudeCode
+	case IsCodexAccessToken(value):
+		return AgentCodex
+	default:
+		return ""
+	}
 }
 
 // ModelEndpointMaxLen bounds a model endpoint. It matches the column the

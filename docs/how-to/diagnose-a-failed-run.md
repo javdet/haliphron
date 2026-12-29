@@ -96,7 +96,12 @@ spent:
   into the cluster](#go-into-the-cluster-if-you-have-to)). See [how to give
   runs a git token and a model key](provide-run-credentials.md).
 - **`CredentialMismatch`** — a Claude subscription token given to a run of
-  another agent than claude-code. Point the role at a key for its agent.
+  another agent than claude-code, or a Codex access token to one of another
+  agent than codex. Point the role at a key for its agent.
+- **`OpenAI did not accept the Codex access token`** in the message of an
+  `AgentFailed` — the token has expired or been revoked, or the pod cannot reach
+  `auth.openai.com`. [Store a new
+  one](provide-run-credentials.md#use-a-chatgpt-workspace-instead-of-an-openai-key).
 - **`WrongAgentImage`** — the role's `image`, or the installation's image for the
   agent, carries another agent. Like a missing key, it stops the pod before its
   first phase, so it is only on the pod's stderr.

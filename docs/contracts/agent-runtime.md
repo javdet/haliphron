@@ -1081,9 +1081,9 @@ role's `image` replaces that choice, and has to carry the role's agent.
 
 | haliphron concept | claude-code | codex | opencode (2.x) | antigravity (`agy` 1.6) |
 |---|---|---|---|---|
-| model key | `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN`; a Claude subscription token (`sk-ant-oat…`) as `CLAUDE_CODE_OAUTH_TOKEN` alone | `OPENAI_API_KEY`, and `CODEX_API_KEY`, which is what `codex exec` signs in with, unless there is a gateway; a subscription token is refused with `CredentialMismatch` | `HALIPHRON_LLM_API_KEY`, named in the provider's `env`; a subscription token is refused with `CredentialMismatch` | `GEMINI_API_KEY`, with `modelProvider: "gemini"` in `settings.json`, without which the key is not used; a subscription token is refused with `CredentialMismatch` |
+| model key | `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN`; a Claude subscription token (`sk-ant-oat…`) as `CLAUDE_CODE_OAUTH_TOKEN` alone | `OPENAI_API_KEY`, and `CODEX_API_KEY`, which is what `codex exec` signs in with, unless there is a gateway; a Codex access token (`at-…`, or a JWT with the issuer `https://chatgpt.com/codex-backend/agent-identity`) as `CODEX_ACCESS_TOKEN` alone — see below; a Claude token is refused with `CredentialMismatch` | `HALIPHRON_LLM_API_KEY`, named in the provider's `env`; a subscription token is refused with `CredentialMismatch` | `GEMINI_API_KEY`, with `modelProvider: "gemini"` in `settings.json`, without which the key is not used; a subscription token is refused with `CredentialMismatch` |
 | model | `ANTHROPIC_MODEL` and `--model` | `OPENAI_MODEL` and `-m` | `--model <provider>/<model>` | `--model` |
-| model gateway (`llm-base-url`) | `ANTHROPIC_BASE_URL` = the root, the key as `ANTHROPIC_AUTH_TOKEN` only, `ANTHROPIC_API_KEY` set empty, every `ANTHROPIC_DEFAULT_*_MODEL` and `ANTHROPIC_SMALL_FAST_MODEL` pinned to the run's model; a subscription token is refused with `CredentialMismatch` | `-c model_provider=…` declaring a provider at the root + `/v1`, `wire_api = "responses"`, `env_key = "OPENAI_API_KEY"` | a provider `haliphron-gateway`, package `@opencode/ai/providers/openai-compatible`, `baseURL` = the root + `/v1`, the run's model declared on it | `GOOGLE_GEMINI_BASE_URL` = the root, which has to serve the Gemini API (`/v1beta/models/…`); the run's model declared in `customModels`, and subagents kept on it |
+| model gateway (`llm-base-url`) | `ANTHROPIC_BASE_URL` = the root, the key as `ANTHROPIC_AUTH_TOKEN` only, `ANTHROPIC_API_KEY` set empty, every `ANTHROPIC_DEFAULT_*_MODEL` and `ANTHROPIC_SMALL_FAST_MODEL` pinned to the run's model; a subscription token is refused with `CredentialMismatch` | `-c model_provider=…` declaring a provider at the root + `/v1`, `wire_api = "responses"`, `env_key = "OPENAI_API_KEY"`; a Codex access token is refused with `CredentialMismatch` | a provider `haliphron-gateway`, package `@opencode/ai/providers/openai-compatible`, `baseURL` = the root + `/v1`, the run's model declared on it | `GOOGLE_GEMINI_BASE_URL` = the root, which has to serve the Gemini API (`/v1beta/models/…`); the run's model declared in `customModels`, and subagents kept on it |
 | model name | `provider/` stripped; passed as written when there is a gateway, which routes by it | the same | passed as written — the qualifier is how opencode picks the provider; a bare `claude-*`, `gpt-*`/`o*`, `gemini-*` is qualified for it; behind a gateway, `haliphron-gateway/<as written>` | `provider/` stripped; passed as written when there is a gateway |
 | `toolPolicy.allow` | `--allowedTools` | `enabled_tools` on the MCP server + the sandbox mode | `allow` rules — see below | the hook's rules — see below |
 | `toolPolicy.deny` | `--disallowedTools` | `disabled_tools` on the server | `deny` rules, last | the same |
@@ -1107,6 +1107,26 @@ grant **different powers**, and that is a security hole, not a cosmetic
 discrepancy. The table above is normative, and an equivalence test against it is
 mandatory: for every role in the fixture, compare the effective set of permitted
 operations on every runtime.
+
+### codex signed in to a ChatGPT workspace
+
+A Codex access token signs codex in as the workspace member who created it, and
+the CLI then brings that member's account into the run: their connectors as one
+more MCP server, and the plugins installed in their account. The role allowed
+neither. So with such a token, and only then, `codex exec` is started with
+`--disable apps --disable remote_plugin`, and with `--disable plugins` unless
+the `plugins` phase installed something.
+
+`--disable remote_plugin` alone does not keep the account's plugins out, and
+`--disable plugins` also turns off the role's own. **A run whose role installs
+plugins therefore still loads the account's.**
+
+The workspace's managed Codex policies apply to the run as well. When they
+cannot be fetched, the CLI does not start.
+
+A token OpenAI refuses leaves `codex exec` without a login: it exits 1 with
+`Not logged in` on stderr and advice to set `CODEX_API_KEY`. The failure message
+says that the token was refused.
 
 ### opencode's rules
 
@@ -1975,6 +1995,9 @@ needs a kubelet.
 - [ ] `usage.rateLimits` holds the last reading of each window of a Claude subscription, and is absent for a key billed per token
 - [ ] each reading in `usage.rateLimits` has `observedAt`, when the agent was told
 - [ ] with a Claude subscription key, claude-code runs with `--output-format stream-json --verbose`, and with any other key with `--output-format json`
+- [ ] with a Codex access token, codex gets `CODEX_ACCESS_TOKEN` and neither `CODEX_API_KEY` nor `OPENAI_API_KEY`, and starts with `apps`, `remote_plugin` and, when no plugin was installed, `plugins` disabled; with an API key nothing is disabled
+- [ ] `CODEX_HOME` exists before the first `codex` command, those of the `plugins` phase included
+- [ ] a Codex access token with another agent or with a gateway → 30, `CredentialMismatch`, before the model is started
 - [ ] of the stream only a complete result object and plain text reach the log and the result; an event, a piece of one or an oversized one never does
 
 **Timeout and signals:**

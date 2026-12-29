@@ -43,8 +43,11 @@ func (h *harness) putKey(t *testing.T, name, value string, agents ...string) {
 	t.Helper()
 	admin := h.Token(store.ScopeAdmin)
 	typ := "api_key"
-	if runv1.IsClaudeOAuthToken(value) {
+	switch runv1.SubscriptionTokenAgent(value) {
+	case runv1.AgentClaudeCode:
 		typ = "oauth_token"
+	case runv1.AgentCodex:
+		typ = "codex_access_token"
 	}
 	if status := h.call(t, admin, http.MethodPut, "/api/v1/model-credentials/"+name,
 		map[string]any{"type": typ, "value": value, "agents": agents}, nil); status != http.StatusOK {
@@ -299,6 +302,33 @@ func TestASubscriptionTokenIsForClaudeCodeOnly(t *testing.T) {
 		"type": "oauth_token", "value": "sk-ant-oat01-abc", "agents": []string{"claude-code", "codex"},
 	}, nil); status != http.StatusUnprocessableEntity {
 		t.Errorf("an OAuth token for codex: status %d, want 422", status)
+	}
+}
+
+// A Codex access token works with codex only, and its list of agents cannot be
+// widened later without sending the token again.
+func TestACodexAccessTokenIsForCodexOnly(t *testing.T) {
+	h := newHarness(t)
+	admin := h.Token(store.ScopeAdmin)
+	const path = "/api/v1/model-credentials/workspace"
+	if status := h.call(t, admin, http.MethodPut, path, map[string]any{
+		"type": "codex_access_token", "value": "at-abc", "agents": []string{"codex", "opencode"},
+	}, nil); status != http.StatusUnprocessableEntity {
+		t.Errorf("a Codex token for opencode: status %d, want 422", status)
+	}
+
+	h.putKey(t, "workspace", "at-abc", "codex")
+	var got map[string]any
+	if status := h.call(t, admin, http.MethodPut, path,
+		map[string]any{"agents": []string{"codex"}, "description": "CI"}, &got); status != http.StatusOK {
+		t.Fatalf("describe the key: status %d", status)
+	}
+	if got["type"] != "codex_access_token" {
+		t.Errorf("the stored token reads back as %v", got["type"])
+	}
+	if status := h.call(t, admin, http.MethodPut, path,
+		map[string]any{"agents": []string{"codex", "claude-code"}}, nil); status != http.StatusUnprocessableEntity {
+		t.Errorf("claude-code added to a Codex token: status %d, want 422", status)
 	}
 }
 

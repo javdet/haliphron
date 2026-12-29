@@ -1386,7 +1386,8 @@ writes overlap:
 
 **An installation upgraded from a single key keeps it.** The first time keys are
 read, the secret named by `HALIPHRON_LLM_SECRET` becomes the key `default`, for
-every agent (or for `claude-code` alone if it is a subscription token), and the
+every agent (or for one agent alone if it is a subscription token: `claude-code` for a Claude
+one, `codex` for a Codex access token), and the
 default of each. This happens only while `model_credentials` is empty, under the
 same lock, so two replicas cannot both do it.
 

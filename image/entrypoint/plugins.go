@@ -103,6 +103,7 @@ func phasePlugins(ctx context.Context, r *Run) error {
 				missingPlugin{what: "the plugin " + id, reason: "it did not install"})
 			continue
 		}
+		r.pluginsInstalled = true
 		r.logf("plugins: installed %s", id)
 	}
 	return nil

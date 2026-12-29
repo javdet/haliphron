@@ -535,10 +535,15 @@ func (codex) Name() runv1.AgentType { return runv1.AgentCodex }
 
 func (codex) Env(r *Run) []string {
 	env := append(baseEnv(r),
-		"OPENAI_API_KEY="+r.secrets.LLMAPIKey,
 		"OPENAI_MODEL="+r.modelID(),
 		"CODEX_HOME="+filepath.Join(r.layout.Home, ".codex"),
 	)
+	if r.usesCodexAccessToken() {
+		// Alone: the CLI prefers CODEX_API_KEY, and would send this token as
+		// an API key.
+		return append(env, "CODEX_ACCESS_TOKEN="+r.secrets.LLMAPIKey)
+	}
+	env = append(env, "OPENAI_API_KEY="+r.secrets.LLMAPIKey)
 	if r.gateway() == "" {
 		// The only variable `codex exec` signs in to OpenAI with: given
 		// OPENAI_API_KEY alone it is not logged in. Behind a gateway the
@@ -547,6 +552,31 @@ func (codex) Env(r *Run) []string {
 		env = append(env, "CODEX_API_KEY="+r.secrets.LLMAPIKey)
 	}
 	return env
+}
+
+// usesCodexAccessToken is a run signed in as a member of a ChatGPT workspace.
+func (r *Run) usesCodexAccessToken() bool { return runv1.IsCodexAccessToken(r.secrets.LLMAPIKey) }
+
+// codexAccountArgs keeps the token owner's ChatGPT account out of the run, or
+// returns nothing for an API key, which has no such account.
+//
+// Signed in to ChatGPT, codex connects the owner's connectors (their mail,
+// their drive) as one more MCP server, and downloads the plugins installed in
+// their account. The role allowed neither, and the agent is untrusted.
+//
+// Turning remote_plugin off does not stop the download: only turning plugins
+// off does, and that takes the role's own with it. So a run that installed
+// some keeps the feature, and the account's plugins with it;
+// docs/how-to/provide-run-credentials.md says what to do about that.
+func codexAccountArgs(r *Run) []string {
+	if !r.usesCodexAccessToken() {
+		return nil
+	}
+	args := []string{"--disable", "apps", "--disable", "remote_plugin"}
+	if !r.pluginsInstalled {
+		args = append(args, "--disable", "plugins")
+	}
+	return args
 }
 
 func (codex) PrepareMCP(r *Run) ([]string, error) {
@@ -645,6 +675,7 @@ func (codex) Launch(r *Run) Command {
 		args = append(args, "--add-dir", dir)
 	}
 	args = append(args, codexGatewayArgs(r.gateway())...)
+	args = append(args, codexAccountArgs(r)...)
 	if model := r.modelID(); model != "" {
 		args = append(args, "-m", model)
 	}

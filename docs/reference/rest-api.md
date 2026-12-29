@@ -1463,7 +1463,8 @@ Scope: `runs:read`.
 
 The first time this list is read on an installation that had a single key,
 that key becomes the key `default`, for every agent, and the default of each.
-A Claude subscription token becomes a key for `claude-code` only.
+A Claude subscription token becomes a key for `claude-code` only, and a Codex
+access token for `codex` only.
 
 ### `GET /api/v1/model-credentials/{name}/limits`
 
@@ -1505,7 +1506,7 @@ value is stored as the managed secret `model-credential-<name>`.
 |---|---|---|
 | `agents` | array | required: one or more of `claude-code`, `codex`, `opencode`, `antigravity` |
 | `description` | string | optional, up to 1024 bytes |
-| `type` | string | `api_key` or `oauth_token`; required with `value` or `ref` |
+| `type` | string | `api_key`, `oauth_token` or `codex_access_token`; required with `value` or `ref` |
 | `value` | string | the key itself |
 | `ref` | string | a pointer into an external manager |
 | `base_url` | string | optional gateway root, with the same rules as below |
@@ -1516,7 +1517,8 @@ value is stored as the managed secret `model-credential-<name>`.
   `base_url` without a key is refused with `422`.
 - A `value` whose shape contradicts `type` is refused with `422`, and
   `base_url` follows the rules of [`PUT /api/v1/model-credential`](#put-apiv1model-credential).
-- An `oauth_token` may list `claude-code` only, and takes no `base_url`.
+- An `oauth_token` may list `claude-code` only, a `codex_access_token` `codex`
+  only, and neither takes a `base_url`.
 - Taking an agent off a key is refused with `409 credential_in_use` while the
   key is that agent's default or a role of that agent uses it.
 
@@ -1564,7 +1566,7 @@ installation's default agent (`HALIPHRON_DEFAULT_AGENT`), without its value.
 | `secret_name` | string | the stored secret that holds the value. With no key yet, the name that will be taken over: `HALIPHRON_LLM_SECRET`, `llm-api-key` by default |
 | `configured` | boolean | whether a secret by that name is stored |
 | `kind` | string | `managed` or `referenced`; absent when not configured |
-| `type` | string | `api_key` or `oauth_token`, derived from the value; absent for a reference or a value this process cannot decrypt |
+| `type` | string | `api_key`, `oauth_token` or `codex_access_token`, derived from the value; absent for a reference or a value this process cannot decrypt |
 | `ref` | string | the reference, for a referenced secret |
 | `base_url` | string | the root of the gateway the key belongs to, such as `https://openrouter.ai/api`; absent when the CLIs talk to their own providers |
 | `updated_at` | timestamp | |
@@ -1582,23 +1584,24 @@ no default yet. Kept so older scripts still work; prefer the calls above.
 
 | Field | Type | Meaning |
 |---|---|---|
-| `type` | string | required: `api_key` or `oauth_token` |
+| `type` | string | required: `api_key`, `oauth_token` or `codex_access_token` |
 | `value` | string | the credential, trimmed before it is stored |
 | `ref` | string | a pointer into an external manager |
 | `base_url` | string | optional: the root of a model gateway, such as `https://openrouter.ai/api` |
 
 Exactly one of `value` and `ref`. A `value` whose shape contradicts `type` is
-refused with `422`: an `oauth_token` starts with `sk-ant-oat`, and an
-`api_key` does not. Returns `200` with the same body as the `GET`.
+refused with `422`: an `oauth_token` starts with `sk-ant-oat`, a
+`codex_access_token` starts with `at-` or is a JWT that OpenAI issued for Codex,
+and an `api_key` is neither. Returns `200` with the same body as the `GET`.
 
 `base_url` is stored with the key and replaced with it: a `PUT` without one
 clears the stored endpoint, and so does a `PUT /api/v1/secrets/{name}` of the
 same secret. It must be an `http` or `https` URL with no credentials, query or
 fragment, and it is the gateway's root — a value ending in `/v1` is refused
 with `422`, because claude-code appends `/v1/messages` itself, antigravity
-`/v1beta/models/…`, and codex and opencode are given the root plus `/v1`. A trailing slash is dropped. An `oauth_token` with a
-`base_url` is refused with `422`: a subscription token authenticates to
-Anthropic only.
+`/v1beta/models/…`, and codex and opencode are given the root plus `/v1`. A trailing slash is dropped. An `oauth_token` or a
+`codex_access_token` with a `base_url` is refused with `422`: such a token
+authenticates to its own provider only.
 
 ### `GET /api/v1/git-credential`
 

@@ -32,24 +32,54 @@ type Kind = 'managed' | 'referenced'
 
 /** The prefix of a Claude subscription token; the backend and the pod test the same one. */
 const OAUTH_PREFIX = 'sk-ant-oat'
+/** The same for a Codex access token, which may also be a JWT with this issuer. */
+const CODEX_PREFIX = 'at-'
+const CODEX_ISSUER = 'https://chatgpt.com/codex-backend/agent-identity'
 
 const TYPE_LABEL: Record<ModelCredentialType, string> = {
   api_key: 'API key',
   oauth_token: 'Claude subscription (OAuth)',
+  codex_access_token: 'Codex access token',
+}
+
+/** The one agent a type of token works with. An API key is not tied to one. */
+const TOKEN_AGENT: Partial<Record<ModelCredentialType, AgentType>> = {
+  oauth_token: 'claude-code',
+  codex_access_token: 'codex',
+}
+
+const VALUE_FIELD: Record<ModelCredentialType, { label: string; placeholder: string }> = {
+  api_key: { label: 'API key', placeholder: 'sk-ant-api03-…' },
+  oauth_token: { label: 'OAuth token', placeholder: 'sk-ant-oat01-…' },
+  codex_access_token: { label: 'Access token', placeholder: 'at-…' },
+}
+
+/** The type of a pasted value, as the backend and the pod tell it. */
+function typeOf(value: string): ModelCredentialType {
+  if (value.startsWith(OAUTH_PREFIX)) return 'oauth_token'
+  if (value.startsWith(CODEX_PREFIX)) return 'codex_access_token'
+  const parts = value.split('.')
+  if (parts.length === 3) {
+    try {
+      const claims = JSON.parse(atob(parts[1].replace(/-/g, '+').replace(/_/g, '/')))
+      if (claims?.iss === CODEX_ISSUER) return 'codex_access_token'
+    } catch {
+      // Not a JWT.
+    }
+  }
+  return 'api_key'
 }
 
 /** What is wrong with a pasted value for the chosen type, before the backend says the same. */
 function mismatch(type: ModelCredentialType, value: string): string | undefined {
   const v = value.trim()
   if (!v) return undefined
-  const oauth = v.startsWith(OAUTH_PREFIX)
-  if (type === 'oauth_token' && !oauth) {
-    return `Not an OAuth token: those start with ${OAUTH_PREFIX}… and come from \`claude setup-token\`.`
-  }
-  if (type === 'api_key' && oauth) {
-    return 'This is a Claude subscription token, not an API key. Choose “Claude subscription (OAuth)”.'
-  }
-  return undefined
+  const got = typeOf(v)
+  if (got === type) return undefined
+  if (got !== 'api_key') return `This is another kind of key. Choose “${TYPE_LABEL[got]}”.`
+  return type === 'oauth_token'
+    ? `Not an OAuth token: those start with ${OAUTH_PREFIX}… and come from \`claude setup-token\`.`
+    : `Not a Codex access token: those start with ${CODEX_PREFIX}… and come from the ChatGPT workspace.`
 }
 
 /** What is wrong with a gateway endpoint, before the backend says the same. Empty is no gateway. */
@@ -93,16 +123,17 @@ function ModelKeyDialog({ existing, onClose }: { existing?: NamedModelCredential
   const [ref, setRef] = useState(existing?.ref ?? '')
   const [baseURL, setBaseURL] = useState(existing?.base_url ?? '')
 
-  const oauth = (replaceKey ? type : existing?.type) === 'oauth_token'
+  const tokenType = replaceKey ? type : existing?.type
+  const onlyAgent = tokenType && TOKEN_AGENT[tokenType]
   const badName = name && !NAME_PATTERN.test(name) ? 'Lowercase letters, digits and dashes; up to 63.' : undefined
   const badAgents =
     agents.length === 0
       ? 'Pick at least one agent.'
-      : oauth && agents.some((a) => a !== 'claude-code')
-        ? 'A Claude subscription token works with claude-code only.'
+      : onlyAgent && agents.some((a) => a !== onlyAgent)
+        ? `This type of key works with ${onlyAgent} only.`
         : undefined
   const wrong = replaceKey && kind === 'managed' ? mismatch(type, value) : undefined
-  // A subscription token is good at Anthropic only, so it never has a gateway.
+  // A subscription token is good at its own provider only, so it never has a gateway.
   const endpoint = replaceKey && type === 'api_key' ? baseURL.trim() : ''
   const badEndpoint = endpointProblem(endpoint)
   const keyReady = !replaceKey || (kind === 'managed' ? value.trim().length > 0 && !wrong : ref.trim().length > 0)
@@ -193,6 +224,12 @@ function ModelKeyDialog({ existing, onClose }: { existing?: NamedModelCredential
                 A provider key (<span className="mono">sk-ant-api…</span>, <span className="mono">sk-proj-…</span>) or
                 a gateway’s token. Billed per token by the provider.
               </>
+            ) : type === 'codex_access_token' ? (
+              <>
+                An access token created in a ChatGPT Business or Enterprise workspace. Works for codex only, and runs
+                act as the member who created it. The agent can read the token: give it a short expiry, and prefer a
+                member with no connectors or plugins of their own.
+              </>
             ) : (
               <>
                 Run <span className="mono">claude setup-token</span> on a machine signed in to a Pro or Max plan and
@@ -215,7 +252,7 @@ function ModelKeyDialog({ existing, onClose }: { existing?: NamedModelCredential
 
           {kind === 'managed' ? (
             <Field
-              label={type === 'oauth_token' ? 'OAuth token' : 'API key'}
+              label={VALUE_FIELD[type].label}
               error={wrong}
               hint="Encrypted under a key of its own. No endpoint can read it back."
             >
@@ -223,7 +260,7 @@ function ModelKeyDialog({ existing, onClose }: { existing?: NamedModelCredential
                 type="password"
                 value={value}
                 autoComplete="off"
-                placeholder={type === 'oauth_token' ? 'sk-ant-oat01-…' : 'sk-ant-api03-…'}
+                placeholder={VALUE_FIELD[type].placeholder}
                 onChange={(e) => setValue(e.target.value)}
               />
             </Field>
