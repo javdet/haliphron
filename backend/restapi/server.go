@@ -167,9 +167,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET "+BasePath+"/tracker-triggers/{id}/deliveries",
 		s.scoped(store.ScopeRunsRead, s.listTrackerDeliveries))
 	// The deliveries: outside the scopes, authenticated by the trigger's own
-	// credential in app. The prefix is what an installation publishes to the
-	// internet for a cloud tracker, so nothing but deliveries is ever served
-	// under it.
+	// credential in app. Nothing but deliveries is served under the prefix, so
+	// that a proxy can treat it apart from the rest of the API.
 	mux.HandleFunc("POST "+HooksPath+"/{kind}/{id}", s.receiveTracker)
 
 	// Locks are set by agents through MCP. Reading them is runs:read; the

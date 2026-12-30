@@ -2,7 +2,7 @@
 
 Haliphron runs headless coding agents — claude-code, codex, opencode, antigravity — as one-shot
 Kubernetes Jobs, or as containers on a single Docker host, on request from REST, MCP,
-Slack, Mattermost, Telegram, an Alertmanager alert, a schedule or a UI. It is delivered
+Slack, Mattermost, Telegram, an Alertmanager alert, a Jira rule, a schedule or a UI. It is delivered
 on-prem and single-tenant, as two Helm charts and a Docker host bundle.
 
 The documentation is in four parts, and which one you want depends on what you
@@ -21,7 +21,7 @@ Start here if Haliphron is new to you.
 Recipes for people at work: installing the control plane, registering a
 cluster, submitting runs, continuing one as a conversation, defining roles,
 managing credentials, limiting the repositories runs may name, connecting chat
-bots and Alertmanager, and working out why a run failed.
+bots, Alertmanager and Jira, and working out why a run failed.
 
 Start here if you know what you want and need the steps.
 

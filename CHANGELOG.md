@@ -11,8 +11,9 @@ of `VERSION`, and it is the tag of the published images.
   instruction and limits, and gives the rule a URL and a credential of its own. The
   agent gets the issue's fields and description; access to Jira is optional and is
   the role's to have. An issue is worked on once at a time: events that arrive
-  meanwhile are recorded and skipped. Over REST only for now
-  (`/api/v1/tracker-triggers`). Migration `0044`.
+  meanwhile are recorded and skipped. **Jira** in the UI, or
+  `/api/v1/tracker-triggers`; see `docs/how-to/connect-jira.md`. Runs can be filtered
+  by issue. Migration `0044`.
 
 ## 0.9.1 — 2026-12-29
 

@@ -295,7 +295,7 @@ reads the issue's runs, their waiting deferred work and the limits in one statem
 run being fired is seen by neither half. A child takes `tracker_trigger_id` and the issue from its parent's
 row in the insert, so "busy" is the whole tree. The limits count `tracker_deliveries`, never `runs`: a
 deleted run must not give the trigger another. The backend never calls the tracker, never logs or stores the
-body, and serves nothing but deliveries under `/api/v1/hooks/`, the one prefix published to the internet.
+body, and serves nothing but deliveries under `/api/v1/hooks/`.
 
 **Telegram has one poller, a journal instead of history, and an allow-list.** Telegram refuses a
 second concurrent `getUpdates`, so one API replica polls, holding a session advisory lock
