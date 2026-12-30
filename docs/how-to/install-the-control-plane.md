@@ -148,7 +148,7 @@ loop, the retention reapers, run-note maintenance and the analytics loop: with
 no `cluster` or `all` release, schedules never fire and nothing is ever
 deleted.
 
-The chat bots (Mattermost, Slack, Telegram) and the Alertmanager endpoint run
+The chat bots (Mattermost, Slack, Telegram) and the Alertmanager and Jira endpoints run
 beside the public API, so they belong to the `api` release.
 
 ## Next

@@ -132,6 +132,10 @@ type submitLinks struct {
 	// chatAlert is the reply the alert's run owes in the receiver's chat
 	// channel.
 	chatAlert *store.ChatAlertReply
+	// trackerTrigger is the tracker trigger whose rule asked for the run, and
+	// tracker the issue it is for.
+	trackerTrigger runv1.ULID
+	tracker        *store.TrackerFire
 }
 
 // prepared is a request that passed admission's rules: its id, its spec, and
@@ -317,6 +321,9 @@ func (s *Service) submit(ctx context.Context, req run.SubmitRequest, links submi
 		AlertFire:       links.alert,
 		ChatAlertReply:  links.chatAlert,
 
+		TrackerTriggerID: links.trackerTrigger,
+		TrackerFire:      links.tracker,
+
 		Inputs: inputs,
 	}); err != nil {
 		if len(inputs) > 0 {
@@ -351,7 +358,8 @@ func (s *Service) submit(ctx context.Context, req run.SubmitRequest, links submi
 			"agent": spec.Agent, "model": spec.Model, "role": req.Role,
 			"repo": spec.Repo.URL, "extra_repos": len(spec.ExtraRepos), "via": req.CreatedVia, "parent": string(req.ParentRunID),
 			"schedule": string(links.schedule), "deferred": string(links.deferred),
-			"alert_receiver": string(links.alertReceiver), "inputs": len(inputs),
+			"alert_receiver": string(links.alertReceiver), "tracker_trigger": string(links.trackerTrigger),
+			"inputs":           len(inputs),
 			"model_credential": p.modelCredential,
 		},
 	}); err != nil {
@@ -392,8 +400,9 @@ func actorKindFor(via string) string {
 		return "agent"
 	case "ui", "slack", "mattermost", "telegram":
 		return "user"
-	case "schedule", "alertmanager":
-		// The fire is the scheduler's own, or the alert receiver's; the
+	case "schedule", "alertmanager", "jira":
+		// The fire is the scheduler's own, the alert receiver's or the
+		// tracker trigger's; the
 		// person who created either is in its audit record, not here.
 		return "system"
 	default:

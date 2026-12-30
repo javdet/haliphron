@@ -13,7 +13,7 @@
 
 Run headless coding agents — claude-code, codex, opencode, antigravity — as one-shot Kubernetes Jobs,
 or as containers on a single Docker host, on request from a REST API, MCP, a chat bot
-(Mattermost, Slack, Telegram), an Alertmanager alert, a schedule or a web UI.
+(Mattermost, Slack, Telegram), an Alertmanager alert, a Jira rule, a schedule or a web UI.
 
 An agent starts, does the work in a repository — opening a pull request itself
 when its task calls for one — and dies. Haliphron admits the request, places it
@@ -62,7 +62,7 @@ Full documentation is in [`docs/`](docs/).
 - **[How-to guides](docs/how-to/)** — installing the control plane,
   registering clusters, submitting runs, continuing one as a conversation,
   defining roles, managing credentials, limiting the repositories runs may name,
-  connecting chat bots and Alertmanager, diagnosing failures.
+  connecting chat bots, Alertmanager and Jira, diagnosing failures.
 - **[Reference](docs/reference/)** — the REST API, the MCP tools, every
   environment variable and Helm value, the role spec, and the statuses and
   exit codes a run is described in.

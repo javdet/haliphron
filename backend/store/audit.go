@@ -62,6 +62,12 @@ const (
 	AuditAlertSuppressionCleared   = "alert_receiver.suppression_cleared"
 	AuditAlertReceiverFired        = "alert_receiver.fired"
 
+	AuditTrackerTriggerCreated      = "tracker_trigger.created"
+	AuditTrackerTriggerUpdated      = "tracker_trigger.updated"
+	AuditTrackerTriggerDeleted      = "tracker_trigger.deleted"
+	AuditTrackerTriggerTokenRotated = "tracker_trigger.token_rotated"
+	AuditTrackerTriggerFired        = "tracker_trigger.fired"
+
 	AuditLockSet        = "lock.set"
 	AuditLockUnset      = "lock.unset"
 	AuditLockForceUnset = "lock.force_unset"

@@ -2,7 +2,7 @@
 
 Haliphron runs headless coding agents as one-shot Kubernetes Jobs, on request
 from REST, MCP, a chat bot (Mattermost, Slack or Telegram), an Alertmanager
-alert, a schedule or a UI. It is delivered on-prem, single-tenant, as two Helm
+alert, a Jira rule, a schedule or a UI. It is delivered on-prem, single-tenant, as two Helm
 charts, plus an install bundle for a single Docker host.
 
 That last sentence does more work than it looks. It is why there are two
@@ -40,6 +40,7 @@ C4Context
   System_Ext(mcpext, "External MCP servers", "Extra tools an agent may be given")
   System_Ext(chat, "Chat platforms", "Mattermost, Slack, Telegram")
   System_Ext(alertmanager, "Prometheus Alertmanager", "Sends alerts to a receiver")
+  System_Ext(jira, "Jira Cloud", "An automation rule sends issues to a trigger")
 
   Rel(operator, haliphron, "Configures", "HTTPS")
   Rel(engineer, haliphron, "Submits runs to", "HTTPS")
@@ -47,6 +48,7 @@ C4Context
   Rel(chatuser, chat, "Asks the bot in")
   BiRel(haliphron, chat, "Reads requests from and answers in", "WebSocket, webhooks, Bot API")
   Rel(alertmanager, haliphron, "Delivers alerts to", "Webhook over HTTPS")
+  Rel(jira, haliphron, "Delivers issues to", "Webhook over HTTPS")
   Rel_Back(haliphron, clusters, "Fetch work from and report back to", "HTTPS")
   Rel(clusters, forge, "Clone from; the agent pushes and opens pull requests", "HTTPS")
   Rel(clusters, llm, "Send prompts to", "HTTPS")

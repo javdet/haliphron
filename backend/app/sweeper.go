@@ -253,6 +253,14 @@ func (s *Service) RunReaper(ctx context.Context, interval time.Duration) {
 			if deliveries > 0 || fingerprints > 0 {
 				s.log.Info("alert history purged", "deliveries", deliveries, "fingerprints", fingerprints)
 			}
+			n, err = s.PurgeTrackerDeliveries(ctx)
+			if err != nil && !ctxDone(ctx) {
+				s.log.Error("purge failed", "error", err)
+				continue
+			}
+			if n > 0 {
+				s.log.Info("tracker deliveries purged", "rows", n)
+			}
 			// Inputs stored by an admission whose run was never inserted.
 			cleared, err := s.SweepOrphanInputs(ctx)
 			if err != nil && !ctxDone(ctx) {

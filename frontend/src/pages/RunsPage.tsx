@@ -18,6 +18,7 @@ function useFilter(): [RunFilter, (next: Partial<RunFilter>) => void] {
       role: params.get('role') ?? '',
       agent: params.get('agent') ?? '',
       cluster_id: params.get('cluster_id') ?? '',
+      issue_key: params.get('issue_key') ?? '',
       q: params.get('q') ?? '',
     }),
     [params],
@@ -27,7 +28,7 @@ function useFilter(): [RunFilter, (next: Partial<RunFilter>) => void] {
     const merged = { ...filter, ...next }
     const out = new URLSearchParams()
     merged.status?.forEach((s) => out.append('status', s))
-    for (const key of ['role', 'agent', 'cluster_id', 'q'] as const) {
+    for (const key of ['role', 'agent', 'cluster_id', 'issue_key', 'q'] as const) {
       const value = merged[key]
       if (value) out.set(key, value)
     }
@@ -95,6 +96,14 @@ function Filters({
                 </option>
               ))}
             </select>
+          </Field>
+          <Field label="Issue">
+            <input
+              className="mono"
+              value={filter.issue_key ?? ''}
+              placeholder="DO-123"
+              onChange={(e) => update({ issue_key: e.target.value.trim().toUpperCase() })}
+            />
           </Field>
         </div>
       </div>
@@ -199,7 +208,14 @@ export function RunsPage() {
                       <StatusBadge status={run.status} />
                     </td>
                     <td>
-                      <div className="mono small">{run.run_id}</div>
+                      <div className="mono small">
+                        {run.run_id}
+                        {run.issue_key && (
+                          <span className="badge" style={{ marginLeft: 6 }}>
+                            {run.issue_key}
+                          </span>
+                        )}
+                      </div>
                       {run.result_summary && <div className="small muted trunc">{run.result_summary}</div>}
                     </td>
                     <td className="nowrap">{run.role || <span className="faint">—</span>}</td>

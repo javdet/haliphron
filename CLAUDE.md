@@ -6,8 +6,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Haliphron runs headless coding agents (claude-code, codex, opencode, antigravity) as one-shot Kubernetes Jobs — or as
 containers on one Docker host, through the second controller in `dockerhost/` — on
-request from REST, MCP, a chat bot (Mattermost, Slack, Telegram), an Alertmanager alert, a
-schedule or a UI, and orchestrates them into workflows. On-prem, single tenant, delivered as
+request from REST, MCP, a chat bot (Mattermost, Slack, Telegram), an Alertmanager alert, a Jira
+automation rule, a schedule or a UI, and orchestrates them into workflows. On-prem, single tenant, delivered as
 two Helm charts, plus an install bundle for the Docker host runtime (`deploy/dockerhost/`).
 
 The repository is currently phase 1 of five (see section 19 of `docs/architecture.md`): the
@@ -285,8 +285,17 @@ transaction; a fingerprint it does not return was claimed by another run, and th
 back with `AlertSettledError`. That is what makes concurrent Alertmanager deliveries, across
 replicas and HA peers, carry each alert in one run per window. Never write `suppressed_until` from
 another path; the only other writes are deletes (an operator's "clear suppression", and retention of
-rows long expired), which can cause an extra run and never a lost one. The delivery endpoint is the
-one REST route outside `scoped`: it authenticates with the receiver's own `hla_` credential in app.
+rows long expired), which can cause an extra run and never a lost one. The delivery endpoint, like a
+tracker trigger's, is outside `scoped`: it authenticates with the receiver's own `hla_` credential in app.
+
+**An issue has one piece of work at a time, and only `linkTrackerFire` decides it.** A Jira rule's event
+starts a run through a tracker trigger (`app/trackers.go`; `app/trackerjira.go` alone knows Jira's format).
+`linkTrackerFire` (`backend/store/trackers.go`) runs in `InsertRun`, takes the trigger's row lock first, and
+reads the issue's runs, their waiting deferred work and the limits in one statement: split it and a deferred
+run being fired is seen by neither half. A child takes `tracker_trigger_id` and the issue from its parent's
+row in the insert, so "busy" is the whole tree. The limits count `tracker_deliveries`, never `runs`: a
+deleted run must not give the trigger another. The backend never calls the tracker, never logs or stores the
+body, and serves nothing but deliveries under `/api/v1/hooks/`.
 
 **Telegram has one poller, a journal instead of history, and an allow-list.** Telegram refuses a
 second concurrent `getUpdates`, so one API replica polls, holding a session advisory lock

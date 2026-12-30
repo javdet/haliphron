@@ -175,7 +175,7 @@ graph TB
 
 | Component | Technology | Responsibility |
 |---|---|---|
-| `haliphron-backend` | Go + stdlib `net/http` (gin was planned and never used) | REST API, MCP server, chat adapters (Mattermost, Slack, Telegram), the Alertmanager receiver, BFF, workflow engine (phase 3, not built), scheduler, cluster assignment, work leasing, the run registry, policies and limits, role rendering, secret management |
+| `haliphron-backend` | Go + stdlib `net/http` (gin was planned and never used) | REST API, MCP server, chat adapters (Mattermost, Slack, Telegram), the Alertmanager receiver, Jira triggers, BFF, workflow engine (phase 3, not built), scheduler, cluster assignment, work leasing, the run registry, policies and limits, role rendering, secret management |
 | `haliphron-controller` | Go + controller-runtime | Leasing work from the backend, materializing the Secret/ConfigMap/CR, reconciling `AgentRun` → Job, classifying failures, auto-retrying the infrastructure class, reporting status, executing management commands, GC |
 | `haliphron-frontend` | React + TS + Vite | Configuring clusters, roles and workflows; observing runs, logs and statistics |
 | `haliphron-dockerhost` | Go + the Docker Engine API + SQLite | The second runtime: the controller's job on one Linux host with Docker, agents as containers (section 19) |
@@ -723,7 +723,7 @@ audit_log(id, at, actor, actor_kind, action, subject_kind, subject_id, payload j
 -- chat_integrations, chat_triggers, chat_journal (the chat bots); run_retention,
 -- token_retention, run_limits, repository_policy; resource_locks, deferred_runs; run_inputs,
 -- run_input_uploads; run_notes; alert_receivers, alert_fingerprints,
--- alert_deliveries; model_credentials, model_credential_defaults; run_analytics,
+-- alert_deliveries; tracker_triggers, tracker_deliveries; model_credentials, model_credential_defaults; run_analytics,
 -- analytics_settings, analytics_state, analytics_totals, analytics_durations.
 -- And columns, among them clusters.runtime_kind and .environments, runs.lineage,
 -- and allowed_roles on runs, api_tokens and schedules, and runs.startable_roles.
@@ -1150,7 +1150,7 @@ GET/POST/PUT/DELETE /api/v1/mcp-servers                                      -- 
 ```
 
 The API as built has more than this inventory — run attempts and inputs,
-statistics, retention and limits settings, alert receivers, locks and deferred
+statistics, retention and limits settings, alert receivers, tracker triggers, locks and deferred
 runs, secrets, model and git credentials, chat integrations and tokens — and its
 reference is [the REST API](reference/rest-api.md).
 
@@ -1447,7 +1447,7 @@ Controller:
 - `haliphron_agentrun_retries_total{failure_class}` — a rising share of `infra` means a cluster problem, a rising `agent` means a problem with the prompts or the models
 - `haliphron_backend_unreachable_seconds_total` — the accumulated time spent working blind
 
-The list above is the plan; the names that exist are different. The backend reads every series from the database at scrape time rather than counting in process, so all replicas report the same values (`backend/metrics/metrics.go`): `haliphron_runs{cluster,status}`, `haliphron_run_duration_seconds{cluster}`, `haliphron_run_queue_wait_seconds{cluster}`, the `haliphron_cluster_*` gauges, the per-role `haliphron_agent_*` series (attempts, duration, cost, tokens, turns), gauges for alert receivers, notes and analytics, and `haliphron_stats_up`. The Kubernetes controller exposes controller-runtime's own metrics and none of its own; the Docker host controller has `haliphron_dockerhost_*`. The chart can install a Grafana dashboard (`metrics.dashboard.enabled`).
+The list above is the plan; the names that exist are different. The backend reads every series from the database at scrape time rather than counting in process, so all replicas report the same values (`backend/metrics/metrics.go`): `haliphron_runs{cluster,status}`, `haliphron_run_duration_seconds{cluster}`, `haliphron_run_queue_wait_seconds{cluster}`, the `haliphron_cluster_*` gauges, the per-role `haliphron_agent_*` series (attempts, duration, cost, tokens, turns), gauges for alert receivers, tracker triggers, notes and analytics, and `haliphron_stats_up`. The Kubernetes controller exposes controller-runtime's own metrics and none of its own; the Docker host controller has `haliphron_dockerhost_*`. The chart can install a Grafana dashboard (`metrics.dashboard.enabled`).
 
 ### Tracing
 
@@ -1614,7 +1614,7 @@ The scheduler (shipped early, targeting runs; workflow targets follow phase 3), 
 - Of phase 2, all but the MCP server registry: the `role` phase over the resolution chain, codex, the `output.json` contract, the agent NetworkPolicy and the per-run Secret, the cluster registry and bootstrap tokens in the UI, and the Slack bot — joined by Mattermost and Telegram bots, which answer in the thread through the backend rather than through the agent.
 - Phase 3, the workflow engine, is not started.
 - Of phase 4, the scheduler (targeting runs), the runtime chart as a separate release, an optional Grafana dashboard and the audit log. Placement by labels and capacity, tracing, budgets and platform roles are not built (sections 7, 14 and 15 say what is).
-- Built outside any phase: Alertmanager receivers that start a run per alert group, each alert at most once per suppression window; cooperative resource locks and deferred runs for agents; run notes; run analytics kept beyond a run's retention; runs across several repositories; prepared environments a role mounts read-only; several model keys with a per-role choice; tokens limited to a list of agent roles; sessions; git tokens minted per run by a GitHub App; roles as `AgentRole` manifests; a list of allowed repositories; progress reports; cancelling a run with everything it started; runs that wait for the runs they started; and a limit on the roles an agent may start. Each has its place in the [store contract](contracts/run-store.md) and the [explanation pages](explanation/).
+- Built outside any phase: Alertmanager receivers that start a run per alert group, each alert at most once per suppression window; tracker triggers, which start a run from a Jira automation rule, one at a time per issue; cooperative resource locks and deferred runs for agents; run notes; run analytics kept beyond a run's retention; runs across several repositories; prepared environments a role mounts read-only; several model keys with a per-role choice; tokens limited to a list of agent roles; sessions; git tokens minted per run by a GitHub App; roles as `AgentRole` manifests; a list of allowed repositories; progress reports; cancelling a run with everything it started; runs that wait for the runs they started; and a limit on the roles an agent may start. Each has its place in the [store contract](contracts/run-store.md) and the [explanation pages](explanation/).
 
 ---
 

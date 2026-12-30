@@ -87,6 +87,11 @@ var (
 	descAlertDeliveries = prometheus.NewDesc("haliphron_alert_deliveries_24h",
 		"Alertmanager notifications received in the last 24 hours, by receiver and outcome.",
 		[]string{"receiver", "outcome"}, nil)
+	descTrackerTriggers = prometheus.NewDesc("haliphron_tracker_triggers",
+		"Issue tracker triggers configured, by whether they are enabled.", []string{"enabled"}, nil)
+	descTrackerDeliveries = prometheus.NewDesc("haliphron_tracker_deliveries_24h",
+		"Issue tracker events received in the last 24 hours, by trigger and outcome.",
+		[]string{"trigger", "outcome"}, nil)
 	descChatAlertThreads = prometheus.NewDesc("haliphron_chat_alert_threads_24h",
 		"Alert runs of the last 24 hours that owe a reply in a team-chat channel, by platform and by whether "+
 			"the alert's post was found (found), the search gave up and the answer went out as a new post "+
@@ -153,6 +158,7 @@ func (c *Collector) Describe(ch chan<- *prometheus.Desc) {
 		descCapacity, descFree, descHeartbeat, descClusterStatus,
 		descNotePartitions, descNoteBytes, descNotes, descAuditPartitions, descAuditBytes,
 		descAlertReceivers, descAlertSuppressions, descAlertDeliveries, descChatAlertThreads,
+		descTrackerTriggers, descTrackerDeliveries,
 		descAgentAttempts, descAgentTokens, descAgentCost, descAgentTurns, descAgentDuration,
 		descAnalyticsBytes, descAnalyticsPartitions, descAnalyticsLag, descUp} {
 		ch <- d
@@ -265,6 +271,18 @@ func (c *Collector) series(ctx context.Context) ([]prometheus.Metric, error) {
 	for _, d := range alerts.Deliveries {
 		out = append(out, prometheus.MustNewConstMetric(descAlertDeliveries, prometheus.GaugeValue,
 			float64(d.Count), d.Receiver, d.Outcome))
+	}
+
+	trackers, err := c.service.TrackerUsage(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out = append(out,
+		prometheus.MustNewConstMetric(descTrackerTriggers, prometheus.GaugeValue, float64(trackers.TriggersEnabled), "true"),
+		prometheus.MustNewConstMetric(descTrackerTriggers, prometheus.GaugeValue, float64(trackers.TriggersDisabled), "false"))
+	for _, d := range trackers.Deliveries {
+		out = append(out, prometheus.MustNewConstMetric(descTrackerDeliveries, prometheus.GaugeValue,
+			float64(d.Count), d.Trigger, d.Outcome))
 	}
 
 	threads, err := c.service.ChatAlertThreadUsage(ctx)

@@ -58,6 +58,8 @@ What callers do, whether that caller is a person, a script or another agent.
 - [Route Alertmanager alerts to agents](route-alertmanager-alerts.md) — each
   Prometheus Alertmanager notification starts a run under one role, and the
   same alert is throttled for a window.
+- [Start agents from Jira issues](connect-jira.md) — a Jira automation rule
+  starts a run when an issue moves into work, one at a time per issue.
 
 ## When something has gone wrong
 

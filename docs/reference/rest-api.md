@@ -71,7 +71,7 @@ those roles. It never reaches a run without a role.
 | `GET /runs/{id}` and its `result`, `logs`, `attempts` and `inputs`; `GET /runs/{id}/tree`; `POST /runs/{id}/cancel`, `/cancel-tree` and `/retry` | `404 not_found` for a run of another role or without a role |
 | `GET /roles`, `GET /roles/{name}` | only its roles; another role is `404 not_found` |
 | `POST /runs` | `403 forbidden`, `field` `role`, for a role outside the limit or no role |
-| `/schedules`, `/alert-receivers` and their deliveries and suppressions (reads) | only those whose template names one of its roles; another is `404 not_found` |
+| `/schedules`, `/tracker-triggers`, `/alert-receivers` and their deliveries and suppressions (reads) | only those whose template names one of its roles; another is `404 not_found` |
 | `PATCH`, `DELETE` and `POST …/run` on a schedule | `404 not_found` for a schedule outside the limit |
 | `POST` and `PATCH /schedules` | `403 forbidden`, `field` `role`, for a template whose role is outside the limit or empty |
 | `GET /deferred-runs/{id}`, `POST /deferred-runs/{id}/cancel` | `404 not_found` for a row whose run would be of another role |
@@ -131,7 +131,7 @@ Every failure returns this envelope:
 | 409 | `in_flight` | a request with this `Idempotency-Key` is still being processed; `Retry-After: 1` is set |
 | 409 | `no_kek` | a managed secret was sent to an installation with no key encryption key |
 | 409 | `managed_by_environment` | the integration is configured by the deployment's environment and cannot be saved here |
-| 409 | `name_taken` | another schedule, or another alert receiver, has this name |
+| 409 | `name_taken` | another schedule, alert receiver or tracker trigger has this name |
 | 413 | `too_large` | the request body exceeds 8 MiB, or the prompt exceeds its limit (512 KiB by default) |
 | 422 | `invalid_request` | the request is well formed and refused |
 | 422 | `idempotency_conflict` | this `Idempotency-Key` was used with a different body |
@@ -244,6 +244,8 @@ Scope: `runs:read`. Most recent first.
 | `parent_run_id` | ULID | all | |
 | `schedule_id` | ULID | all | the runs a schedule fired or was run now for |
 | `alert_receiver_id` | ULID | all | the runs an alert receiver's notifications started |
+| `tracker_trigger_id` | ULID | all | the runs a tracker trigger started, and the runs those started |
+| `issue_key` | string | all | the runs that work on one issue, such as `DO-1`, whichever trigger started them |
 | `q` | string | — | a case-insensitive substring of the repository URL or the model |
 | `limit` | integer | 50 | at most 200; a larger value is read as 50 |
 | `before` | ULID | — | cursor |
@@ -558,8 +560,10 @@ when it is set.
 | `depth` | integer | 0 for a run with no parent |
 | `schedule_id` | ULID | the schedule that fired the run or was run now; omitted otherwise, and cleared when the schedule is deleted |
 | `alert_receiver_id` | ULID | the alert receiver whose Alertmanager notification started the run; omitted otherwise, and cleared when the receiver is deleted |
+| `tracker_trigger_id` | ULID | the tracker trigger the run came from, itself or through the run that started it; omitted otherwise, and cleared when the trigger is deleted |
+| `issue_key`, `issue_url` | string | the issue the run works on, and its page in the tracker; kept when the trigger is deleted |
 | `created_by` | string | the token's `subject`, or `token:<name>` for a token without one; `run:<id>` for a run an agent started or deferred; `<platform>:<username>` (`mattermost:`, `slack:`, `telegram:`) for a chat message; `schedule:<id>` for a scheduled fire; `alert-receiver:<id>` for an Alertmanager notification |
-| `created_via` | string | `api`, `mcp`, `agent`, `mattermost`, `slack`, `telegram`, `schedule` or `alertmanager` |
+| `created_via` | string | `api`, `mcp`, `agent`, `mattermost`, `slack`, `telegram`, `schedule`, `alertmanager` or `jira` |
 | `created_at`, `started_at`, `finished_at` | timestamp | the last two omitted until they exist |
 
 `status` is the reported status, not the stored one. A terminal run whose
@@ -851,6 +855,115 @@ and not suppressed, so the group's next notification carries them.
 | `created_by`, `created_at`, `updated_by`, `updated_at` | string, timestamp | |
 
 ---
+
+## Tracker triggers
+
+A tracker trigger is the target of an issue tracker's automation rule; Jira
+Cloud's "Send web request" action is the one supported. Each event the rule sends
+is one issue, and starts at most one run from the trigger's template, with the
+issue appended to the prompt.
+
+An issue has one piece of work at a time. While a run it started, or anything
+that run started or deferred, is not done, another event of it is skipped, and so
+is one within `cooldown_seconds` after. A skipped event is recorded and not
+queued. This holds across replicas.
+
+Managing a trigger needs `admin`, because creating or rotating one mints a
+credential that starts runs. Reading needs `runs:read` and never shows the
+credential. A `run-mcp` token is refused with `403 forbidden` on every endpoint.
+
+### `POST /api/v1/tracker-triggers`
+
+Scope: `admin`. Returns `201` and a [tracker trigger object](#the-tracker-trigger-object)
+with one more field, `token`: the trigger's credential, `hlh_…`. It is returned
+this once, with `Cache-Control: no-store`; only its digest is stored.
+
+| Field | Type | Required | Default | Notes |
+|---|---|---|---|---|
+| `kind` | string | no | `jira` | the tracker; fixed at creation |
+| `name` | string | yes | — | `^[a-z0-9]([-a-z0-9_.]*[a-z0-9])?$`, at most 253 characters, unique; `409 name_taken` otherwise |
+| `description` | string | no | empty | at most 1024 bytes |
+| `enabled` | boolean | no | `true` | a disabled trigger answers deliveries `404` |
+| `site_url` | string | yes | — | the site's address, such as `https://acme.atlassian.net`; `https` and no path. Used for links to issues |
+| `projects` | array of string | no | empty | project keys issues are taken from, at most 100; empty is any |
+| `cooldown_seconds` | integer | no | `120` | 0 to 86400 |
+| `max_runs_per_issue_per_day` | integer | no | `10` | 1 to 1000, in the last 24 hours |
+| `max_runs_per_hour` | integer | no | `20` | 1 to 1000, in the last hour |
+| `max_live_runs` | integer | no | `5` | 1 to 1000: issues worked on at once, queued runs included |
+| `run` | object | yes | — | the template, as for an [alert receiver](#post-apiv1alert-receivers): `role` and `prompt` are required, `prompt` at most 64 KiB |
+
+### `GET /api/v1/tracker-triggers`
+
+Scope: `runs:read`. Every trigger, by name; not paged:
+`{"tracker_triggers": [ … ]}`.
+
+### `GET /api/v1/tracker-triggers/{id}`
+
+Scope: `runs:read`. Returns a [tracker trigger object](#the-tracker-trigger-object).
+
+### `PATCH /api/v1/tracker-triggers/{id}`
+
+Scope: `admin`. The fields of the create body except `kind`, all optional; `run`,
+when present, replaces the whole template. Returns `200` and the trigger.
+
+### `DELETE /api/v1/tracker-triggers/{id}`
+
+Scope: `admin`. Returns `204`. The credential stops working and the delivery log
+is deleted. The runs are kept with `tracker_trigger_id` cleared.
+
+### `POST /api/v1/tracker-triggers/{id}/rotate-token`
+
+Scope: `admin`. No body. Returns `200` and the trigger with the new `token`, once.
+The old credential stops working at once.
+
+### `GET /api/v1/tracker-triggers/{id}/deliveries`
+
+Scope: `runs:read`. The events received in the last 14 days, newest first. `limit`
+(default 50, at most 200) and `before` (a delivery id) page it.
+
+```json
+{"deliveries": [{
+  "id": "01J...", "received_at": "2026-12-30T09:39:50Z",
+  "issue_key": "DO-1", "event_at": "2026-12-30T09:39:48.293Z",
+  "outcome": "skipped", "reason": "run 01J... is still working on DO-1"
+}]}
+```
+
+`outcome` is `submitted` (with `run_id`), `skipped`, `limited` or `refused`;
+`reason` says why nothing was started. The repeats of one event are one entry.
+
+### `POST /api/v1/hooks/jira/{id}`
+
+The tracker's delivery. Authentication is the trigger's own credential,
+`Authorization: Bearer hlh_…`; platform tokens are not accepted. The body is at
+most 4 MiB: "Issue data (Jira format)", or `{"key": "DO-1"}`. Only the issue key
+is required. The answer does not wait for the run to end.
+
+| Status | When |
+|---|---|
+| 200 | `{"outcome": "submitted", "issue_key": …, "run_id": …}`, or `"skipped"` with `reason` |
+| 400 | `invalid_request`: the body is not JSON or has no valid issue key |
+| 401 | `unauthenticated`: a wrong credential, or no such trigger |
+| 404 | `not_found`: the trigger is disabled |
+| 413 | `too_large` |
+| 422 | `refused`: the project is not in `projects`, or admission refused the template |
+| 429 | `limited`: one of the trigger's limits |
+| 503 | `unavailable`: the event could not be handled |
+
+Jira Cloud repeats a 429 and a 503 three times within about eight seconds, and
+nothing else. An event still refused then is lost.
+
+### The tracker trigger object
+
+The fields of the create body, and:
+
+| Field | Type | Notes |
+|---|---|---|
+| `id` | ULID | |
+| `webhook_path` | string | where the tracker delivers, relative to the API's origin |
+| `last_received_at`, `last_outcome`, `last_error` | | the last delivery |
+| `last_run_id` | ULID | the last run it started |
+| `created_by`, `created_at`, `updated_by`, `updated_at` | | |
 
 ## Locks and deferred runs
 

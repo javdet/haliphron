@@ -58,6 +58,10 @@ import {
   type Secret,
   type TokenKind,
   type TokenRetention,
+  type TrackerDelivery,
+  type TrackerTrigger,
+  type TrackerTriggerRequest,
+  type TrackerTriggerWithToken,
 } from './types'
 
 export interface RunFilter {
@@ -68,6 +72,8 @@ export interface RunFilter {
   parent_run_id?: string
   schedule_id?: string
   alert_receiver_id?: string
+  tracker_trigger_id?: string
+  issue_key?: string
   q?: string
   limit?: number
 }
@@ -88,6 +94,9 @@ export const keys = {
   alertReceiver: (id: string) => ['alert-receivers', id] as const,
   alertDeliveries: (id: string) => ['alert-receivers', id, 'deliveries'] as const,
   alertSuppressions: (id: string) => ['alert-receivers', id, 'suppressions'] as const,
+  trackerTriggers: () => ['tracker-triggers'] as const,
+  trackerTrigger: (id: string) => ['tracker-triggers', id] as const,
+  trackerDeliveries: (id: string) => ['tracker-triggers', id, 'deliveries'] as const,
   clusters: () => ['clusters'] as const,
   runStats: (since: string | null) => ['stats', 'runs', since ?? 'all'] as const,
   bootstrapTokens: () => ['bootstrap-tokens'] as const,
@@ -375,6 +384,82 @@ export function useTriggerSchedule() {
       qc.setQueryData(keys.run(run.run_id), run)
       void qc.invalidateQueries({ queryKey: ['runs'] })
     },
+  })
+}
+
+// ---------------------------------------------------------------------------
+// tracker triggers
+// ---------------------------------------------------------------------------
+
+/** Re-read like schedules: events arrive while nobody is looking. */
+const TRACKER_MS = 15000
+
+export function useTrackerTriggers() {
+  return useQuery({
+    queryKey: keys.trackerTriggers(),
+    queryFn: ({ signal }) =>
+      request<{ tracker_triggers: TrackerTrigger[] }>('/tracker-triggers', { signal }).then((r) => r.tracker_triggers),
+    refetchInterval: TRACKER_MS,
+  })
+}
+
+export function useTrackerTrigger(id: string) {
+  return useQuery({
+    queryKey: keys.trackerTrigger(id),
+    queryFn: ({ signal }) => request<TrackerTrigger>(`/tracker-triggers/${encodeURIComponent(id)}`, { signal }),
+    refetchInterval: TRACKER_MS,
+  })
+}
+
+export function useTrackerDeliveries(id: string) {
+  return useQuery({
+    queryKey: keys.trackerDeliveries(id),
+    queryFn: ({ signal }) =>
+      request<{ deliveries: TrackerDelivery[] }>(`/tracker-triggers/${encodeURIComponent(id)}/deliveries`, {
+        signal,
+        query: { limit: 100 },
+      }).then((r) => r.deliveries),
+    refetchInterval: TRACKER_MS,
+  })
+}
+
+export function useCreateTrackerTrigger() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (body: TrackerTriggerRequest) =>
+      request<TrackerTriggerWithToken>('/tracker-triggers', { method: 'POST', body }),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: keys.trackerTriggers(), exact: true }),
+  })
+}
+
+/** A partial edit: what is sent changes, what is left out stays. */
+export function useUpdateTrackerTrigger() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, patch }: { id: string; patch: Partial<TrackerTriggerRequest> }) =>
+      request<TrackerTrigger>(`/tracker-triggers/${encodeURIComponent(id)}`, { method: 'PATCH', body: patch }),
+    onSuccess: (saved) => {
+      qc.setQueryData(keys.trackerTrigger(saved.id), saved)
+      void qc.invalidateQueries({ queryKey: keys.trackerTriggers(), exact: true })
+    },
+  })
+}
+
+export function useDeleteTrackerTrigger() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (id: string) => request<void>(`/tracker-triggers/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    // The list only, for the reason useDeleteSchedule gives.
+    onSuccess: () => void qc.invalidateQueries({ queryKey: keys.trackerTriggers(), exact: true }),
+  })
+}
+
+export function useRotateTrackerTriggerToken() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (id: string) =>
+      request<TrackerTriggerWithToken>(`/tracker-triggers/${encodeURIComponent(id)}/rotate-token`, { method: 'POST' }),
+    onSuccess: (saved) => void qc.invalidateQueries({ queryKey: keys.trackerTrigger(saved.id), exact: true }),
   })
 }
 

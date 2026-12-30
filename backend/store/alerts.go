@@ -130,7 +130,7 @@ const alertReceiverFields = `id, name, description, enabled, run, throttle_secon
 // and returns the row and the credential. The credential is returned this
 // once and never again.
 func (s *Store) InsertAlertReceiver(ctx context.Context, r AlertReceiver) (AlertReceiver, string, error) {
-	secret, digest, err := mintAlertCredential()
+	secret, digest, err := mintCredential(AlertCredentialPrefix)
 	if err != nil {
 		return AlertReceiver{}, "", err
 	}
@@ -185,7 +185,7 @@ func (s *Store) UpdateAlertReceiver(ctx context.Context, r AlertReceiver) (Alert
 // RotateAlertReceiverToken replaces a receiver's credential and returns the
 // new one. The old one stops working when this commits.
 func (s *Store) RotateAlertReceiverToken(ctx context.Context, id runv1.ULID, by string) (AlertReceiver, string, error) {
-	secret, digest, err := mintAlertCredential()
+	secret, digest, err := mintCredential(AlertCredentialPrefix)
 	if err != nil {
 		return AlertReceiver{}, "", err
 	}
@@ -596,20 +596,21 @@ func recordAlertDelivery(ctx context.Context, tx *sql.Tx, d AlertDelivery) error
 	return nil
 }
 
-// mintAlertCredential makes a receiver's credential and its digest, with the
-// generator platform tokens use.
-func mintAlertCredential() (string, []byte, error) {
+// mintCredential makes a receiver's or a trigger's credential and its digest,
+// with the generator platform tokens use.
+func mintCredential(prefix string) (string, []byte, error) {
 	secret, err := randomToken()
 	if err != nil {
 		return "", nil, err
 	}
-	secret = AlertCredentialPrefix + secret
+	secret = prefix + secret
 	digest := sha256.Sum256([]byte(secret))
 	return secret, digest[:], nil
 }
 
-// AlertCredentialDigest is the digest a presented credential is compared by.
-func AlertCredentialDigest(presented string) []byte {
+// CredentialDigest is the digest a presented receiver or trigger credential is
+// compared by.
+func CredentialDigest(presented string) []byte {
 	digest := sha256.Sum256([]byte(strings.TrimSpace(presented)))
 	return digest[:]
 }

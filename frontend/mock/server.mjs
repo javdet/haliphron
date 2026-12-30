@@ -412,6 +412,57 @@ const alertSuppressions = {
   ],
 }
 
+// Tracker triggers: what a Jira automation rule starts, and what each event did.
+let triggerSeq = 1
+const trackerTriggers = [
+  {
+    id: '01JD9V0000TRACKERTRIGG001', kind: 'jira', name: 'shop-development', description: 'Issues labelled ai-agent',
+    enabled: true, site_url: 'https://acme.atlassian.net', projects: ['DO', 'SHOP'],
+    cooldown_seconds: 120, max_runs_per_issue_per_day: 10, max_runs_per_hour: 20, max_live_runs: 5,
+    webhook_path: '/api/v1/hooks/jira/01JD9V0000TRACKERTRIGG001',
+    run: { prompt: 'Do what the Jira issue below asks and open a pull request.', agent: 'claude-code', role: 'coder',
+      repo: 'https://github.com/acme/checkout', max_cost_usd: '5' },
+    last_received_at: iso(3 * 60000), last_outcome: 'skipped', last_run_id: '01JD8QK3R4ZP7WN2XA5T6M9BCD',
+    last_error: 'run 01JD8QK3R4ZP7WN2XA5T6M9BCD is still working on DO-640',
+    created_by: 'maria', created_at: iso(2 * 86400000), updated_by: 'maria', updated_at: iso(2 * 86400000),
+  },
+]
+const trackerDeliveries = {
+  '01JD9V0000TRACKERTRIGG001': [
+    { id: '01JD9V0000TRACKDELIV00004', received_at: iso(3 * 60000), issue_key: 'DO-640', outcome: 'skipped',
+      reason: 'run 01JD8QK3R4ZP7WN2XA5T6M9BCD is still working on DO-640' },
+    { id: '01JD9V0000TRACKDELIV00003', received_at: iso(5 * 60000), issue_key: 'SHOP-12', outcome: 'limited',
+      reason: '5 issues are being worked on, the trigger\'s limit' },
+    { id: '01JD9V0000TRACKDELIV00002', received_at: iso(6 * 60000), issue_key: 'HR-7', outcome: 'refused',
+      reason: 'project HR is not one this trigger takes issues from' },
+    { id: '01JD9V0000TRACKDELIV00001', received_at: iso(9 * 60000), issue_key: 'DO-640', outcome: 'submitted',
+      run_id: '01JD8QK3R4ZP7WN2XA5T6M9BCD' },
+  ],
+}
+// The fixture runs that stand in for the seeded trigger's.
+const trackerIssue = (r) => (r.run_id === '01JD8QK3R4ZP7WN2XA5T6M9BCD' || r.parent_run_id === '01JD8QK3R4ZP7WN2XA5T6M9BCD'
+  ? { ...r, tracker_trigger_id: '01JD9V0000TRACKERTRIGG001', issue_key: 'DO-640', issue_url: 'https://acme.atlassian.net/browse/DO-640' }
+  : r)
+
+function saveTrackerTrigger(target, payload) {
+  const next = { ...target, ...payload }
+  if (!/^[a-z0-9]([-a-z0-9_.]*[a-z0-9])?$/.test(next.name ?? '')) {
+    return invalid('name', "a name is lower-case letters, digits, '-', '_' and '.'")
+  }
+  if (!/^https:\/\/[^/?#@]+\/?$/.test(next.site_url ?? '')) {
+    return invalid('site_url', "the site's address and nothing after it, such as https://acme.atlassian.net")
+  }
+  next.site_url = next.site_url.replace(/\/$/, '')
+  next.projects = [...new Set((next.projects ?? []).map((p) => p.toUpperCase()))]
+  const bad = next.projects.find((p) => !/^[A-Z][A-Z0-9_]{1,31}$/.test(p))
+  if (bad) return invalid('projects', `"${bad}" is not a project key; it is what stands before the number in an issue key`)
+  if (!next.run?.role) return invalid('run.role', 'a tracker trigger names the role its runs work under')
+  if (trackerTriggers.some((t) => t.name === next.name && t.id !== next.id)) {
+    return conflict('name_taken', 'a tracker trigger with this name exists')
+  }
+  return { ...next, updated_by: 'maria-admin', updated_at: iso(0) }
+}
+
 // Whether a chat platform's integration is on now, read on every answer so
 // that disabling one on the Integrations page shows its warning at once.
 const chatEnabled = (platform) => (platform === 'slack' ? slack : platform === 'mattermost' ? mattermost : null)?.enabled === true
@@ -541,7 +592,11 @@ const routes = [
     const cluster = url.searchParams.get('cluster_id')
     const schedule = url.searchParams.get('schedule_id')
     const q = (url.searchParams.get('q') ?? '').toLowerCase()
-    let out = [...triggeredRuns, ...runs].filter((r) => !deletedRuns.has(r.run_id))
+    let out = [...triggeredRuns, ...runs].filter((r) => !deletedRuns.has(r.run_id)).map(trackerIssue)
+    const tracker = url.searchParams.get('tracker_trigger_id')
+    if (tracker) out = out.filter((r) => r.tracker_trigger_id === tracker)
+    const issue = url.searchParams.get('issue_key')
+    if (issue) out = out.filter((r) => r.issue_key === issue)
     if (schedule) out = out.filter((r) => r.schedule_id === schedule)
     // The fixture runs carry no receiver; the one the seeded receiver names stands in for its runs.
     const receiver = url.searchParams.get('alert_receiver_id')
@@ -554,7 +609,7 @@ const routes = [
     return { runs: out }
   }],
   ['GET', /^\/api\/v1\/runs\/([^/]+)$/, (m, _u, { runs }) =>
-    (!deletedRuns.has(m[1]) && [...triggeredRuns, ...runs].find((r) => r.run_id === m[1])) || 404],
+    (!deletedRuns.has(m[1]) && [...triggeredRuns, ...runs].map(trackerIssue).find((r) => r.run_id === m[1])) || 404],
   ['DELETE', /^\/api\/v1\/runs\/([^/]+)$/, (m, _u, { runs }) => {
     if (deletedRuns.has(m[1]) || !runs.some((r) => r.run_id === m[1])) return 404
     deletedRuns.add(m[1])
@@ -626,6 +681,38 @@ const routes = [
     Object.assign(d, { state: 'cancelled', reason: 'cancelled by maria-admin', finished_at: iso(0) })
     return d
   }],
+  ['GET', /^\/api\/v1\/tracker-triggers$/, () => ({
+    tracker_triggers: [...trackerTriggers].sort((a, b) => a.name.localeCompare(b.name)),
+  })],
+  ['GET', /^\/api\/v1\/tracker-triggers\/([^/]+)$/, (m) => trackerTriggers.find((t) => t.id === m[1]) ?? 404],
+  ['POST', /^\/api\/v1\/tracker-triggers$/, (_m, _u, _fx, payload) => {
+    const id = `01JD9V0000TRACKERTRIGG${String(++triggerSeq).padStart(3, '0')}`
+    const saved = saveTrackerTrigger({
+      id, kind: 'jira', description: '', enabled: true, webhook_path: `/api/v1/hooks/jira/${id}`,
+      created_by: 'maria-admin', created_at: iso(0),
+    }, payload)
+    if (saved.error) return saved
+    trackerTriggers.push(saved)
+    return { ...saved, token: mintCredential().replace('hla_', 'hlh_') }
+  }],
+  ['PATCH', /^\/api\/v1\/tracker-triggers\/([^/]+)$/, (m, _u, _fx, payload) => {
+    const i = trackerTriggers.findIndex((t) => t.id === m[1])
+    if (i < 0) return 404
+    const saved = saveTrackerTrigger(trackerTriggers[i], payload)
+    if (!saved.error) trackerTriggers[i] = saved
+    return saved
+  }],
+  ['DELETE', /^\/api\/v1\/tracker-triggers\/([^/]+)$/, (m) => {
+    const i = trackerTriggers.findIndex((t) => t.id === m[1])
+    if (i < 0) return 404
+    trackerTriggers.splice(i, 1)
+    return {}
+  }],
+  ['POST', /^\/api\/v1\/tracker-triggers\/([^/]+)\/rotate-token$/, (m) => {
+    const t = trackerTriggers.find((x) => x.id === m[1])
+    return t ? { ...t, token: mintCredential().replace('hla_', 'hlh_') } : 404
+  }],
+  ['GET', /^\/api\/v1\/tracker-triggers\/([^/]+)\/deliveries$/, (m) => ({ deliveries: trackerDeliveries[m[1]] ?? [] })],
   ['GET', /^\/api\/v1\/alert-receivers$/, () => ({
     alert_receivers: [...alertReceivers].sort((a, b) => a.name.localeCompare(b.name)).map(withChat),
   })],
