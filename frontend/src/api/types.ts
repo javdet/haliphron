@@ -92,6 +92,11 @@ export interface Run {
   schedule_id?: string
   /** The alert receiver whose Alertmanager notification started it. */
   alert_receiver_id?: string
+  /** The tracker trigger it came from, itself or through the run that started it. */
+  tracker_trigger_id?: string
+  /** The issue it works on, and its page in the tracker. */
+  issue_key?: string
+  issue_url?: string
 
   created_by: string
   created_via: string
@@ -211,6 +216,71 @@ export interface ScheduleRequest {
   /** On a PATCH, 0 clears the deadline. */
   starting_deadline_seconds?: number
   run: RunTemplate
+}
+
+/** What an event of an issue tracker did. */
+export type TrackerOutcome = 'submitted' | 'skipped' | 'limited' | 'refused'
+
+/** What a Jira automation rule may start: the role, the instruction and the limits. */
+export interface TrackerTrigger {
+  id: string
+  kind: 'jira'
+  name: string
+  description: string
+  enabled: boolean
+  site_url: string
+  /** Project keys issues are taken from. Empty: any. */
+  projects: string[]
+
+  cooldown_seconds: number
+  max_runs_per_issue_per_day: number
+  max_runs_per_hour: number
+  max_live_runs: number
+
+  /** The template every event submits; its prompt is the instruction the issue is appended to. */
+  run: RunTemplate
+  /** Where the tracker delivers, relative to the API's origin. */
+  webhook_path: string
+
+  last_received_at?: string
+  last_outcome?: TrackerOutcome
+  last_run_id?: string
+  last_error?: string
+
+  created_by: string
+  created_at: string
+  updated_by: string
+  updated_at: string
+}
+
+/** Create and rotate-token answer with the credential, once. */
+export interface TrackerTriggerWithToken extends TrackerTrigger {
+  token: string
+}
+
+export type TrackerTriggerRequest = Pick<
+  TrackerTrigger,
+  | 'name'
+  | 'description'
+  | 'enabled'
+  | 'site_url'
+  | 'projects'
+  | 'cooldown_seconds'
+  | 'max_runs_per_issue_per_day'
+  | 'max_runs_per_hour'
+  | 'max_live_runs'
+  | 'run'
+>
+
+export interface TrackerDelivery {
+  id: string
+  received_at: string
+  issue_key: string
+  event_at?: string
+  outcome: TrackerOutcome
+  run_id?: string
+  /** Why nothing was started. */
+  reason?: string
 }
 
 /** What an Alertmanager notification did. */

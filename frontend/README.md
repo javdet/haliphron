@@ -28,12 +28,14 @@ is the one component that has to change when that arrives.
 
 | Page | What it does |
 |---|---|
-| Runs | Filter by status, role, agent and text; submit a run, against one repository or several (**Add repository**); delete a finished run; page with the `before` cursor. A run with several repositories shows "+N" |
+| Runs | Filter by status, role, agent, issue and text; submit a run, against one repository or several (**Add repository**); delete a finished run; page with the `before` cursor. A run with several repositories shows "+N" |
 | Run | Status, accounting, source; result, logs and the attempt ledger; for a run with several repositories, where each was cloned and from which base; the files attached to it; the locks it holds and the runs it deferred or was deferred from; the run's MCP token, revocable while live; cancel, cancel tree (while anything the run started or deferred is not over, whatever the run's own state), retry, delete (the token goes with the run) |
 | Schedules | Create, edit, enable/disable and delete schedules (cron, timezone, concurrency policy, starting deadline, the run template); run now; next fire and what the last fire did |
 | Schedule | One schedule's definition and template, and every run it started |
 | Alerts | Alertmanager receivers: create, edit and delete (role, template, suppression window, the chat channel to answer in); show the `hla_` credential once at create |
 | Alert receiver | One receiver's definition, the alerts suppressed now (clear them), its notifications and its runs; rotate the credential |
+| Jira | Jira triggers: create, edit and delete (site, projects, role, template, limits); show the address and the `hlh_` header value for the Jira rule once at create |
+| Jira trigger | One trigger's definition, its events with why each started nothing, and its runs; rotate the credential |
 | Locks | The resource locks agents hold, with each holder's status, force-release (admin); the deferred runs waiting on them, cancel one |
 | Clusters | Registered clusters with heartbeat, slots and the environments each can mount; revoke; delete a revoked one no run ran on; mint bootstrap tokens; make one the source of role manifests |
 | Statistics | Runs per cluster and status over 24 hours, 7 days, 30 days or all time; duration and queue-wait p50/p95; active runs, free slots and heartbeat per cluster; finished runs and spend per role and per model key |

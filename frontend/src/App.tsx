@@ -8,6 +8,8 @@ import { SchedulesPage } from './pages/SchedulesPage'
 import { ScheduleDetailPage } from './pages/ScheduleDetailPage'
 import { AlertReceiversPage } from './pages/AlertReceiversPage'
 import { AlertReceiverDetailPage } from './pages/AlertReceiverDetailPage'
+import { TrackerTriggersPage } from './pages/TrackerTriggersPage'
+import { TrackerTriggerDetailPage } from './pages/TrackerTriggerDetailPage'
 import { ClustersPage } from './pages/ClustersPage'
 import { LocksPage } from './pages/LocksPage'
 import { StatsPage } from './pages/StatsPage'
@@ -38,6 +40,7 @@ function Sidebar() {
         <NavLink to="/runs">Runs</NavLink>
         <NavLink to="/schedules">Schedules</NavLink>
         <NavLink to="/alert-receivers">Alerts</NavLink>
+        <NavLink to="/tracker-triggers">Jira</NavLink>
         <NavLink to="/locks">Locks</NavLink>
         <NavLink to="/clusters">Clusters</NavLink>
         <NavLink to="/stats">Statistics</NavLink>
@@ -172,6 +175,8 @@ export default function App() {
           <Route path="/schedules/:id" element={<ScheduleDetailPage />} />
           <Route path="/alert-receivers" element={<AlertReceiversPage />} />
           <Route path="/alert-receivers/:id" element={<AlertReceiverDetailPage />} />
+          <Route path="/tracker-triggers" element={<TrackerTriggersPage />} />
+          <Route path="/tracker-triggers/:id" element={<TrackerTriggerDetailPage />} />
           <Route path="/locks" element={<LocksPage />} />
           <Route path="/clusters" element={<ClustersPage />} />
           <Route path="/stats" element={<StatsPage />} />

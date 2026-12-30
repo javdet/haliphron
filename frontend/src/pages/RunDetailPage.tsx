@@ -242,6 +242,31 @@ function Summary({ run }: { run: Run }) {
               </dd>
             </>
           )}
+          {run.issue_key && (
+            <>
+              <dt>Issue</dt>
+              <dd>
+                {run.issue_url ? (
+                  <a className="mono" href={run.issue_url} target="_blank" rel="noreferrer">
+                    {run.issue_key}
+                  </a>
+                ) : (
+                  <span className="mono">{run.issue_key}</span>
+                )}{' '}
+                <Link className="small" to={`/runs?issue_key=${encodeURIComponent(run.issue_key)}`}>
+                  all its runs
+                </Link>
+                {run.tracker_trigger_id && (
+                  <>
+                    {' · '}
+                    <Link className="small" to={`/tracker-triggers/${run.tracker_trigger_id}`}>
+                      trigger
+                    </Link>
+                  </>
+                )}
+              </dd>
+            </>
+          )}
         </dl>
       </Card>
 
