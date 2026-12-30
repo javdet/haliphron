@@ -59,7 +59,7 @@ func TestStoreOwnedEnums(t *testing.T) {
 			"Unknown", "Succeeded", "Failed", "TimedOut", "Cancelled"},
 		"cluster_status": {"Registering", "Active", "Unreachable", "Revoked"},
 		"created_via": {"api", "mcp", "ui", "slack", "mattermost", "telegram", "schedule", "workflow", "agent",
-			"alertmanager"},
+			"alertmanager", "jira"},
 		"token_kind":  {"user", "service", "run-mcp"},
 		"secret_kind": {"managed", "referenced"},
 		"actor_kind":  {"user", "token", "cluster", "system", "agent"},

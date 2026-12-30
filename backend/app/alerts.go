@@ -396,13 +396,13 @@ func (s *Service) ReceiveAlerts(ctx context.Context, id runv1.ULID, credential s
 	case errors.Is(err, store.ErrNotFound):
 		// The same comparison as for a receiver that exists, against a digest
 		// nothing hashes to, so that both answers take the same time.
-		subtle.ConstantTimeCompare(store.AlertCredentialDigest(credential), make([]byte, sha256.Size))
+		subtle.ConstantTimeCompare(store.CredentialDigest(credential), make([]byte, sha256.Size))
 		return AlertOutcome{}, ErrAlertCredentialInvalid
 	case err != nil:
 		return AlertOutcome{}, err
 	}
 	if credential == "" ||
-		subtle.ConstantTimeCompare(store.AlertCredentialDigest(credential), row.TokenSHA256) != 1 {
+		subtle.ConstantTimeCompare(store.CredentialDigest(credential), row.TokenSHA256) != 1 {
 		return AlertOutcome{}, ErrAlertCredentialInvalid
 	}
 	if !row.Enabled {

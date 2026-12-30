@@ -118,6 +118,14 @@ type NewRun struct {
 	// run that rolled back.
 	ChatAlertReply *ChatAlertReply
 
+	// TrackerTriggerID is the tracker trigger whose rule asked for the run, and
+	// TrackerFire the issue it is for. The trigger's limits, and that nothing
+	// else is working on the issue, are checked in the same transaction, and
+	// the insert is rolled back with TrackerSkippedError or TrackerLimitError
+	// if they do not hold. Ignored for a child, which takes its parent's.
+	TrackerTriggerID runv1.ULID
+	TrackerFire      *TrackerFire
+
 	// Inputs is the run's manifest: the files stored under its prefix at
 	// admission. Written in the same transaction as the run, which also closes
 	// the upload ledger row BeginInputUpload opened, so a run never commits
@@ -152,6 +160,11 @@ var ErrTooManyChildren = errors.New("store: the parent run has started its full 
 // Alertmanager notification claims its alerts' throttle windows here, and
 // records the reply it owes in its receiver's chat channel.
 //
+// A run admitted for a tracker's issue checks here that nothing else is working
+// on the issue and that its trigger is within its limits, under the trigger's
+// row lock, and records the delivery. The issue is written on the run, and a
+// child takes its parent's in the insert statement, like the lineage.
+//
 // A run admitted with input files writes its manifest here, for the same
 // reason a chat-started run links its message here.
 //
@@ -165,6 +178,11 @@ func (s *Store) InsertRun(ctx context.Context, r NewRun) error {
 	return s.inTx(ctx, func(tx *sql.Tx) error {
 		if r.MaxOpenSessions > 0 {
 			if err := checkOpenSessions(ctx, tx, r.MaxOpenSessions); err != nil {
+				return err
+			}
+		}
+		if r.TrackerFire != nil {
+			if err := linkTrackerFire(ctx, tx, r.TrackerTriggerID, *r.TrackerFire); err != nil {
 				return err
 			}
 		}
@@ -193,6 +211,13 @@ func (s *Store) InsertRun(ctx context.Context, r NewRun) error {
 		}
 		if len(r.Inputs) > 0 {
 			if err := insertRunInputs(ctx, tx, r.ID, r.Inputs); err != nil {
+				return err
+			}
+		}
+		if r.TrackerFire != nil {
+			d := r.TrackerFire.Delivery
+			d.TriggerID, d.Outcome, d.RunID, d.Reason = r.TrackerTriggerID, TrackerSubmitted, r.ID, ""
+			if err := recordTrackerDelivery(ctx, tx, d); err != nil {
 				return err
 			}
 		}
@@ -260,13 +285,17 @@ func insertRun(ctx context.Context, tx *sql.Tx, r NewRun) error {
 	if provider == "" {
 		provider = runv1.GitProviderNone
 	}
+	var issueKey, issueURL string
+	if r.TrackerFire != nil {
+		issueKey, issueURL = r.TrackerFire.Delivery.IssueKey, r.TrackerFire.IssueURL
+	}
 	_, err := tx.ExecContext(ctx, `
 		INSERT INTO runs (id, parent_run_id, depth, created_by, created_via, priority,
 		                  spec, prompt, prompt_sha256, agent, model, role_name,
 		                  repo_url, repo_provider, base_branch,
 		                  timeout_seconds, max_cost_usd, cluster_id, schedule_id, alert_receiver_id,
 		                  model_credential, status, lineage, allowed_roles, readable_runs,
-		                  startable_roles)
+		                  startable_roles, tracker_trigger_id, tracker_issue_key, tracker_issue_url)
 		VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10, $11, $12,
 		        $13, $14, $15, $16, $17::numeric, $18, $19, $21, $22, 'Queued',
 		        coalesce((SELECT (p.lineage::text[] || p.id::text)::ulid[]
@@ -274,14 +303,21 @@ func insertRun(ctx context.Context, tx *sql.Tx, r NewRun) error {
 		        CASE WHEN $20 IS NULL THEN $23::text[]
 		             ELSE (SELECT p.allowed_roles FROM runs p WHERE p.id = $20) END,
 		        $24::text[]::ulid[],
-		        coalesce($25::text[], (SELECT p.startable_roles FROM runs p WHERE p.id = $20)))`,
+		        coalesce($25::text[], (SELECT p.startable_roles FROM runs p WHERE p.id = $20)),
+		        CASE WHEN $20 IS NULL THEN $26::text
+		             ELSE (SELECT p.tracker_trigger_id::text FROM runs p WHERE p.id = $20) END,
+		        CASE WHEN $20 IS NULL THEN $27::text
+		             ELSE (SELECT p.tracker_issue_key FROM runs p WHERE p.id = $20) END,
+		        CASE WHEN $20 IS NULL THEN $28::text
+		             ELSE (SELECT p.tracker_issue_url FROM runs p WHERE p.id = $20) END)`,
 		r.ID, nullString(string(r.ParentRunID)), r.Depth, r.CreatedBy, r.CreatedVia, r.Priority,
 		[]byte(r.Spec), r.Prompt, r.PromptSHA256, string(r.Agent), r.Model, nullString(r.Role),
 		nullString(r.RepoURL), string(provider), nullString(r.BaseBranch),
 		r.TimeoutSeconds, nullString(string(r.MaxCostUSD)), nullString(string(r.ClusterID)),
 		nullString(string(r.ScheduleID)), nullString(string(r.ParentRunID)),
 		nullString(string(r.AlertReceiverID)), nullString(r.ModelCredential),
-		rolesArray(r.AllowedRoles), ulidArray(r.ReadableRuns), rolesArray(r.StartableRoles))
+		rolesArray(r.AllowedRoles), ulidArray(r.ReadableRuns), rolesArray(r.StartableRoles),
+		nullString(string(r.TrackerTriggerID)), nullString(issueKey), nullString(issueURL))
 	if err != nil {
 		return fmt.Errorf("store: insert run %s: %w", r.ID, err)
 	}
@@ -300,6 +336,12 @@ type Run struct {
 	ScheduleID runv1.ULID
 	// AlertReceiverID is the alert receiver whose notification started the run.
 	AlertReceiverID runv1.ULID
+	// TrackerTriggerID is the tracker trigger that started the run, or the
+	// first of the runs that started it, and TrackerIssueKey and URL the issue
+	// they are for. The issue stays when the trigger is deleted.
+	TrackerTriggerID runv1.ULID
+	TrackerIssueKey  string
+	TrackerIssueURL  string
 
 	Spec         json.RawMessage
 	PromptSHA256 []byte
@@ -400,7 +442,8 @@ func (r Run) ReportedStatus() string {
 
 var runColumns = `
 	SELECT id, parent_run_id, depth, created_by, created_via, priority, schedule_id,
-	       alert_receiver_id, spec, prompt_sha256, agent, model, role_name,
+	       alert_receiver_id, tracker_trigger_id, tracker_issue_key, tracker_issue_url,
+	       spec, prompt_sha256, agent, model, role_name,
 	       repo_url, repo_provider, base_branch,
 	       timeout_seconds, max_cost_usd, model_credential, allowed_roles, readable_runs::text[],
 	       startable_roles,
@@ -445,8 +488,12 @@ type RunFilter struct {
 	Schedule runv1.ULID
 	// AlertReceiver is the receiver whose notifications started the runs.
 	AlertReceiver runv1.ULID
-	Query         string
-	Limit         int
+	// TrackerTrigger and IssueKey find the runs a tracker trigger started and
+	// the ones that work on one issue, the runs those started included.
+	TrackerTrigger runv1.ULID
+	IssueKey       string
+	Query          string
+	Limit          int
 	// Before pages backwards through identifiers. ULIDs sort by mint time, so
 	// a cursor is the last id of the previous page and needs no sort key of
 	// its own.
@@ -498,6 +545,12 @@ func (s *Store) ListRuns(ctx context.Context, f RunFilter) ([]Run, error) {
 	}
 	if f.AlertReceiver != "" {
 		add("alert_receiver_id = $%d", string(f.AlertReceiver))
+	}
+	if f.TrackerTrigger != "" {
+		add("tracker_trigger_id = $%d", string(f.TrackerTrigger))
+	}
+	if f.IssueKey != "" {
+		add("tracker_issue_key = $%d", f.IssueKey)
 	}
 	if f.Before != "" {
 		add("id < $%d", string(f.Before))
@@ -983,6 +1036,9 @@ func scanRun(row rowScanner) (Run, error) {
 		cluster    sql.NullString
 		ackAt      sql.NullTime
 		leaseAt    sql.NullTime
+		tracker    sql.NullString
+		issueKey   sql.NullString
+		issueURL   sql.NullString
 		reason     sql.NullString
 		message    sql.NullString
 		exitCode   sql.NullInt32
@@ -1002,7 +1058,7 @@ func scanRun(row rowScanner) (Run, error) {
 		continued  []byte
 	)
 	err := row.Scan(&r.ID, &parent, &r.Depth, &r.CreatedBy, &r.CreatedVia, &r.Priority, &schedule,
-		&alertRecv, &r.Spec, &r.PromptSHA256, &r.Agent, &r.Model, &role,
+		&alertRecv, &tracker, &issueKey, &issueURL, &r.Spec, &r.PromptSHA256, &r.Agent, &r.Model, &role,
 		&repoURL, &r.RepoProvider, &baseBranch,
 		&r.TimeoutSeconds, &maxCost, &modelCred, pgArray(&r.AllowedRoles), pgArray(&readable),
 		pgArrayOrEmpty(&r.StartableRoles),
@@ -1034,6 +1090,8 @@ func scanRun(row rowScanner) (Run, error) {
 	r.ParentRunID = runv1.ULID(parent.String)
 	r.ScheduleID = runv1.ULID(schedule.String)
 	r.AlertReceiverID = runv1.ULID(alertRecv.String)
+	r.TrackerTriggerID = runv1.ULID(tracker.String)
+	r.TrackerIssueKey, r.TrackerIssueURL = issueKey.String, issueURL.String
 	r.Role = role.String
 	r.RepoURL = repoURL.String
 	r.BaseBranch = baseBranch.String

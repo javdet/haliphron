@@ -95,7 +95,7 @@ A domain is widened — or narrowed — by dropping its `CHECK` and adding it ba
 `NOT VALID`, with the whole list written out: `runtime_phase` in 0006, 0020,
 0023 and 0033 (which removes `commit`, `push` and `pr`, after removing them from
 every checkpoint),
-`created_via` in 0007, 0019 and 0029, and `agent_type`, which gains `opencode`
+`created_via` in 0007, 0019, 0029 and 0044, and `agent_type`, which gains `opencode`
 in 0022 and `antigravity` in 0039. Their down migrations remove the agent from
 `clusters.runtimes` before narrowing back, and leave a run's `agent` alone.
 
@@ -161,7 +161,7 @@ drops `target_branch`, `pr_url`, `pr_number`, `pr_action`, `commit_sha`,
 `pushed` and `extra_repo_results` from `runs`, `pr_url` and `pushed` from
 `run_analytics`, and the `pr_action` domain; it narrows `runtime_phase`, and
 removes `target_branch` and `create_pr` from every stored run template
-(`schedules.run`, `deferred_runs.template`, `alert_receivers.run`). `runs.spec`
+(`schedules.run`, `deferred_runs.template`, `alert_receivers.run`, `tracker_triggers.run`). `runs.spec`
 keeps whatever it was admitted with: `runs_guard` freezes it, and it is read
 into a `RenderedRunSpec` that has neither field.
 
@@ -397,7 +397,8 @@ links it, its `run_inputs`, its `resource_locks` and the `deferred_runs` it
 saved. Its notes go through the trigger `runs_delete_notes` (Run notes, below).
 A child run's `parent_run_id` is set to NULL, and so is every other reference
 that only names the run: `schedules.last_run_id`, `alert_receivers.last_run_id`,
-and `run_id` in `deferred_runs`, `alert_fingerprints` and `alert_deliveries`.
+`tracker_triggers.last_run_id`, and `run_id` in `deferred_runs`,
+`alert_fingerprints`, `alert_deliveries` and `tracker_deliveries`.
 `runs_guard` allows the first because the parent link is not part of
 the admission group. `audit_log` has no foreign key, so it keeps the run's
 history. The same transaction appends a `run.deleted` record with the final
@@ -1053,6 +1054,58 @@ a new root post in the channel, headed by the alert names, and
 `MarkChatRootPosted` makes that post the thread of the row and, when it has
 none yet, of its origin's row, so the rest of the tree replies under it.
 
+
+### Tracker triggers
+
+**A tracker trigger is a run template, limits and the digest of a credential**
+(0044). An issue tracker's automation rule delivers one issue at a time to
+`POST /api/v1/hooks/<kind>/<id>` with that credential (`hlh_…`) as a bearer
+token, and a delivery starts at most one run, `created_via = 'jira'`. `kind` is
+the tracker; `jira`, Jira Cloud, is the only one. `run` is the same template an
+alert receiver stores, checked by admission when it is saved; the issue is
+appended to its prompt. The backend never calls the tracker and holds no
+credential for it. The body is never stored or logged: it names people.
+
+**An issue has one piece of work at a time, and that is decided only inside
+`InsertRun`.** `linkTrackerFire` (`backend/store/trackers.go`) runs before the
+run row is written:
+
+1. It takes the trigger's row `FOR NO KEY UPDATE`. Deliveries of one trigger
+   queue there, whichever replicas they reached, and each reads what the one
+   before it committed. The limits applied are the locked row's.
+2. In **one statement**, so in one snapshot, it reads whether this event already
+   started a run, whether a run that carries the issue is not settled
+   (`settledRun`) or has a deferred run waiting, whether one ended within
+   `cooldown_seconds`, and the three counts. Two statements could look for a
+   deferred run's run before it was inserted and for its waiting row after it was
+   marked, and take the issue for free.
+3. The first that holds rolls the insert back: `TrackerSkippedError` for the
+   first three, `TrackerLimitError` for a limit.
+
+App then records the delivery as `skipped` or `limited`. Nothing is queued, and
+an event that was skipped is not looked at again. The run, its delivery record
+and the trigger's `last_*` columns commit together.
+
+**`runs.tracker_trigger_id`, `tracker_issue_key` and `tracker_issue_url` are
+written only by `InsertRun`**, from the delivery for a root run and from the
+parent's row for a child, in the insert statement itself. That is what makes the
+rule about the whole tree: a run that starts another agent and ends has not
+finished the issue, and the issue stays busy when that run's row is deleted.
+Deleting a trigger clears `tracker_trigger_id` and leaves the issue.
+`DeleteTrackerTrigger` clears it itself, before the trigger's row goes: a child
+being inserted holds its parent's row and then asks for the trigger's, and the
+other order would deadlock with it. An operator's `Retry` is not an admission, so
+it can put a second run on a busy issue.
+
+**The limits are counted from `tracker_deliveries`, not from `runs`**: a deleted
+run must not give its trigger another. `max_runs_per_hour` and
+`max_runs_per_issue_per_day` count `submitted` rows; `max_live_runs` counts the
+issues with unfinished work. Retention deletes rows older than fourteen days and
+must never go below the day the limits look back. `event_ms` is the tracker's own
+time of the event. Jira Cloud repeats a request answered 429 or 503 three times
+within about eight seconds, with the same body, so the repeats of an event that
+started nothing are one row, and a repeat of one that started a run is skipped.
+
 ### Resource locks and deferred runs
 
 **A lock is a registration, not a lock manager** (0015). `resource_locks` holds
@@ -1639,6 +1692,8 @@ real PostgreSQL — generated columns, domains, partial indexes,
 - [x] only a submitted alert delivery carries a run
 - [x] deleting an alert receiver keeps its runs, clears their `alert_receiver_id`, and takes its throttle rows and delivery log; deleting a run clears every alert reference to it and keeps the suppression it claimed
 - [x] an alert receiver's chat channel is a platform and an ID or neither; an alert row may lack a thread only while it has a search window
+- [x] `created_via` accepts `jira`; a tracker trigger's limits have defaults and bounds, a name is taken once, and an unknown tracker is refused
+- [x] only a submitted tracker delivery carries a run; it outlives the run; deleting a trigger keeps its runs and the issue on them
 - [x] a status that becomes terminal deletes the run's locks in the same statement, and a rollback keeps them
 - [x] a requested cancellation and `Unknown` keep the locks; a new attempt after a terminal one does not bring them back and can set them again
 - [x] deleting a run deletes its locks and its deferred runs

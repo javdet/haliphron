@@ -12,7 +12,8 @@
 // hold one, and authenticates with the shared secret the chat server issued
 // instead; such a handler is mounted by the package that owns the platform
 // (Mount), and checks that secret itself. And Alertmanager delivers to an
-// alert receiver with that receiver's own credential, which app checks.
+// alert receiver, and an issue tracker to a tracker trigger, with that object's
+// own credential, which app checks.
 package restapi
 
 import (
@@ -65,6 +66,9 @@ func New(service *app.Service, logger *slog.Logger) *Server {
 // header because it is the thing a customer's script pins, and a pinned version
 // that is invisible in a URL is a version nobody notices changing.
 const BasePath = "/api/v1"
+
+// HooksPath is where issue trackers deliver.
+const HooksPath = BasePath + "/hooks"
 
 // maxRequestBytes bounds a public request. Larger than the Cluster API's ceiling
 // because a prompt legitimately grows — a workflow step's prompt carries the
@@ -150,6 +154,23 @@ func (s *Server) Handler() http.Handler {
 	// Alertmanager's delivery: outside the scopes, authenticated by the
 	// receiver's own credential in app.
 	mux.HandleFunc("POST "+BasePath+"/alert-receivers/{id}/alerts", s.receiveAlerts)
+
+	// Tracker triggers: admin to manage and runs:read to read, for the reasons
+	// alert receivers are.
+	mux.HandleFunc("GET "+BasePath+"/tracker-triggers", s.scoped(store.ScopeRunsRead, s.listTrackerTriggers))
+	mux.HandleFunc("POST "+BasePath+"/tracker-triggers", s.scoped(store.ScopeAdmin, s.createTrackerTrigger))
+	mux.HandleFunc("GET "+BasePath+"/tracker-triggers/{id}", s.scoped(store.ScopeRunsRead, s.getTrackerTrigger))
+	mux.HandleFunc("PATCH "+BasePath+"/tracker-triggers/{id}", s.scoped(store.ScopeAdmin, s.patchTrackerTrigger))
+	mux.HandleFunc("DELETE "+BasePath+"/tracker-triggers/{id}", s.scoped(store.ScopeAdmin, s.deleteTrackerTrigger))
+	mux.HandleFunc("POST "+BasePath+"/tracker-triggers/{id}/rotate-token",
+		s.scoped(store.ScopeAdmin, s.rotateTrackerTriggerToken))
+	mux.HandleFunc("GET "+BasePath+"/tracker-triggers/{id}/deliveries",
+		s.scoped(store.ScopeRunsRead, s.listTrackerDeliveries))
+	// The deliveries: outside the scopes, authenticated by the trigger's own
+	// credential in app. The prefix is what an installation publishes to the
+	// internet for a cloud tracker, so nothing but deliveries is ever served
+	// under it.
+	mux.HandleFunc("POST "+HooksPath+"/{kind}/{id}", s.receiveTracker)
 
 	// Locks are set by agents through MCP. Reading them is runs:read; the
 	// force-release is admin, because every agent pod holds runs:write and
@@ -359,6 +380,11 @@ func (s *Server) failFor(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, app.ErrAlertReceiverFromAgent):
 		s.fail(w, http.StatusForbidden, "forbidden",
 			"alert receivers are managed by operators; a run's own token cannot create or change one", "")
+	case errors.Is(err, store.ErrTrackerTriggerNameTaken):
+		s.fail(w, http.StatusConflict, "name_taken", "a tracker trigger with this name exists", "name")
+	case errors.Is(err, app.ErrTrackerTriggerFromAgent):
+		s.fail(w, http.StatusForbidden, "forbidden",
+			"tracker triggers are managed by operators; a run's own token cannot create or change one", "")
 	case errors.Is(err, app.ErrConfigurationFromAgent):
 		s.fail(w, http.StatusForbidden, "forbidden",
 			"a run's own token cannot read the platform's configuration; GET /roles lists the roles it can start a run under", "")

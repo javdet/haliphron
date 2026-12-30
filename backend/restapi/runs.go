@@ -189,6 +189,11 @@ type runResponse struct {
 	ScheduleID  string               `json:"schedule_id,omitempty"`
 	// AlertReceiverID is the alert receiver whose notification started the run.
 	AlertReceiverID string `json:"alert_receiver_id,omitempty"`
+	// TrackerTriggerID is the tracker trigger the run, or the first of the runs
+	// that started it, came from, and IssueKey and IssueURL what it works on.
+	TrackerTriggerID string `json:"tracker_trigger_id,omitempty"`
+	IssueKey         string `json:"issue_key,omitempty"`
+	IssueURL         string `json:"issue_url,omitempty"`
 
 	CreatedBy  string     `json:"created_by"`
 	CreatedVia string     `json:"created_via"`
@@ -279,11 +284,16 @@ func RunView(r store.Run) runResponse {
 		ContinuedBy:     r.ContinuedBy,
 		ScheduleID:      string(r.ScheduleID),
 		AlertReceiverID: string(r.AlertReceiverID),
-		CreatedBy:       r.CreatedBy,
-		CreatedVia:      r.CreatedVia,
-		CreatedAt:       r.CreatedAt,
-		StartedAt:       r.StartedAt,
-		FinishedAt:      r.FinishedAt,
+
+		TrackerTriggerID: string(r.TrackerTriggerID),
+		IssueKey:         r.TrackerIssueKey,
+		IssueURL:         r.TrackerIssueURL,
+
+		CreatedBy:  r.CreatedBy,
+		CreatedVia: r.CreatedVia,
+		CreatedAt:  r.CreatedAt,
+		StartedAt:  r.StartedAt,
+		FinishedAt: r.FinishedAt,
 	}
 }
 
@@ -367,15 +377,17 @@ func (s *Server) createRun(w http.ResponseWriter, r *http.Request, c caller) {
 func (s *Server) listRuns(w http.ResponseWriter, r *http.Request, c caller) {
 	query := r.URL.Query()
 	filter := store.RunFilter{
-		Role:          query.Get("role"),
-		Agent:         runv1.AgentType(query.Get("agent")),
-		Cluster:       runv1.ULID(query.Get("cluster_id")),
-		Parent:        runv1.ULID(query.Get("parent_run_id")),
-		Schedule:      runv1.ULID(query.Get("schedule_id")),
-		AlertReceiver: runv1.ULID(query.Get("alert_receiver_id")),
-		Query:         query.Get("q"),
-		Limit:         intParam(r, "limit", 50),
-		Before:        runv1.ULID(query.Get("before")),
+		Role:           query.Get("role"),
+		Agent:          runv1.AgentType(query.Get("agent")),
+		Cluster:        runv1.ULID(query.Get("cluster_id")),
+		Parent:         runv1.ULID(query.Get("parent_run_id")),
+		Schedule:       runv1.ULID(query.Get("schedule_id")),
+		AlertReceiver:  runv1.ULID(query.Get("alert_receiver_id")),
+		TrackerTrigger: runv1.ULID(query.Get("tracker_trigger_id")),
+		IssueKey:       query.Get("issue_key"),
+		Query:          query.Get("q"),
+		Limit:          intParam(r, "limit", 50),
+		Before:         runv1.ULID(query.Get("before")),
 	}
 	if statuses, ok := query["status"]; ok {
 		filter.Status = statuses

@@ -3,6 +3,17 @@
 All notable changes to Haliphron are recorded here. The version is the content
 of `VERSION`, and it is the tag of the published images.
 
+## Unreleased
+
+### Added
+
+- **A Jira automation rule can start a run.** A tracker trigger holds a role, an
+  instruction and limits, and gives the rule a URL and a credential of its own. The
+  agent gets the issue's fields and description; access to Jira is optional and is
+  the role's to have. An issue is worked on once at a time: events that arrive
+  meanwhile are recorded and skipped. Over REST only for now
+  (`/api/v1/tracker-triggers`). Migration `0044`.
+
 ## 0.9.1 — 2026-12-29
 
 ### Fixed
